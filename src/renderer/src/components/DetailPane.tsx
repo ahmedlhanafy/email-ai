@@ -94,23 +94,38 @@ export function DetailPane(): JSX.Element {
   return (
     <section className="detail" style={{ display: 'flex' }}>
       <div className="detail-bar">
-        <span className="d-close" onClick={() => closeDetail()}>
+        <button type="button" className="btn-reset d-close" onClick={() => closeDetail()}>
           ← Inbox
-        </span>
+        </button>
         <div className="d-actions">
-          <span onClick={onReply}>Reply</span>
-          <span onClick={onReplyAll}>Reply all</span>
-          <span onClick={() => void onForward()}>Forward</span>
-          <span
+          <button type="button" className="btn-reset" onClick={onReply}>
+            Reply
+          </button>
+          <button type="button" className="btn-reset" onClick={onReplyAll}>
+            Reply all
+          </button>
+          <button type="button" className="btn-reset" onClick={() => void onForward()}>
+            Forward
+          </button>
+          <button
+            type="button"
+            className="btn-reset"
+            disabled={draftingReply}
             title="Stream an AI-suggested reply into a new reply draft (editable)"
-            style={draftingReply ? { opacity: 0.6, pointerEvents: 'none' } : undefined}
+            style={draftingReply ? { opacity: 0.6 } : undefined}
             onClick={() => void draftReply(threadId)}
           >
             {draftingReply ? 'Drafting…' : 'Smart reply'}
+          </button>
+          <span className="d-sep" aria-hidden="true">
+            ·
           </span>
-          <span className="d-sep">·</span>
-          <span onClick={() => void archiveThread(threadId)}>Archive</span>
-          <span onClick={() => void trashThread(threadId)}>Trash</span>
+          <button type="button" className="btn-reset" onClick={() => void archiveThread(threadId)}>
+            Archive
+          </button>
+          <button type="button" className="btn-reset" onClick={() => void trashThread(threadId)}>
+            Trash
+          </button>
           <SnoozeButton align="right" onPick={(untilMs) => void snoozeThread(threadId, untilMs)} />
         </div>
       </div>
@@ -133,18 +148,21 @@ export function DetailPane(): JSX.Element {
               </div>
               <div className="d-to" style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
                 <span>to me</span>
-                <span
-                  style={{ cursor: 'pointer' }}
+                <button
+                  type="button"
+                  className="btn-reset"
+                  aria-pressed={m.isStarred}
                   onClick={() => void setFlags(m.id, { isStarred: !m.isStarred })}
                 >
                   {m.isStarred ? '★ starred' : '☆ star'}
-                </span>
-                <span
-                  style={{ cursor: 'pointer' }}
+                </button>
+                <button
+                  type="button"
+                  className="btn-reset"
                   onClick={() => void setFlags(m.id, { isRead: !m.isRead })}
                 >
                   {m.isRead ? 'mark unread' : 'mark read'}
-                </span>
+                </button>
                 {userLabels.length > 0 ? (
                   <select
                     defaultValue=""
@@ -180,10 +198,10 @@ export function DetailPane(): JSX.Element {
           )
         })}
 
-        <div className="d-reply" onClick={onReply}>
+        <button type="button" className="btn-reset d-reply" onClick={onReply}>
           <span className="ph">Reply…</span>
           <span className="send">↵</span>
-        </div>
+        </button>
       </div>
     </section>
   )

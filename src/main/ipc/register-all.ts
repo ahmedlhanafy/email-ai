@@ -8,6 +8,7 @@ import { registerSyncHandlers } from './handlers/sync'
 import { registerAiHandlers } from './handlers/ai'
 import { registerSearchHandlers } from './handlers/search'
 import { registerFeatureHandlers } from './handlers/features'
+import { registerSettingsHandlers } from './handlers/settings'
 
 /**
  * The single place IPC handlers are wired. Each module contributes a registerXxxHandlers(container)
@@ -23,4 +24,5 @@ export function registerAll(c: AppContainer): void {
   registerAiHandlers(c)
   registerSearchHandlers(c)
   registerFeatureHandlers(c)
+  registerSettingsHandlers(c)
 }

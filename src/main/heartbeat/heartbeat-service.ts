@@ -35,9 +35,12 @@ export class HeartbeatService {
   }
 
   private inQuietHours(): boolean {
-    const { start, end } = this.config.get().quietHours
-    const h = new Date().getHours()
-    return start > end ? h >= start || h < end : h >= start && h < end
+    const { start, end, enabled } = this.config.get().quietHours
+    if (!enabled) return false
+    const now = new Date()
+    // Minutes-since-midnight so the user can pick e.g. 22:30, not just whole hours.
+    const m = now.getHours() * 60 + now.getMinutes()
+    return start > end ? m >= start || m < end : m >= start && m < end
   }
 
   runDetectorsOnce(): void {
@@ -84,10 +87,13 @@ export class HeartbeatService {
     const n = this.repos.nudges.upsert({ kind, title, detail, dedupeKey, messageId, threadId })
     if (!n) return false
     this.bus.emit('nudge:new', n)
-    // Always create the in-app nudge above; only the OS notification respects quiet hours. The
-    // notification is raised even when no window is open (that's exactly when it matters) and routes
-    // its click through to focus/recreate the window + navigate to the thread.
-    if (!this.inQuietHours()) this.notifier.show(title, detail, { threadId })
+    // Always create the in-app nudge above; only the OS notification respects the notifications
+    // toggle + quiet hours. The notification is raised even when no window is open (that's exactly
+    // when it matters) and routes its click through to focus/recreate the window + navigate.
+    const cfg = this.config.get()
+    if (cfg.notificationsEnabled && !this.inQuietHours()) {
+      this.notifier.show(title, detail, { threadId })
+    }
     return true
   }
 

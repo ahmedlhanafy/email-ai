@@ -52,11 +52,17 @@ export function TitleBar(): JSX.Element {
   return (
     <div className="titlebar">
       <div className="tb-left">
-        <div className="menu-btn" title="Menu" onClick={() => setSidebar(true)}>
+        <button
+          type="button"
+          className="btn-reset menu-btn"
+          title="Menu"
+          aria-label="Open menu"
+          onClick={() => setSidebar(true)}
+        >
           <span></span>
           <span></span>
           <span></span>
-        </div>
+        </button>
       </div>
       <div className={'tb-search' + (searchActive ? ' active' : '')}>
         <span className="tb-search-ic">⌕</span>
@@ -86,18 +92,27 @@ export function TitleBar(): JSX.Element {
             ✕
           </button>
         ) : (
-          <kbd onClick={() => setCmdk(true)} title="Command palette">
-            ⌘K
-          </kbd>
+          <button
+            type="button"
+            className="btn-reset"
+            onClick={() => setCmdk(true)}
+            title="Command palette"
+            aria-label="Open command palette"
+          >
+            <kbd>⌘K</kbd>
+          </button>
         )}
       </div>
       <div className="tb-right">
-        <div
-          className={'comp-toggle' + (companionOpen ? '' : ' off')}
+        <button
+          type="button"
+          className={'btn-reset comp-toggle' + (companionOpen ? '' : ' off')}
+          aria-pressed={companionOpen}
+          aria-label="Toggle Companion panel"
           onClick={() => setCompanion(!companionOpen)}
         >
           <span className="dot"></span>Companion
-        </div>
+        </button>
         <span className="tb-day">{weekday}</span>
       </div>
     </div>

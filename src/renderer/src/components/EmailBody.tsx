@@ -16,7 +16,10 @@ function buildSrcDoc(innerHtml: string): string {
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid: blob:; style-src 'unsafe-inline'; font-src data:" />
 <base target="_blank" />
 <style>
-  html,body{ margin:0; padding:0; background:transparent; }
+  /* Email HTML is third-party and carries its own colors; we render it on a fixed light surface in
+     BOTH app themes (auto-inverting arbitrary sender markup is unsafe/unreadable). The host wraps
+     this iframe in a bordered card so it reads as a distinct "page" in dark mode. */
+  html,body{ margin:0; padding:0; background:#ffffff; }
   body{
     font-family:'Newsreader', Georgia, serif;
     font-size:16px; line-height:1.62; color:#1a1a1a;

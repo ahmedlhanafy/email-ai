@@ -9,8 +9,51 @@
     --paper:#ffffff;
     --sunken:#fafafa;
     --highlight:#f4f4f2;
+    /* app backdrop behind the window card */
+    --backdrop:#e9e9e7;
+    /* text/icon color that sits on an --ink-filled surface (buttons, bubbles, toasts, bulkbar) */
+    --on-ink:#ffffff;
+    /* semantic accents (status text, error toast) */
+    --ok:#1a7f37;
+    --danger:#b3261e;
+    --danger-strong:#b3261e;
+    /* scrollbar thumb + the gutter it carves against the surrounding surface */
+    --scroll-thumb:#e2e2e2;
+    --scroll-track:#ffffff;
+    /* on-ink translucent treatments (borders/fills/text on the inverted bulkbar + toasts) */
+    --on-ink-border:rgba(255,255,255,.32);
+    --on-ink-fill:rgba(255,255,255,.14);
+    --on-ink-faint:rgba(255,255,255,.7);
+    /* focus ring color for keyboard :focus-visible */
+    --focus:#2563eb;
     --serif:'Newsreader', Georgia, serif;
     --sans:'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  }
+
+  /* ---------- Dark palette ---------- */
+  :root[data-theme="dark"]{
+    --ink:#f2f2f0;
+    --ink-2:#e2e2e0;
+    --gray-1:#a8a8a8;
+    --gray-2:#7c7c7c;
+    --gray-3:#555555;
+    --line:#2a2a2c;
+    --line-soft:#242426;
+    --paper:#161618;
+    --sunken:#1d1d20;
+    --highlight:#26262a;
+    --backdrop:#0e0e10;
+    /* on an --ink-filled surface the ink is now near-white, so text on it must be dark */
+    --on-ink:#161618;
+    --ok:#4ade80;
+    --danger:#ff6b6b;
+    --danger-strong:#7a2018;
+    --scroll-thumb:#3a3a3d;
+    --scroll-track:#161618;
+    --on-ink-border:rgba(0,0,0,.28);
+    --on-ink-fill:rgba(0,0,0,.18);
+    --on-ink-faint:rgba(0,0,0,.6);
+    --focus:#5b8cff;
   }
 
   *{ box-sizing:border-box; margin:0; padding:0; }
@@ -19,7 +62,7 @@
 
   body{
     font-family:var(--sans);
-    background:#e9e9e7;
+    background:var(--backdrop);
     color:var(--ink);
     -webkit-font-smoothing:antialiased;
     text-rendering:optimizeLegibility;
@@ -104,18 +147,22 @@
     border-bottom:1px solid var(--line-soft);
     font-size:12.5px; color:var(--gray-1);
   }
-  .filterbar a{
+  .filterbar a,
+  .filterbar button.btn-reset{
     color:var(--gray-1); text-decoration:none; cursor:pointer;
+    font-size:12.5px;
     padding-bottom:3px; border-bottom:1.5px solid transparent;
   }
-  .filterbar a.active{ color:var(--ink); border-bottom-color:var(--ink); }
-  .filterbar a:hover{ color:var(--ink); }
+  .filterbar a.active,
+  .filterbar button.btn-reset.active{ color:var(--ink); border-bottom-color:var(--ink); }
+  .filterbar a:hover,
+  .filterbar button.btn-reset:hover{ color:var(--ink); }
   .filterbar .spacer{ flex:1; }
   .filterbar .count{ color:var(--gray-2); font-size:11.5px; }
 
   .list{ flex:1; overflow-y:auto; }
   .list::-webkit-scrollbar{ width:9px; }
-  .list::-webkit-scrollbar-thumb{ background:#e2e2e2; border-radius:9px; border:3px solid #fff; }
+  .list::-webkit-scrollbar-thumb{ background:var(--scroll-thumb); border-radius:9px; border:3px solid var(--scroll-track); }
 
   .mail{
     padding:18px 40px 19px 40px;
@@ -221,7 +268,7 @@
     display:inline-flex; align-items:center; gap:6px;
   }
   .comp-head .status::before{
-    content:""; width:6px; height:6px; border-radius:50%; background:#111; display:inline-block;
+    content:""; width:6px; height:6px; border-radius:50%; background:var(--ink); display:inline-block;
   }
 
   .thread{
@@ -230,7 +277,7 @@
     background:var(--sunken);
   }
   .thread::-webkit-scrollbar{ width:9px; }
-  .thread::-webkit-scrollbar-thumb{ background:#e2e2e2; border-radius:9px; border:3px solid var(--sunken); }
+  .thread::-webkit-scrollbar-thumb{ background:var(--scroll-thumb); border-radius:9px; border:3px solid var(--sunken); }
 
   .daystamp{
     text-align:center;
@@ -287,6 +334,7 @@
     padding:3px 0;
     cursor:pointer;
     display:flex; gap:9px;
+    width:100%; text-align:left;
   }
   .brief-item:hover .b-sub{ color:var(--ink); }
   .brief-item .b-mark{ color:var(--gray-3); flex:0 0 auto; }
@@ -298,7 +346,7 @@
   .msg.user{ display:flex; justify-content:flex-end; }
   .msg.user .bubble{
     background:var(--ink);
-    color:#fff;
+    color:var(--on-ink);
     font-size:13.5px; line-height:1.45;
     padding:11px 15px;
     border-radius:14px 14px 4px 14px;
@@ -313,6 +361,7 @@
     border-radius:8px;
     padding:12px 14px;
     cursor:pointer;
+    width:100%; text-align:left; display:block;
     transition:border-color .15s ease, box-shadow .15s ease;
   }
   .cardref:hover{ border-color:var(--gray-3); box-shadow:0 2px 8px rgba(0,0,0,.04); }
@@ -470,6 +519,7 @@
   }
   .sb-item{
     display:flex; align-items:center; justify-content:space-between;
+    width:100%;
     padding:8px 10px; border-radius:7px; cursor:pointer;
     font-size:13.5px; color:var(--ink-2);
   }
@@ -555,13 +605,16 @@
   }
   .d-close{ font-size:12.5px; color:var(--gray-1); cursor:pointer; }
   .d-close:hover{ color:var(--ink); }
-  .d-actions{ display:flex; gap:18px; font-size:12.5px; color:var(--gray-1); }
-  .d-actions span{ cursor:pointer; }
-  .d-actions span:hover{ color:var(--ink); }
+  .d-actions{ display:flex; gap:18px; font-size:12.5px; color:var(--gray-1); align-items:center; }
+  .d-actions span,
+  .d-actions button.btn-reset{ cursor:pointer; color:var(--gray-1); }
+  .d-actions span:hover,
+  .d-actions button.btn-reset:hover:not(:disabled){ color:var(--ink); }
+  .d-actions button.btn-reset:disabled{ cursor:default; }
 
   .detail-scroll{ flex:1; overflow-y:auto; padding:34px 44px 60px; }
   .detail-scroll::-webkit-scrollbar{ width:9px; }
-  .detail-scroll::-webkit-scrollbar-thumb{ background:#e2e2e2; border-radius:9px; border:3px solid #fff; }
+  .detail-scroll::-webkit-scrollbar-thumb{ background:var(--scroll-thumb); border-radius:9px; border:3px solid var(--scroll-track); }
   .d-label{
     font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--gray-1);
     margin-bottom:14px; display:inline-flex; align-items:center; gap:7px;
@@ -575,6 +628,8 @@
   .d-from .d-email{ font-size:12.5px; color:var(--gray-2); margin-left:8px; }
   .d-time{ font-size:12px; color:var(--gray-2); white-space:nowrap; }
   .d-to{ font-size:12.5px; color:var(--gray-1); margin-top:4px; }
+  .d-to button.btn-reset{ color:var(--gray-1); cursor:pointer; }
+  .d-to button.btn-reset:hover{ color:var(--ink); }
   .d-rule{ height:1px; background:var(--line-soft); margin:22px 0 26px; }
   .d-body{ font-family:var(--serif); font-size:16px; line-height:1.62; color:var(--ink-2); max-width:640px; }
   .d-body p{ margin-bottom:16px; }
@@ -585,8 +640,14 @@
   /* ---- HTML email (sandboxed iframe) ---- */
   .d-html{ max-width:660px; }
   .d-html-frame{
-    width:100%; max-width:660px; border:none; background:transparent;
+    width:100%; max-width:660px; border:none; background:#ffffff;
     display:block; overflow:hidden;
+  }
+  /* The email renders on a fixed light surface in both themes (sender markup isn't safely
+     invertible); in dark mode frame it as a card so it reads as a distinct page, not a glaring slab. */
+  :root[data-theme="dark"] .d-html-frame{
+    border-radius:8px; padding:0;
+    box-shadow:0 0 0 1px var(--line);
   }
   .d-remote-banner{
     display:flex; align-items:center; gap:14px; justify-content:space-between;
@@ -629,9 +690,11 @@
   .d-att-dl{ flex:0 0 auto; font-size:15px; color:var(--gray-2); }
   .d-att:hover .d-att-dl{ color:var(--ink); }
   .d-reply{
-    margin-top:36px; max-width:640px; display:flex; align-items:center; gap:14px;
+    margin-top:36px; max-width:640px; width:100%; display:flex; align-items:center; gap:14px;
     border:1px solid var(--line); border-radius:10px; padding:13px 16px; cursor:text;
+    text-align:left; background:var(--paper);
   }
+  .d-reply:hover{ border-color:var(--gray-3); }
   .d-reply .ph{ flex:1; font-size:14px; color:var(--gray-2); font-style:italic; font-family:var(--serif); }
   .d-reply .send{ font-size:12px; color:var(--gray-2); }
 
@@ -677,7 +740,7 @@
   .ih-top{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
   .ih-top .crumb{ margin-bottom:0; }
   .compose-btn{
-    font-family:var(--sans); font-size:11.5px; font-weight:600; color:#fff;
+    font-family:var(--sans); font-size:11.5px; font-weight:600; color:var(--on-ink);
     background:var(--ink); border:1px solid var(--ink); border-radius:7px;
     padding:5px 12px; cursor:pointer; transition:opacity .15s ease;
   }
@@ -708,25 +771,25 @@
   .bulkbar{
     display:flex; align-items:center; gap:16px;
     padding:10px 40px; border-bottom:1px solid var(--line);
-    background:var(--ink); color:#fff;
+    background:var(--ink); color:var(--on-ink);
   }
   .window.reading .bulkbar{ padding:9px 22px; gap:12px; }
   .bulkbar .bb-count{ font-size:12px; font-weight:600; letter-spacing:.02em; }
   .bulkbar .bb-actions{ display:flex; align-items:center; gap:8px; flex:1; }
   .bulkbar .bb-actions button{
-    font-family:var(--sans); font-size:11.5px; font-weight:500; color:#fff;
-    background:transparent; border:1px solid rgba(255,255,255,.32);
+    font-family:var(--sans); font-size:11.5px; font-weight:500; color:var(--on-ink);
+    background:transparent; border:1px solid var(--on-ink-border);
     border-radius:7px; padding:4px 11px; cursor:pointer; transition:background .14s ease;
   }
-  .bulkbar .bb-actions button:hover{ background:rgba(255,255,255,.14); }
+  .bulkbar .bb-actions button:hover{ background:var(--on-ink-fill); }
   .bulkbar .bb-move{
-    font-family:var(--sans); font-size:11.5px; color:#fff;
-    background:transparent; border:1px solid rgba(255,255,255,.32);
+    font-family:var(--sans); font-size:11.5px; color:var(--on-ink);
+    background:transparent; border:1px solid var(--on-ink-border);
     border-radius:7px; padding:4px 8px; cursor:pointer;
   }
-  .bulkbar .bb-move option{ color:var(--ink); }
-  .bulkbar .bb-clear{ font-size:11.5px; color:rgba(255,255,255,.7); cursor:pointer; }
-  .bulkbar .bb-clear:hover{ color:#fff; }
+  .bulkbar .bb-move option{ color:var(--ink); background:var(--paper); }
+  .bulkbar .bb-clear{ font-size:11.5px; color:var(--on-ink-faint); cursor:pointer; }
+  .bulkbar .bb-clear:hover{ color:var(--on-ink); }
 
   /* ============ Detail bar separator ============ */
   .d-actions .d-sep{ color:var(--gray-3); cursor:default; }
@@ -778,7 +841,7 @@
     pointer-events:auto;
     display:flex; align-items:center; gap:14px;
     min-width:260px; max-width:440px;
-    background:var(--ink); color:#fff;
+    background:var(--ink); color:var(--on-ink);
     border-radius:10px; padding:11px 14px;
     box-shadow:0 12px 32px rgba(0,0,0,.28);
     font-family:var(--sans); font-size:13px;
@@ -786,19 +849,23 @@
   }
   @keyframes toast-in{ from{ opacity:0; transform:translateY(8px); } to{ opacity:1; transform:translateY(0); } }
   .toast-msg{ flex:1; }
-  .toast.toast-error{ background:#b3261e; }
+  /* error toast keeps a white-on-red treatment in both themes (always-dark surface) */
+  .toast.toast-error{ background:var(--danger-strong); color:#fff; }
+  .toast.toast-error .toast-undo{ color:#fff; border-color:rgba(255,255,255,.4); }
+  .toast.toast-error .toast-x{ color:rgba(255,255,255,.6); }
+  .toast.toast-error .toast-x:hover{ color:#fff; }
   .toast.toast-success{ background:var(--ink); }
   .toast-undo{
-    font-family:var(--sans); font-size:12px; font-weight:600; color:#fff;
-    background:transparent; border:1px solid rgba(255,255,255,.4);
+    font-family:var(--sans); font-size:12px; font-weight:600; color:var(--on-ink);
+    background:transparent; border:1px solid var(--on-ink-border);
     border-radius:6px; padding:3px 10px; cursor:pointer; transition:background .14s ease;
   }
-  .toast-undo:hover{ background:rgba(255,255,255,.16); }
+  .toast-undo:hover{ background:var(--on-ink-fill); }
   .toast-x{
-    background:transparent; border:none; color:rgba(255,255,255,.6);
+    background:transparent; border:none; color:var(--on-ink-faint);
     font-size:16px; line-height:1; cursor:pointer; padding:0 2px;
   }
-  .toast-x:hover{ color:#fff; }
+  .toast-x:hover{ color:var(--on-ink); }
 
   /* ============ Shortcuts cheat-sheet ============ */
   .kbd{
@@ -850,3 +917,100 @@
     font-size:10px; letter-spacing:.1em; text-transform:uppercase;
     color:var(--gray-2); font-weight:600;
   }
+
+  /* ============ Accessibility: keyboard focus rings ============ */
+  /* Visible focus only for keyboard users (mouse clicks don't trigger :focus-visible). */
+  :focus-visible{ outline:2px solid var(--focus); outline-offset:2px; border-radius:4px; }
+  /* The inverted bulkbar/toast surfaces need a light ring to stay visible on --ink. */
+  .bulkbar :focus-visible,
+  .toast :focus-visible{ outline-color:var(--on-ink); }
+  /* Don't double-ring native controls that already render their own when we add outline. */
+  input:focus-visible, textarea:focus-visible, select:focus-visible{ outline-offset:0; }
+
+  /* Bare <button> elements used purely as clickable text/icons: strip the UA chrome so the
+     existing class styles still apply (a11y refactor swapped clickable <div>/<span> -> <button>). */
+  .btn-reset{
+    font:inherit; color:inherit; background:transparent; border:none; padding:0; margin:0;
+    text-align:inherit; cursor:pointer; -webkit-app-region:no-drag;
+  }
+  .btn-reset:disabled{ cursor:default; }
+
+  /* ============ Thread list (listbox) a11y ============ */
+  .list[role="listbox"]:focus{ outline:none; }
+  .list .vrow > .mail[role="option"]{ outline:none; }
+  /* keyboard-active row gets the ring on the option, not the scroll container */
+  .mail[role="option"]:focus-visible{ outline:2px solid var(--focus); outline-offset:-2px; }
+
+  /* ============ Responsive: collapse panes on smaller windows ============ */
+  /* The detail pane stays the priority surface; below this width the inbox list narrows. */
+  @media (max-width: 1100px){
+    .inbox{ flex-basis:340px; }
+    .window.reading .inbox{ flex:0 0 240px; }
+    .companion{ width:min(380px, calc(100% - 36px)); }
+  }
+  /* Narrow windows: the floating companion would crowd the panes — let it span and the inbox
+     shrink to a usable minimum. Panes already flex; just tighten the fixed bases. */
+  @media (max-width: 820px){
+    .inbox{ flex-basis:260px; min-width:220px; }
+    .inbox-head{ padding:22px 20px 14px; }
+    .filterbar{ padding:12px 20px; gap:12px 14px; }
+    .mail{ padding:14px 20px; }
+    .detail-scroll{ padding:26px 24px 48px; }
+    .companion{ top:54px; right:12px; bottom:12px; width:min(340px, calc(100% - 24px)); }
+    .resize-handle{ display:none; } /* manual resize is moot once bases are this tight */
+  }
+  /* Very narrow: collapse to a single visible pane. The inbox owns the width; the detail pane
+     overlays it (the user opens a thread, reads, Escs back). Companion hides to reclaim space. */
+  @media (max-width: 620px){
+    .panes{ position:relative; }
+    .inbox{ flex:1 1 auto; min-width:0; }
+    .window.reading .inbox{ flex:1 1 auto; }
+    .window.reading .detail{
+      position:absolute; inset:0; z-index:30; min-width:0;
+      box-shadow:-8px 0 24px rgba(0,0,0,.12);
+    }
+    .companion{ display:none; }
+  }
+
+  /* ============ Settings form (sections) ============ */
+  .set-section{ margin:0 0 22px; }
+  .set-section:last-child{ margin-bottom:0; }
+  .set-section > .set-h{
+    font-size:10.5px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--gray-2); margin-bottom:10px;
+  }
+  .set-field{ margin-bottom:12px; }
+  .set-field:last-child{ margin-bottom:0; }
+  .set-field > .set-label{
+    display:block; font-size:12px; color:var(--gray-1); margin-bottom:5px;
+  }
+  .set-input, .set-select{
+    font-family:var(--sans); font-size:13px; color:var(--ink);
+    background:var(--paper); border:1px solid var(--line); border-radius:8px;
+    padding:6px 10px; outline:none; width:100%;
+  }
+  .set-select{ cursor:pointer; }
+  .set-input::placeholder{ color:var(--gray-2); }
+  .set-row{ display:flex; align-items:center; gap:10px; }
+  .set-row .set-input, .set-row .set-select{ flex:1; }
+  .set-check{
+    display:flex; align-items:center; gap:10px; cursor:pointer; font-size:13px; color:var(--ink-2);
+  }
+  .set-check input{ width:15px; height:15px; accent-color:var(--ink); cursor:pointer; }
+  .set-hint{ font-size:11.5px; color:var(--gray-2); margin-top:5px; line-height:1.5; }
+  .set-textarea{
+    font-family:var(--sans); font-size:13px; line-height:1.5; color:var(--ink);
+    background:var(--paper); border:1px solid var(--line); border-radius:8px;
+    padding:8px 10px; outline:none; width:100%; min-height:76px; resize:vertical;
+  }
+  .seg{ display:inline-flex; border:1px solid var(--line); border-radius:8px; overflow:hidden; }
+  .seg button{
+    font-family:var(--sans); font-size:12.5px; color:var(--gray-1);
+    background:var(--paper); border:none; border-right:1px solid var(--line);
+    padding:6px 14px; cursor:pointer; transition:background .14s ease, color .14s ease;
+  }
+  .seg button:last-child{ border-right:none; }
+  .seg button:hover{ color:var(--ink); }
+  .seg button.on{ background:var(--ink); color:var(--on-ink); }
+  .set-status-ok{ color:var(--ok); }
+  .set-status-bad{ color:var(--danger); }

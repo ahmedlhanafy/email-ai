@@ -13,14 +13,18 @@ function CitationCard({ citation }: { citation: Citation }): JSX.Element {
   const openThreadAndSurface = useStore((s) => s.openThreadAndSurface)
   const labelLine = `${relTime(citation.date)}`
   return (
-    <div className="cardref" onClick={() => void openThreadAndSurface(citation.threadId)}>
+    <button
+      type="button"
+      className="btn-reset cardref"
+      onClick={() => void openThreadAndSurface(citation.threadId)}
+    >
       <div className="cr-top">
         <span className="cr-from">{citation.from}</span>
         <span className="cr-label">{labelLine}</span>
       </div>
       <div className="cr-subj">{citation.subject}</div>
       <div className="cr-arrow">↗ open in inbox</div>
-    </div>
+    </button>
   )
 }
 
@@ -57,16 +61,24 @@ export function CompanionPane(): JSX.Element {
           <h2>Beside your mail</h2>
           <div className="comp-head-right">
             <span className="status">{chatAsking ? 'thinking…' : 'caught up'}</span>
-            <span
-              className="comp-expand"
+            <button
+              type="button"
+              className="btn-reset comp-expand"
+              aria-label={companionFull ? 'Collapse companion' : 'Expand companion'}
               title={companionFull ? 'Collapse' : 'Expand'}
               onClick={() => setCompanionFull(!companionFull)}
             >
               {companionFull ? '⤡' : '⤢'}
-            </span>
-            <span className="comp-close" title="Hide companion" onClick={() => setCompanion(false)}>
+            </button>
+            <button
+              type="button"
+              className="btn-reset comp-close"
+              aria-label="Hide companion"
+              title="Hide companion"
+              onClick={() => setCompanion(false)}
+            >
               ✕
-            </span>
+            </button>
           </div>
         </div>
       </div>
@@ -90,8 +102,9 @@ export function CompanionPane(): JSX.Element {
                         <span className="n">{g.items.length}</span>
                       </div>
                       {g.items.map((item) => (
-                        <div
-                          className="brief-item"
+                        <button
+                          type="button"
+                          className="btn-reset brief-item"
                           key={item.messageId}
                           onClick={() => void openThreadAndSurface(item.threadId)}
                         >
@@ -100,7 +113,7 @@ export function CompanionPane(): JSX.Element {
                             <span className="b-name">{item.from}</span>{' '}
                             <span className="b-sub">{item.subject}</span>
                           </span>
-                        </div>
+                        </button>
                       ))}
                     </div>
                   ))}
@@ -155,9 +168,9 @@ export function CompanionPane(): JSX.Element {
               if (e.key === 'Enter') submit()
             }}
           />
-          <span className="send" onClick={submit}>
+          <button type="button" className="btn-reset send" onClick={submit}>
             Ask ↵
-          </span>
+          </button>
         </div>
         <div className="typing-hint">Asking surfaces the relevant mail on the left</div>
       </div>

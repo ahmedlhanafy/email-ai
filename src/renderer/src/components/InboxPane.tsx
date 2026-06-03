@@ -127,29 +127,38 @@ export function InboxPane(): JSX.Element {
         </div>
       ) : (
         <>
-          <nav className="filterbar">
+          <nav className="filterbar" aria-label="Filter conversations">
             {tabs.map((t) => (
-              <a
+              <button
                 key={t.label}
-                className={activeLabel === t.value ? 'active' : ''}
+                type="button"
+                className={'btn-reset' + (activeLabel === t.value ? ' active' : '')}
+                aria-pressed={activeLabel === t.value}
                 onClick={() => setActiveLabel(t.value)}
               >
                 {t.label}
-              </a>
+              </button>
             ))}
             <div className="spacer"></div>
-            <a
-              className="selectall"
+            <button
+              type="button"
+              className="btn-reset selectall"
               onClick={() => (allSelected ? useStore.getState().clearSelection() : selectAll(visible.map((t) => t.id)))}
             >
               {allSelected ? 'Clear' : 'Select all'}
-            </a>
+            </button>
             <span className="count">{activeLabel ? `Showing ${visible.length}` : 'Showing all'}</span>
           </nav>
 
           {selected.size > 0 ? <BulkBar count={selected.size} /> : null}
 
-          <div className="list" ref={vlist.containerRef} onScroll={onScroll}>
+          <div
+            className="list"
+            ref={vlist.containerRef}
+            onScroll={onScroll}
+            role="listbox"
+            aria-label={`${folderTitle} conversations`}
+          >
             {visible.length === 0 ? (
               <div className="inbox-empty">Nothing here.</div>
             ) : (
@@ -222,9 +231,9 @@ function BulkBar({ count }: { count: number }): JSX.Element {
           ))}
         </select>
       </div>
-      <span className="bb-clear" onClick={() => clearSelection()}>
+      <button type="button" className="btn-reset bb-clear" onClick={() => clearSelection()}>
         Cancel
-      </span>
+      </button>
     </div>
   )
 }

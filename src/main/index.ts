@@ -25,6 +25,18 @@ import { HeartbeatService } from './heartbeat/heartbeat-service'
 import { Notifier } from './heartbeat/notifier'
 import { SnoozeEngine } from './heartbeat/snooze-engine'
 import type { ThreadId } from '@shared/domain/ids'
+import { installApplicationMenu, menuActionsFromBus } from './platform/menu'
+import { TrayController } from './platform/tray'
+import {
+  setAppUserModelId,
+  startCrashReporter,
+  wirePowerMonitor,
+  wireGracefulQuit,
+  wireErrorCapture,
+  wireRendererRecovery
+} from './platform/lifecycle'
+import { registerMailtoProtocol, extractMailtoFromArgv } from './platform/deeplinks'
+import type { ParsedMailto } from './platform/mailto'
 
 /**
  * Construct the post-init services on top of the boot deps + opened storage, producing the
@@ -104,6 +116,13 @@ let mainWindow: BrowserWindow | null = null
  * is up, so we stash the target and flush it on did-finish-load.
  */
 let pendingOpenThread: ThreadId | null = null
+/**
+ * A compose payload (menu/tray trigger or parsed mailto:) the renderer should open once it has
+ * loaded. Set when the window had to be (re)created before we could emit 'compose:new'. Flushed on
+ * did-finish-load. Only the most recent pending compose is kept.
+ */
+let pendingCompose: ParsedMailto | null = null
+let trayController: TrayController | null = null
 
 function buildCoreContainer(): CoreContainer {
   const logger = createLogger('main')
@@ -143,6 +162,11 @@ function createWindow(container: CoreContainer): BrowserWindow {
     if (pendingOpenThread !== null) {
       container.bus.emit('app:openThread', { threadId: pendingOpenThread })
       pendingOpenThread = null
+    }
+    // Flush a deferred compose (menu/tray/mailto) raised before the renderer was up.
+    if (pendingCompose !== null) {
+      container.bus.emit('compose:new', pendingCompose)
+      pendingCompose = null
     }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
@@ -186,6 +210,33 @@ function handleNotificationClick(container: AppContainer, threadId: ThreadId | n
   }
 }
 
+/**
+ * Open a fresh compose surface: focus/restore/show the window (recreating it if it was closed), then
+ * emit 'compose:new' with the (optional) prefill. Sources: the menu's New Message, the tray Compose
+ * item, and a clicked mailto: deep link. If the window had to be recreated the renderer isn't loaded
+ * yet, so the emit is deferred to did-finish-load via pendingCompose.
+ */
+function handleComposeNew(container: AppContainer, prefill: ParsedMailto): void {
+  const existing = mainWindow && !mainWindow.isDestroyed()
+  const win = ensureWindow(container)
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  if (existing) {
+    container.bus.emit('compose:new', prefill)
+  } else {
+    pendingCompose = prefill
+  }
+}
+
+// Windows taskbar grouping / notification attribution + local crash dumps. Must run before any
+// window or notification is created.
+setAppUserModelId()
+startCrashReporter()
+
+/** Set once the AppContainer exists (inside whenReady); lets early app-event handlers route compose. */
+let appContainer: AppContainer | null = null
+
 // Self-test runs headless with ephemeral DBs and must not contend for the single-instance lock
 // (so it can run while a dev instance is open).
 const isSelfTest = process.argv.includes('--selftest')
@@ -193,11 +244,14 @@ const gotLock = isSelfTest ? true : app.requestSingleInstanceLock()
 if (!gotLock) {
   app.quit()
 } else {
-  app.on('second-instance', () => {
+  app.on('second-instance', (_event, argv) => {
     if (mainWindow) {
       if (mainWindow.isMinimized()) mainWindow.restore()
       mainWindow.focus()
     }
+    // Windows/Linux warm-start deep link: a mailto: may ride in the second-launch argv.
+    const parsed = extractMailtoFromArgv(argv)
+    if (parsed && appContainer) handleComposeNew(appContainer, parsed)
   })
 
   app.whenReady().then(async () => {
@@ -214,10 +268,50 @@ if (!gotLock) {
     }
 
     const container = buildAppContainer(core, storage)
+    appContainer = container
     // Notification click-through routes here: focus/recreate the window + navigate to the thread.
     core.notifier.setClickHandler(({ threadId }) => handleNotificationClick(container, threadId))
     registerAll(container)
     mainWindow = createWindow(container)
+
+    // ---- platform integration: menu, tray + unread badge, lifecycle, deep links ----
+    installApplicationMenu(menuActionsFromBus(core.bus))
+
+    trayController = new TrayController(
+      container.repos,
+      {
+        open: () => {
+          const win = ensureWindow(container)
+          if (win.isMinimized()) win.restore()
+          win.show()
+          win.focus()
+        },
+        compose: () => handleComposeNew(container, {})
+      },
+      core.logger.child('tray')
+    )
+    trayController.init()
+    trayController.refreshBadge()
+    // Recompute the dock/taskbar unread badge whenever mail changes, and on a slow timer as a backstop.
+    container.bus.on('sync:changeset', () => trayController?.refreshBadge())
+    container.scheduler.every('unread-badge', 60_000, () => trayController?.refreshBadge())
+
+    // OS suspend/resume pauses/re-arms scheduler timers; before-quit stops timers + flushes the DB.
+    wirePowerMonitor(core.scheduler, core.logger.child('power'))
+    wireGracefulQuit(core.scheduler, storage.db, core.logger.child('quit'))
+    app.on('before-quit', () => trayController?.dispose())
+    // Process-level crash capture -> log + 'ui:toast' error (never silent).
+    wireErrorCapture(core.bus, core.logger.child('crash'))
+    // A dead renderer reloads/recreates instead of leaving a blank window.
+    wireRendererRecovery(
+      () => mainWindow,
+      () => {
+        mainWindow = createWindow(container)
+      },
+      core.logger.child('renderer')
+    )
+    // mailto: deep links (macOS 'open-url' + cold-start argv) open a prefilled compose.
+    registerMailtoProtocol((parsed) => handleComposeNew(container, parsed), core.logger.child('deeplink'))
 
     // initial sync, then embed + label backfill, then live push simulation
     void container.ai.refreshChatAvailability()
@@ -235,7 +329,16 @@ if (!gotLock) {
         // Retry due outbox rows (backoff/restart recovery) + TTL-sweep stale echo fingerprints.
         container.scheduler.every('outbox-drain', 30_000, () => container.outbox.drain())
         container.scheduler.every('echo-sweep', 5 * 60_000, () => container.sync.echo.sweep())
+        // Prune terminal outbox rows so the table can't grow unbounded (sent > 24h, capped failed
+        // history). Run hourly + once at startup to reclaim anything left from a prior session.
+        container.scheduler.every('outbox-prune', 60 * 60_000, () => {
+          const removed = container.repos.outbox.pruneTerminal()
+          if (removed > 0) container.logger.debug(`pruned ${removed} terminal outbox row(s)`)
+        })
+        container.repos.outbox.pruneTerminal()
         void container.outbox.drain()
+        // Initial sync may have landed new mail before the badge listener was live — recompute now.
+        trayController?.refreshBadge()
       })
       .catch((e) => container.logger.error('startup sync/index failed', e))
 

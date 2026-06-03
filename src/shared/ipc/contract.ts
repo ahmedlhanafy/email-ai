@@ -20,6 +20,7 @@ import type { SearchResponse } from '../domain/search'
 import type { AskResult, Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
+import type { SettingsView, SettingsPatch } from '../domain/settings'
 
 // Request/response channels (renderer -> main, awaited).
 export interface IpcRequestMap {
@@ -251,6 +252,33 @@ export interface IpcRequestMap {
 
   /** Restore the snapshot captured by a folder-moving triage verb. No-op (ok:false) if expired/unknown. */
   'mail:undo': { req: { undoToken: string }; res: { ok: boolean } }
+
+  // ---- settings (Phase 8 / WS8) ----
+  /**
+   * Renderer-safe view of AppConfig. NEVER carries secrets/keys — whether a cloud BYOK key is set is
+   * reflected only by the `hasKey` booleans on 'ai:status'. `quietHours.start/end` are MINUTES-since-
+   * midnight (0..1439), inclusive start / exclusive end, wrapping midnight when start > end.
+   */
+  'settings:get': { req: Record<string, never>; res: SettingsView }
+  /**
+   * Partial update of the settings view. The `patch` is zod-validated at the handler boundary, then
+   * persisted (atomically) via ConfigStore.update. Side effects by field:
+   *   - chatProvider / chatModel / ollamaBaseUrl / ollamaModel / providerMode -> c.ai.reconfigure()
+   *     (rebuilds the chat backend in place + re-probes; active provider falls back to Ollama when a
+   *     cloud key is missing). providerMode also affects which adapters newly-added accounts use.
+   *   - quietHours / notificationsEnabled -> read live by HeartbeatService/SnoozeEngine each tick (no
+   *     restart needed; no explicit re-arm required).
+   *   - theme -> persisted only; the renderer reads it and applies it (and may track 'system').
+   * Returns the refreshed view.
+   */
+  'settings:set': { req: { patch: SettingsPatch }; res: SettingsView }
+  /** Read a per-account signature (null when unset / account unknown). */
+  'settings:getSignature': { req: { accountId: AccountId }; res: { signature: string | null } }
+  /** Set (or clear, with null) a per-account signature. */
+  'settings:setSignature': {
+    req: { accountId: AccountId; signature: string | null }
+    res: { ok: true }
+  }
 }
 
 /** Attachment payload the renderer sends with a compose/send request (base64 bytes inline). */
@@ -292,6 +320,23 @@ export interface IpcEventMap {
    * thread. `threadId` is null when the source nudge/reminder isn't thread-scoped.
    */
   'app:openThread': { threadId: ThreadId | null }
+  /**
+   * Open a fresh compose window/pane. Emitted by the application menu's "New Message" (Cmd+N), the
+   * tray "Compose" item, and the OS deep-link handler (a clicked `mailto:` URL). When the source is a
+   * mailto: link the parsed recipients/subject/body are passed so the renderer can pre-fill the draft;
+   * all fields are optional (a bare menu/tray trigger carries none of them).
+   */
+  'compose:new': {
+    to?: EmailAddress[]
+    cc?: EmailAddress[]
+    bcc?: EmailAddress[]
+    subject?: string
+    bodyText?: string
+  }
+  /** Open the settings panel. Emitted by the application menu "Settings…" item (Cmd+,). */
+  'app:openSettings': Record<string, never>
+  /** Focus the search input. Emitted by the application menu "Search" item (Cmd+F). */
+  'app:focusSearch': Record<string, never>
   /** A queued send was delivered (Sent copy will arrive via the subsequent sync). */
   'mail:sent': { accountId: AccountId; draftId: string | null }
   /** A compose draft was created/updated/deleted; the renderer refreshes its drafts list. */

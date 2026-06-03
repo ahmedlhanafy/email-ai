@@ -36,9 +36,12 @@ export class SnoozeEngine {
   }
 
   private inQuietHours(): boolean {
-    const { start, end } = this.config.get().quietHours
-    const h = new Date().getHours()
-    return start > end ? h >= start || h < end : h >= start && h < end
+    const { start, end, enabled } = this.config.get().quietHours
+    if (!enabled) return false
+    const now = new Date()
+    // Minutes-since-midnight, mirroring HeartbeatService.
+    const m = now.getHours() * 60 + now.getMinutes()
+    return start > end ? m >= start || m < end : m >= start && m < end
   }
 
   /** Snooze a thread until `untilMs`; it drops from non-snoozed listings. Emits a changeset. */
@@ -79,7 +82,9 @@ export class SnoozeEngine {
       })
       if (n) {
         this.bus.emit('nudge:new', n)
-        if (!this.inQuietHours()) this.notifier.show('Back in your inbox', subject, { threadId })
+        if (this.config.get().notificationsEnabled && !this.inQuietHours()) {
+          this.notifier.show('Back in your inbox', subject, { threadId })
+        }
       }
     }
     if (due.length > 0) this.log.info(`snooze sweep returned ${due.length} thread(s)`)

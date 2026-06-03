@@ -81,23 +81,27 @@ export function SidebarDrawer(): JSX.Element {
           <div className="sb-group">
             <div className="gh">Mailboxes</div>
             {WELL_KNOWN_FOLDERS.map((f) => (
-              <div
-                className={'sb-item' + (!snoozedView && activeFolder === f ? ' active' : '')}
+              <button
+                type="button"
+                className={'btn-reset sb-item' + (!snoozedView && activeFolder === f ? ' active' : '')}
+                aria-pressed={!snoozedView && activeFolder === f}
                 key={f}
                 onClick={() => pickFolder(f)}
               >
                 <span>{FOLDER_LABELS[f]}</span>
-              </div>
+              </button>
             ))}
-            <div
-              className={'sb-item' + (snoozedView ? ' active' : '')}
+            <button
+              type="button"
+              className={'btn-reset sb-item' + (snoozedView ? ' active' : '')}
+              aria-pressed={snoozedView}
               onClick={() => {
                 void showSnoozed()
                 setSidebar(false)
               }}
             >
               <span>Snoozed</span>
-            </div>
+            </button>
           </div>
 
           {customFolders.length > 0 ? (
@@ -106,14 +110,16 @@ export function SidebarDrawer(): JSX.Element {
               {customFolders.map((l) => {
                 const ct = countFor(l.name)
                 return (
-                  <div
-                    className={'sb-item' + (activeLabel === l.name ? ' active' : '')}
+                  <button
+                    type="button"
+                    className={'btn-reset sb-item' + (activeLabel === l.name ? ' active' : '')}
+                    aria-pressed={activeLabel === l.name}
                     key={l.id}
                     onClick={() => pickLabel(l.name)}
                   >
                     <span>{l.name}</span>
                     {ct > 0 ? <span className="ct">{ct}</span> : null}
-                  </div>
+                  </button>
                 )
               })}
             </div>
@@ -125,49 +131,53 @@ export function SidebarDrawer(): JSX.Element {
               {aiLabels.map((l) => {
                 const ct = countFor(l.name)
                 return (
-                  <div
-                    className={'sb-item' + (activeLabel === l.name ? ' active' : '')}
+                  <button
+                    type="button"
+                    className={'btn-reset sb-item' + (activeLabel === l.name ? ' active' : '')}
+                    aria-pressed={activeLabel === l.name}
                     key={l.id}
                     onClick={() => pickLabel(l.name)}
                   >
                     <span>{l.name}</span>
                     {ct > 0 ? <span className="ct">{ct}</span> : null}
-                  </div>
+                  </button>
                 )
               })}
-              <div
-                className="sb-item"
+              <button
+                type="button"
+                className="btn-reset sb-item"
                 onClick={() => {
                   const n = window.prompt('New filter name')
                   if (n) void createFilter(n)
                 }}
               >
                 <span>+ New filter</span>
-              </div>
+              </button>
             </div>
           ) : null}
         </nav>
 
         <div className="sb-foot">
-          <div
-            className="sb-item"
+          <button
+            type="button"
+            className="btn-reset sb-item"
             onClick={() => {
               openCompose('new')
               setSidebar(false)
             }}
           >
             <span>Compose</span>
-          </div>
-          <div className="sb-item" onClick={() => setNudges(true)}>
+          </button>
+          <button type="button" className="btn-reset sb-item" onClick={() => setNudges(true)}>
             <span>Nudges</span>
             {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}
-          </div>
-          <div className="sb-item" onClick={() => setSettings(true)}>
+          </button>
+          <button type="button" className="btn-reset sb-item" onClick={() => setSettings(true)}>
             <span>Add account</span>
-          </div>
-          <div className="sb-item" onClick={() => setSettings(true)}>
+          </button>
+          <button type="button" className="btn-reset sb-item" onClick={() => setSettings(true)}>
             <span>Settings</span>
-          </div>
+          </button>
         </div>
       </aside>
     </>

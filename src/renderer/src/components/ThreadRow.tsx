@@ -51,8 +51,15 @@ export function ThreadRow({
     (isChecked ? ' selected' : '') +
     (selectedThreadId === thread.id ? ' opened' : '')
 
+  const isOpen = selectedThreadId === thread.id
   return (
-    <article className={classes} onClick={onClick}>
+    <article
+      className={classes}
+      onClick={onClick}
+      role="option"
+      aria-selected={isOpen}
+      aria-label={`${sender}: ${thread.subject || '(no subject)'}${thread.unreadCount > 0 ? ', unread' : ''}`}
+    >
       <input
         type="checkbox"
         className="mail-check"

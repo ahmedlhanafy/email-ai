@@ -20,6 +20,8 @@ import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
+import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
+import { applyTheme } from './theme'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
 
@@ -240,6 +242,10 @@ interface AppState {
   shortcutsOpen: boolean
   syncStatuses: SyncStatus[]
   aiStatus: AICapabilities | null
+  /** Renderer-safe settings view (settings:get), or null until first load. */
+  settings: SettingsView | null
+  /** True while a settings:get/set round-trip is in flight (drives the panel's busy state). */
+  settingsBusy: boolean
   nudges: Nudge[]
   reminders: Reminder[]
   catchup: Digest | null
@@ -381,6 +387,15 @@ interface AppState {
   /** Reschedule a reminder to fire again at `untilMs`; optimistically updates its due/status. */
   snoozeReminder: (id: string, untilMs: number) => Promise<void>
   refreshAiStatus: () => Promise<void>
+  /** Load the settings view (settings:get) and apply the theme. Called on boot + when the panel opens. */
+  loadSettings: () => Promise<void>
+  /**
+   * Persist a settings patch (settings:set), optimistically updating the local view and re-applying
+   * the theme. Surfaces a toast and reverts on error. quietHours must be sent WHOLE.
+   */
+  saveSettings: (patch: SettingsPatch) => Promise<void>
+  /** Set (or clear, with null) a per-account signature (settings:setSignature) + mirror onto accounts. */
+  setSignature: (accountId: AccountId, signature: string | null) => Promise<void>
   /** BYOK: write (or clear, when key is empty) a cloud provider's API key. Refreshes aiStatus. */
   setAiKey: (provider: 'anthropic' | 'openai', key: string) => Promise<void>
   /** BYOK: switch the active chat provider (+ model for cloud). Refreshes aiStatus. */
@@ -448,6 +463,8 @@ export const useStore = create<AppState>((set, get) => ({
   shortcutsOpen: false,
   syncStatuses: [],
   aiStatus: null,
+  settings: null,
+  settingsBusy: false,
   nudges: [],
   reminders: [],
   catchup: null,
@@ -488,7 +505,8 @@ export const useStore = create<AppState>((set, get) => ({
       get().loadNudges(),
       get().refreshAiStatus(),
       get().loadReminders(),
-      get().loadCatchup()
+      get().loadCatchup(),
+      get().loadSettings()
     ])
     // Details is open by default: preview the most recent thread (without marking it read).
     const first = get().threads[0]
@@ -508,6 +526,7 @@ export const useStore = create<AppState>((set, get) => ({
     set({ cmdkOpen: on })
   },
   setSettings(on) {
+    if (on) void get().loadSettings()
     set({ settingsOpen: on, sidebarOpen: false })
   },
   setNudges(on) {
@@ -1180,6 +1199,59 @@ export const useStore = create<AppState>((set, get) => ({
   async refreshAiStatus() {
     const aiStatus = await invoke('ai:status', {})
     set({ aiStatus })
+  },
+
+  async loadSettings() {
+    const settings = await invoke('settings:get', {})
+    set({ settings })
+    applyTheme(settings.theme)
+  },
+
+  async saveSettings(patch) {
+    const prev = get().settings
+    // Optimistic local merge so the panel reflects the change immediately; theme applies right away.
+    if (prev) {
+      const optimistic: SettingsView = { ...prev, ...patch }
+      set({ settings: optimistic })
+      if (patch.theme !== undefined) applyTheme(optimistic.theme)
+    }
+    set({ settingsBusy: true })
+    try {
+      const settings = await invoke('settings:set', { patch })
+      set({ settings })
+      applyTheme(settings.theme)
+      // AI-affecting fields rebuild the chat backend on the main side; pull the refreshed status.
+      if (
+        patch.chatProvider !== undefined ||
+        patch.chatModel !== undefined ||
+        patch.ollamaBaseUrl !== undefined ||
+        patch.ollamaModel !== undefined ||
+        patch.providerMode !== undefined
+      ) {
+        await get().refreshAiStatus()
+      }
+    } catch (e) {
+      // Revert to the last-known-good view (and theme) on failure.
+      if (prev) {
+        set({ settings: prev })
+        applyTheme(prev.theme)
+      }
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    } finally {
+      set({ settingsBusy: false })
+    }
+  },
+
+  async setSignature(accountId, signature) {
+    try {
+      await invoke('settings:setSignature', { accountId, signature })
+      // Mirror onto the in-memory accounts so a freshly-built compose picks it up without a refetch.
+      set((s) => ({
+        accounts: s.accounts.map((a) => (a.id === accountId ? { ...a, signature } : a))
+      }))
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
   },
 
   async setAiKey(provider, key) {

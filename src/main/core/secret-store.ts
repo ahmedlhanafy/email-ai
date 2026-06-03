@@ -1,8 +1,9 @@
 import { safeStorage } from 'electron'
 import { join } from 'path'
-import { readFileSync, writeFileSync, existsSync } from 'fs'
+import { readFileSync, existsSync } from 'fs'
 import type { AppPaths } from './paths'
 import type { Logger } from './logger'
+import { atomicWriteFileSync } from './atomic-write'
 
 /**
  * Encrypted key/value store for OAuth tokens and (future) BYOK cloud keys.
@@ -63,7 +64,9 @@ export class SecretStore {
 
   private persist(): void {
     try {
-      writeFileSync(this.file, JSON.stringify(this.data, null, 2), 'utf8')
+      // Atomic write: a crash mid-write must never corrupt the blob — a partial write would lose
+      // ALL stored OAuth tokens at once. Write temp + fsync + rename so the file is all-or-nothing.
+      atomicWriteFileSync(this.file, JSON.stringify(this.data, null, 2))
     } catch (e) {
       this.log.error('failed to persist secrets', e)
     }

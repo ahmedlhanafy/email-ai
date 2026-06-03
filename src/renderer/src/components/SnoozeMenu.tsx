@@ -68,13 +68,17 @@ export function SnoozeMenu({
   )
 }
 
-/** Stateful wrapper: a "Snooze" trigger button + its popover. `as` picks the trigger element style. */
+/**
+ * Stateful wrapper: a "Snooze" trigger button + its popover. The trigger is always a real <button>
+ * (keyboard-operable, aria-haspopup/expanded). `as` is retained for call-site compatibility but no
+ * longer changes the element — callers that passed a className get it; bare ones get `btn-reset` so
+ * the button inherits the surrounding text-control styling.
+ */
 export function SnoozeButton({
   onPick,
   className,
   label = 'Snooze',
-  align = 'left',
-  as = 'span'
+  align = 'left'
 }: {
   onPick: (untilMs: number) => void
   className?: string
@@ -83,19 +87,20 @@ export function SnoozeButton({
   as?: 'span' | 'button'
 }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const Trigger = as
   return (
     <span className="snooze-wrap" style={{ position: 'relative' }}>
-      <Trigger
-        {...(as === 'button' ? { type: 'button' as const } : {})}
-        className={className}
+      <button
+        type="button"
+        className={className ?? 'btn-reset'}
+        aria-haspopup="menu"
+        aria-expanded={open}
         onClick={(e: React.MouseEvent) => {
           e.stopPropagation()
           setOpen((v) => !v)
         }}
       >
         {label}
-      </Trigger>
+      </button>
       {open ? <SnoozeMenu align={align} onPick={onPick} onClose={() => setOpen(false)} /> : null}
     </span>
   )

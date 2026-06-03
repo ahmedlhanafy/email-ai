@@ -385,6 +385,32 @@ class ThreadsRepo {
     return threads
   }
 
+  /**
+   * Total unread message count across all accounts' Inbox folders, excluding currently-snoozed
+   * threads (mirrors the inbox listing semantics). Drives the dock/taskbar unread badge. Optionally
+   * scope to specific accounts.
+   */
+  inboxUnreadTotal(accountIds?: AccountId[]): number {
+    const now = Date.now()
+    const conds: string[] = [`(t.snooze_until IS NULL OR t.snooze_until <= ?)`]
+    const params: unknown[] = [now]
+    if (accountIds && accountIds.length > 0) {
+      conds.push(`t.account_id IN (${accountIds.map(() => '?').join(',')})`)
+      params.push(...accountIds)
+    }
+    // A thread is in the Inbox iff any of its messages carries the inbox well-known folder label.
+    conds.push(`EXISTS (
+      SELECT 1 FROM messages m
+      JOIN message_labels ml ON ml.message_id = m.id
+      JOIN labels l ON l.id = ml.label_id
+      WHERE m.thread_id = t.id AND l.well_known = 'inbox'
+    )`)
+    const row = this.db
+      .prepare(`SELECT COALESCE(SUM(t.unread_count), 0) AS n FROM threads t WHERE ${conds.join(' AND ')}`)
+      .get(...params) as { n: number }
+    return row.n
+  }
+
   /** Snooze a thread until `untilMs` (epoch ms). It disappears from non-snoozed listings until then. */
   snooze(threadId: ThreadId, untilMs: number): void {
     this.db.prepare(`UPDATE threads SET snooze_until = ? WHERE id = ?`).run(untilMs, threadId)
@@ -1356,6 +1382,31 @@ class OutboxRepo {
         : this.db.prepare(`SELECT * FROM outbox ORDER BY created_at`).all()
     ) as OutboxRow[]
     return rows.map((r) => this.hydrate(r))
+  }
+
+  /**
+   * Prune terminal rows so the table can't grow unbounded: delete 'sent' rows older than
+   * `sentTtlMs`, and keep only the newest `failedKeep` 'failed' rows (oldest beyond the cap are
+   * dropped). Never touches 'queued'/'sending' (in-flight work). Returns the number of rows removed.
+   * (There is no sent_at column; created_at is the row's send-time proxy — outbox rows are created at
+   * enqueue and reach 'sent' shortly after, so created_at is a safe lower bound for the sent age.)
+   */
+  pruneTerminal(
+    sentTtlMs: number = 24 * 3600_000,
+    failedKeep: number = 50,
+    now: number = Date.now()
+  ): number {
+    const sent = this.db
+      .prepare(`DELETE FROM outbox WHERE status = 'sent' AND created_at < ?`)
+      .run(now - sentTtlMs)
+    const failed = this.db
+      .prepare(
+        `DELETE FROM outbox WHERE status = 'failed' AND id NOT IN (
+           SELECT id FROM outbox WHERE status = 'failed' ORDER BY created_at DESC LIMIT ?
+         )`
+      )
+      .run(failedKeep)
+    return sent.changes + failed.changes
   }
 
   private hydrate(r: OutboxRow): OutboxItem {

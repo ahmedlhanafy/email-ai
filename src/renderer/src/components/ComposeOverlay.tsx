@@ -78,7 +78,7 @@ const sendBtn: React.CSSProperties = {
   fontFamily: 'var(--sans)',
   fontSize: 12.5,
   fontWeight: 600,
-  color: '#fff',
+  color: 'var(--on-ink)',
   background: 'var(--ink)',
   border: '1px solid var(--ink)',
   borderRadius: 8,
@@ -190,12 +190,14 @@ export function ComposeOverlay(): JSX.Element | null {
       <div style={overlayCard}>
         <div style={headStyle}>
           <div style={titleStyle}>{MODE_TITLE[compose.mode] ?? 'New message'}</div>
-          <span
-            style={{ fontSize: 12.5, color: 'var(--gray-1)', cursor: 'pointer' }}
+          <button
+            type="button"
+            className="btn-reset"
+            style={{ fontSize: 12.5, color: 'var(--gray-1)' }}
             onClick={() => void closeCompose()}
           >
             Close
-          </span>
+          </button>
         </div>
 
         <div style={bodyScroll}>
@@ -225,12 +227,14 @@ export function ComposeOverlay(): JSX.Element | null {
               onChange={(e) => updateCompose({ to: e.target.value })}
             />
             {!compose.showCcBcc ? (
-              <span
-                style={{ fontSize: 11.5, color: 'var(--gray-1)', cursor: 'pointer' }}
+              <button
+                type="button"
+                className="btn-reset"
+                style={{ fontSize: 11.5, color: 'var(--gray-1)' }}
                 onClick={() => updateCompose({ showCcBcc: true })}
               >
                 Cc/Bcc
-              </span>
+              </button>
             ) : null}
           </div>
 
@@ -312,8 +316,11 @@ export function ComposeOverlay(): JSX.Element | null {
                     }}
                   >
                     <span style={{ flex: 1, minWidth: 0, color: 'var(--ink)' }}>{a.filename}</span>
-                    <span
-                      style={{ fontSize: 12, color: 'var(--gray-1)', cursor: 'pointer' }}
+                    <button
+                      type="button"
+                      className="btn-reset"
+                      aria-label={`Remove attachment ${a.filename}`}
+                      style={{ fontSize: 12, color: 'var(--gray-1)' }}
                       onClick={() =>
                         updateCompose({
                           attachments: compose.attachments.filter((_, j) => j !== i)
@@ -321,7 +328,7 @@ export function ComposeOverlay(): JSX.Element | null {
                       }
                     >
                       Remove
-                    </span>
+                    </button>
                   </div>
                 ))}
               </div>
@@ -329,7 +336,7 @@ export function ComposeOverlay(): JSX.Element | null {
           ) : null}
 
           {composeError ? (
-            <div style={{ fontSize: 12.5, color: '#b3261e', padding: '4px 0 12px' }}>
+            <div className="set-status-bad" style={{ fontSize: 12.5, padding: '4px 0 12px' }}>
               {composeError}
             </div>
           ) : null}
@@ -386,12 +393,14 @@ export function ComposeOverlay(): JSX.Element | null {
             Attach
           </button>
           <div style={{ flex: 1 }}></div>
-          <span
-            style={{ fontSize: 12.5, color: 'var(--gray-1)', cursor: 'pointer' }}
+          <button
+            type="button"
+            className="btn-reset"
+            style={{ fontSize: 12.5, color: 'var(--gray-1)' }}
             onClick={() => void discardDraft()}
           >
             Discard
-          </span>
+          </button>
         </div>
       </div>
     </>

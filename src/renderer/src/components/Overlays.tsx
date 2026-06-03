@@ -1,41 +1,11 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useStore } from '../store'
+import { ModalCard } from './ModalCard'
 import type { ProviderFamily } from '@shared/domain/model'
 import type { NudgeKind } from '@shared/domain/reminders'
-import type { ThreadId } from '@shared/domain/ids'
+import type { ThreadId, AccountId } from '@shared/domain/ids'
 import type { ChatProvider } from '@shared/domain/ai'
-
-const cardStyle: React.CSSProperties = {
-  position: 'absolute',
-  top: '50%',
-  left: '50%',
-  transform: 'translate(-50%, -50%)',
-  width: 460,
-  maxWidth: 'calc(100% - 64px)',
-  maxHeight: 'calc(100% - 96px)',
-  overflowY: 'auto',
-  background: 'var(--paper)',
-  border: '1px solid var(--line)',
-  borderRadius: 14,
-  boxShadow: '0 28px 80px rgba(0,0,0,.28)',
-  padding: '26px 28px',
-  zIndex: 91
-}
-
-const titleStyle: React.CSSProperties = {
-  fontFamily: 'var(--serif)',
-  fontSize: 21,
-  fontWeight: 500,
-  marginBottom: 16
-}
-
-const closeStyle: React.CSSProperties = {
-  fontSize: 12.5,
-  color: 'var(--gray-1)',
-  cursor: 'pointer',
-  marginTop: 22,
-  display: 'inline-block'
-}
+import type { ThemePreference, SettingsView } from '@shared/domain/settings'
 
 const addProviders: Array<{ family: ProviderFamily; label: string }> = [
   { family: 'google', label: 'Add Google' },
@@ -56,96 +26,365 @@ const addBtnStyle: React.CSSProperties = {
 
 export function SettingsOverlay(): JSX.Element | null {
   const settingsOpen = useStore((s) => s.settingsOpen)
+  const setSettings = useStore((s) => s.setSettings)
+  const settings = useStore((s) => s.settings)
+
+  if (!settingsOpen) return null
+
+  return (
+    <ModalCard title="Settings" onClose={() => setSettings(false)} width={520}>
+      <div style={{ fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.6 }}>
+        <AccountsSection />
+        <AppearanceSection settings={settings} />
+        <NotificationsSection settings={settings} />
+        <AiSettingsSection />
+        <GeneralSection settings={settings} />
+      </div>
+    </ModalCard>
+  )
+}
+
+/** Accounts + per-account signature editor. */
+function AccountsSection(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const addingAccount = useStore((s) => s.addingAccount)
   const accountError = useStore((s) => s.accountError)
   const addAccount = useStore((s) => s.addAccount)
   const removeAccount = useStore((s) => s.removeAccount)
-  const setSettings = useStore((s) => s.setSettings)
-
-  if (!settingsOpen) return null
 
   const busy = addingAccount !== null
 
   return (
-    <>
-      <div className="scrim show" style={{ zIndex: 90 }} onClick={() => setSettings(false)}></div>
-      <div style={cardStyle}>
-        <div style={titleStyle}>Settings</div>
+    <section className="set-section">
+      <div className="set-h">Accounts</div>
+      {accounts.map((a) => (
+        <SignatureField key={a.id} accountId={a.id} displayName={a.displayName} email={a.email} signature={a.signature} busy={busy} onRemove={() => {
+          if (busy) return
+          if (window.confirm(`Remove ${a.email}? Its mail will be deleted from this device.`))
+            void removeAccount(a.id)
+        }} />
+      ))}
 
-        <div style={{ fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.8 }}>
-          <AiSettingsSection />
-
-          <div
-            style={{
-              fontSize: 10.5,
-              letterSpacing: '.14em',
-              textTransform: 'uppercase',
-              color: 'var(--gray-2)',
-              margin: '18px 0 8px'
-            }}
+      <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+        {addProviders.map((p) => (
+          <button
+            key={p.family}
+            type="button"
+            disabled={busy}
+            style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
+            onClick={() => void addAccount(p.family)}
           >
-            Accounts
-          </div>
-          {accounts.map((a) => (
-            <div
-              key={a.id}
-              style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}
-            >
-              <span>
-                <b>{a.displayName}</b> · {a.email}
-              </span>
-              <span
-                style={{
-                  fontSize: 12,
-                  color: busy ? 'var(--gray-2)' : 'var(--gray-1)',
-                  cursor: busy ? 'default' : 'pointer',
-                  marginLeft: 12
-                }}
-                onClick={() => {
-                  if (busy) return
-                  if (window.confirm(`Remove ${a.email}? Its mail will be deleted from this device.`))
-                    void removeAccount(a.id)
-                }}
-              >
-                Remove
-              </span>
-            </div>
-          ))}
-
-          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
-            {addProviders.map((p) => (
-              <button
-                key={p.family}
-                type="button"
-                disabled={busy}
-                style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
-                onClick={() => void addAccount(p.family)}
-              >
-                {addingAccount === p.family ? 'Signing in…' : p.label}
-              </button>
-            ))}
-          </div>
-
-          {accountError ? (
-            <div style={{ marginTop: 10, fontSize: 12, color: '#b3261e' }}>{accountError}</div>
-          ) : null}
-        </div>
-
-        <span style={closeStyle} onClick={() => setSettings(false)}>
-          Close
-        </span>
+            {addingAccount === p.family ? 'Signing in…' : p.label}
+          </button>
+        ))}
       </div>
-    </>
+
+      {accountError ? (
+        <div className="set-status-bad" style={{ marginTop: 10, fontSize: 12 }}>
+          {accountError}
+        </div>
+      ) : null}
+    </section>
   )
 }
 
-const sectionLabelStyle: React.CSSProperties = {
-  fontSize: 10.5,
-  letterSpacing: '.14em',
-  textTransform: 'uppercase',
-  color: 'var(--gray-2)',
-  marginBottom: 8
+/** One account: identity row + Remove button + a collapsible signature textarea. */
+function SignatureField({
+  accountId,
+  displayName,
+  email,
+  signature,
+  busy,
+  onRemove
+}: {
+  accountId: AccountId
+  displayName: string
+  email: string
+  signature: string | null
+  busy: boolean
+  onRemove: () => void
+}): JSX.Element {
+  const setSignature = useStore((s) => s.setSignature)
+  const [draft, setDraft] = useState(signature ?? '')
+  const [dirty, setDirty] = useState(false)
+
+  // Re-seed when the upstream signature changes (e.g. after a save mirrors onto accounts).
+  useEffect(() => {
+    setDraft(signature ?? '')
+    setDirty(false)
+  }, [signature])
+
+  return (
+    <div style={{ padding: '10px 0', borderBottom: '1px solid var(--line-soft)' }}>
+      <div style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12 }}>
+        <span>
+          <b>{displayName}</b> · {email}
+        </span>
+        <button
+          type="button"
+          className="btn-reset"
+          disabled={busy}
+          aria-label={`Remove account ${email}`}
+          style={{ fontSize: 12, color: busy ? 'var(--gray-2)' : 'var(--gray-1)' }}
+          onClick={onRemove}
+        >
+          Remove
+        </button>
+      </div>
+      <div className="set-field" style={{ marginTop: 8, marginBottom: 0 }}>
+        <label className="set-label" htmlFor={`sig-${accountId}`}>
+          Signature
+        </label>
+        <textarea
+          id={`sig-${accountId}`}
+          className="set-textarea"
+          value={draft}
+          placeholder="Added to the bottom of new messages…"
+          onChange={(e) => {
+            setDraft(e.target.value)
+            setDirty(true)
+          }}
+        />
+        {dirty ? (
+          <div style={{ display: 'flex', gap: 8, marginTop: 6 }}>
+            <button
+              type="button"
+              style={addBtnStyle}
+              onClick={() => {
+                void setSignature(accountId, draft.trim() ? draft : null)
+                setDirty(false)
+              }}
+            >
+              Save signature
+            </button>
+            <button
+              type="button"
+              className="btn-reset"
+              style={{ fontSize: 12, color: 'var(--gray-1)' }}
+              onClick={() => {
+                setDraft(signature ?? '')
+                setDirty(false)
+              }}
+            >
+              Cancel
+            </button>
+          </div>
+        ) : null}
+      </div>
+    </div>
+  )
+}
+
+const THEMES: Array<{ value: ThemePreference; label: string }> = [
+  { value: 'system', label: 'System' },
+  { value: 'light', label: 'Light' },
+  { value: 'dark', label: 'Dark' }
+]
+
+/** Appearance: theme segmented control (System / Light / Dark). */
+function AppearanceSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+  const saveSettings = useStore((s) => s.saveSettings)
+  const theme = settings?.theme ?? 'system'
+
+  return (
+    <section className="set-section">
+      <div className="set-h">Appearance</div>
+      <div className="set-field" style={{ marginBottom: 0 }}>
+        <label className="set-label" id="theme-label">
+          Theme
+        </label>
+        <div className="seg" role="group" aria-labelledby="theme-label">
+          {THEMES.map((t) => (
+            <button
+              key={t.value}
+              type="button"
+              className={theme === t.value ? 'on' : ''}
+              aria-pressed={theme === t.value}
+              onClick={() => void saveSettings({ theme: t.value })}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      </div>
+    </section>
+  )
+}
+
+/** MINUTES-since-midnight <-> "HH:MM" for the quiet-hours time pickers. */
+function minToHHMM(min: number): string {
+  const m = ((min % 1440) + 1440) % 1440
+  const h = Math.floor(m / 60)
+  const mm = m % 60
+  return `${String(h).padStart(2, '0')}:${String(mm).padStart(2, '0')}`
+}
+function hhmmToMin(v: string): number | null {
+  const m = v.match(/^(\d{1,2}):(\d{2})$/)
+  if (!m) return null
+  const h = Number(m[1])
+  const mm = Number(m[2])
+  if (h > 23 || mm > 59) return null
+  return h * 60 + mm
+}
+
+/** Notifications: master toggle + quiet-hours window (sent WHOLE on every change). */
+function NotificationsSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+  const saveSettings = useStore((s) => s.saveSettings)
+  if (!settings) return <SectionLoading title="Notifications" />
+  const { notificationsEnabled, quietHours } = settings
+
+  const patchQuiet = (next: Partial<typeof quietHours>): void => {
+    // quietHours is replaced WHOLE — always send all three keys.
+    void saveSettings({ quietHours: { ...quietHours, ...next } })
+  }
+
+  return (
+    <section className="set-section">
+      <div className="set-h">Notifications</div>
+      <div className="set-field">
+        <label className="set-check">
+          <input
+            type="checkbox"
+            checked={notificationsEnabled}
+            onChange={(e) => void saveSettings({ notificationsEnabled: e.target.checked })}
+          />
+          Show OS notifications
+        </label>
+      </div>
+      <div className="set-field">
+        <label className="set-check">
+          <input
+            type="checkbox"
+            checked={quietHours.enabled}
+            onChange={(e) => patchQuiet({ enabled: e.target.checked })}
+          />
+          Quiet hours
+        </label>
+        <div className="set-hint">Suppress notifications during this window (wraps past midnight).</div>
+      </div>
+      {quietHours.enabled ? (
+        <div className="set-row" style={{ gap: 16 }}>
+          <div className="set-field" style={{ flex: 1, marginBottom: 0 }}>
+            <label className="set-label" htmlFor="quiet-start">
+              From
+            </label>
+            <input
+              id="quiet-start"
+              type="time"
+              className="set-input"
+              value={minToHHMM(quietHours.start)}
+              onChange={(e) => {
+                const min = hhmmToMin(e.target.value)
+                if (min !== null) patchQuiet({ start: min })
+              }}
+            />
+          </div>
+          <div className="set-field" style={{ flex: 1, marginBottom: 0 }}>
+            <label className="set-label" htmlFor="quiet-end">
+              To
+            </label>
+            <input
+              id="quiet-end"
+              type="time"
+              className="set-input"
+              value={minToHHMM(quietHours.end)}
+              onChange={(e) => {
+                const min = hhmmToMin(e.target.value)
+                if (min !== null) patchQuiet({ end: min })
+              }}
+            />
+          </div>
+        </div>
+      ) : null}
+    </section>
+  )
+}
+
+const PROVIDER_MODES: Array<{ value: 'mock' | 'real'; label: string }> = [
+  { value: 'real', label: 'Real (Gmail / Outlook)' },
+  { value: 'mock', label: 'Mock (seeded demo data)' }
+]
+
+/** General: provider mode + Ollama base URL/model (on-device chat backend). */
+function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+  const saveSettings = useStore((s) => s.saveSettings)
+  const settingsBusy = useStore((s) => s.settingsBusy)
+  // Local drafts for the free-text Ollama fields so we only persist on blur (not every keystroke).
+  const [ollamaUrl, setOllamaUrl] = useState('')
+  const [ollamaModel, setOllamaModel] = useState('')
+
+  useEffect(() => {
+    if (settings) {
+      setOllamaUrl(settings.ollamaBaseUrl)
+      setOllamaModel(settings.ollamaModel)
+    }
+  }, [settings])
+
+  if (!settings) return <SectionLoading title="General" />
+
+  return (
+    <section className="set-section">
+      <div className="set-h">General</div>
+      <div className="set-field">
+        <label className="set-label" htmlFor="provider-mode">
+          Provider mode
+        </label>
+        <select
+          id="provider-mode"
+          className="set-select"
+          value={settings.providerMode}
+          disabled={settingsBusy}
+          onChange={(e) => void saveSettings({ providerMode: e.target.value as 'mock' | 'real' })}
+        >
+          {PROVIDER_MODES.map((m) => (
+            <option key={m.value} value={m.value}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+        <div className="set-hint">Applies to newly-added accounts.</div>
+      </div>
+      <div className="set-field">
+        <label className="set-label" htmlFor="ollama-url">
+          Ollama base URL
+        </label>
+        <input
+          id="ollama-url"
+          className="set-input"
+          value={ollamaUrl}
+          placeholder="http://localhost:11434"
+          onChange={(e) => setOllamaUrl(e.target.value)}
+          onBlur={() => {
+            if (ollamaUrl !== settings.ollamaBaseUrl) void saveSettings({ ollamaBaseUrl: ollamaUrl })
+          }}
+        />
+      </div>
+      <div className="set-field" style={{ marginBottom: 0 }}>
+        <label className="set-label" htmlFor="ollama-model">
+          Ollama model
+        </label>
+        <input
+          id="ollama-model"
+          className="set-input"
+          value={ollamaModel}
+          placeholder="llama3.2"
+          onChange={(e) => setOllamaModel(e.target.value)}
+          onBlur={() => {
+            if (ollamaModel !== settings.ollamaModel) void saveSettings({ ollamaModel: ollamaModel })
+          }}
+        />
+      </div>
+    </section>
+  )
+}
+
+function SectionLoading({ title }: { title: string }): JSX.Element {
+  return (
+    <section className="set-section">
+      <div className="set-h">{title}</div>
+      <div style={{ color: 'var(--gray-2)', fontSize: 12.5 }}>Loading…</div>
+    </section>
+  )
 }
 
 const aiInputStyle: React.CSSProperties = {
@@ -258,11 +497,12 @@ function AiSettingsSection(): JSX.Element {
   }
 
   return (
-    <div style={{ marginBottom: 4 }}>
-      <div style={sectionLabelStyle}>AI · chat provider</div>
+    <section className="set-section">
+      <div className="set-h">AI · chat provider</div>
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
         <select
+          aria-label="Chat provider"
           value={provider}
           disabled={busy}
           onChange={(e) => onPickProvider(e.target.value as ChatProvider)}
@@ -279,6 +519,7 @@ function AiSettingsSection(): JSX.Element {
           <>
             <input
               type="text"
+              aria-label="Model id"
               value={model}
               placeholder="Model id"
               disabled={busy}
@@ -288,6 +529,7 @@ function AiSettingsSection(): JSX.Element {
             <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
               <input
                 type="password"
+                aria-label="API key"
                 value={key}
                 placeholder={keyConfigured ? 'Replace API key…' : 'Paste API key…'}
                 disabled={busy}
@@ -296,20 +538,23 @@ function AiSettingsSection(): JSX.Element {
                 style={{ ...aiInputStyle, flex: 1 }}
               />
               {keyConfigured ? (
-                <span style={{ fontSize: 12, color: '#1a7f37', whiteSpace: 'nowrap' }}>key set ✓</span>
+                <span className="set-status-ok" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
+                  key set ✓
+                </span>
               ) : (
                 <span style={{ fontSize: 12, color: 'var(--gray-2)', whiteSpace: 'nowrap' }}>no key</span>
               )}
             </div>
             {keyConfigured ? (
-              <span
-                style={{ fontSize: 11.5, color: 'var(--gray-1)', cursor: busy ? 'default' : 'pointer' }}
-                onClick={() => {
-                  if (!busy) void onClearKey()
-                }}
+              <button
+                type="button"
+                className="btn-reset"
+                disabled={busy}
+                style={{ fontSize: 11.5, color: 'var(--gray-1)' }}
+                onClick={() => void onClearKey()}
               >
                 Clear stored key
-              </span>
+              </button>
             ) : null}
           </>
         ) : null}
@@ -334,9 +579,9 @@ function AiSettingsSection(): JSX.Element {
         </button>
       </div>
 
-      <div style={sectionLabelStyle}>AI status</div>
+      <div className="set-h">AI status</div>
       {aiStatus ? (
-        <>
+        <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.7 }}>
           <div>
             Active provider: <b>{aiStatus.chatProvider}</b>
           </div>
@@ -345,7 +590,7 @@ function AiSettingsSection(): JSX.Element {
           </div>
           <div>
             Chat available:{' '}
-            <b style={{ color: aiStatus.chatAvailable ? '#1a7f37' : '#b3261e' }}>
+            <b className={aiStatus.chatAvailable ? 'set-status-ok' : 'set-status-bad'}>
               {aiStatus.chatAvailable ? 'yes' : 'no'}
             </b>
           </div>
@@ -355,11 +600,11 @@ function AiSettingsSection(): JSX.Element {
           <div>
             Embed model: <b>{aiStatus.embedModel}</b> ({aiStatus.embedBackend}, {aiStatus.embedDim}d)
           </div>
-        </>
+        </div>
       ) : (
         <div>Loading…</div>
       )}
-    </div>
+    </section>
   )
 }
 
@@ -388,32 +633,25 @@ export function ShortcutsOverlay(): JSX.Element | null {
   const setShortcuts = useStore((s) => s.setShortcuts)
   if (!shortcutsOpen) return null
   return (
-    <>
-      <div className="scrim show" style={{ zIndex: 90 }} onClick={() => setShortcuts(false)}></div>
-      <div style={cardStyle}>
-        <div style={titleStyle}>Keyboard shortcuts</div>
-        <div style={{ fontSize: 13.5, color: 'var(--ink-2)' }}>
-          {SHORTCUTS.map((sc) => (
-            <div
-              key={sc.keys}
-              style={{
-                display: 'flex',
-                alignItems: 'baseline',
-                justifyContent: 'space-between',
-                padding: '6px 0',
-                borderBottom: '1px solid var(--line-soft)'
-              }}
-            >
-              <span style={{ color: 'var(--gray-1)' }}>{sc.label}</span>
-              <kbd className="kbd">{sc.keys}</kbd>
-            </div>
-          ))}
-        </div>
-        <span style={closeStyle} onClick={() => setShortcuts(false)}>
-          Close
-        </span>
+    <ModalCard title="Keyboard shortcuts" onClose={() => setShortcuts(false)}>
+      <div style={{ fontSize: 13.5, color: 'var(--ink-2)' }}>
+        {SHORTCUTS.map((sc) => (
+          <div
+            key={sc.keys}
+            style={{
+              display: 'flex',
+              alignItems: 'baseline',
+              justifyContent: 'space-between',
+              padding: '6px 0',
+              borderBottom: '1px solid var(--line-soft)'
+            }}
+          >
+            <span style={{ color: 'var(--gray-1)' }}>{sc.label}</span>
+            <kbd className="kbd">{sc.keys}</kbd>
+          </div>
+        ))}
       </div>
-    </>
+    </ModalCard>
   )
 }
 
@@ -425,8 +663,8 @@ const NUDGE_KIND_LABEL: Record<NudgeKind, string> = {
   snooze_returned: 'Back in Inbox'
 }
 
-const actionStyle: React.CSSProperties = { cursor: 'pointer', color: 'var(--ink)' }
-const mutedActionStyle: React.CSSProperties = { cursor: 'pointer', color: 'var(--gray-1)' }
+const actionStyle: React.CSSProperties = { color: 'var(--ink)', fontSize: 12.5 }
+const mutedActionStyle: React.CSSProperties = { color: 'var(--gray-1)', fontSize: 12.5 }
 
 export function NudgesOverlay(): JSX.Element | null {
   const nudgesOpen = useStore((s) => s.nudgesOpen)
@@ -449,105 +687,90 @@ export function NudgesOverlay(): JSX.Element | null {
   }
 
   return (
-    <>
-      <div className="scrim show" style={{ zIndex: 90 }} onClick={() => setNudges(false)}></div>
-      <div style={cardStyle}>
-        <div style={titleStyle}>Nudges</div>
-
-        {nudges.length === 0 ? (
-          <div style={{ fontSize: 13.5, color: 'var(--gray-1)' }}>Nothing needs you right now.</div>
-        ) : (
-          nudges.map((n) => (
-            <div
-              key={n.id}
-              style={{ padding: '12px 0', borderBottom: '1px solid var(--line-soft)' }}
-            >
-              <div
-                style={{
-                  fontSize: 10,
-                  letterSpacing: '.12em',
-                  textTransform: 'uppercase',
-                  color: 'var(--gray-2)',
-                  marginBottom: 4
-                }}
-              >
-                {NUDGE_KIND_LABEL[n.kind]}
-              </div>
-              <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{n.title}</div>
-              <div style={{ fontSize: 13, color: 'var(--gray-1)', marginTop: 3 }}>{n.detail}</div>
-              <div style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 12.5 }}>
-                {n.threadId ? (
-                  <span style={actionStyle} onClick={() => openThread(n.threadId)}>
-                    Open thread
-                  </span>
-                ) : null}
-                <span style={mutedActionStyle} onClick={() => void dismissNudge(n.id)}>
-                  Dismiss
-                </span>
-              </div>
-            </div>
-          ))
-        )}
-
-        {liveReminders.length > 0 ? (
-          <>
+    <ModalCard title="Nudges" onClose={() => setNudges(false)}>
+      {nudges.length === 0 ? (
+        <div style={{ fontSize: 13.5, color: 'var(--gray-1)' }}>Nothing needs you right now.</div>
+      ) : (
+        nudges.map((n) => (
+          <div key={n.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--line-soft)' }}>
             <div
               style={{
-                fontSize: 10.5,
-                letterSpacing: '.14em',
+                fontSize: 10,
+                letterSpacing: '.12em',
                 textTransform: 'uppercase',
                 color: 'var(--gray-2)',
-                margin: '18px 0 8px'
+                marginBottom: 4
               }}
             >
-              Reminders
+              {NUDGE_KIND_LABEL[n.kind]}
             </div>
-            {liveReminders.map((r) => {
-              const fired = r.firedAt != null
-              return (
-                <div
-                  key={r.id}
-                  style={{ padding: '10px 0', borderBottom: '1px solid var(--line-soft)' }}
-                >
-                  <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
-                    <b>{r.title}</b> · {new Date(r.dueAt).toLocaleString()}
-                    {fired ? (
-                      <span style={{ marginLeft: 8, color: 'var(--gray-2)', fontSize: 11.5 }}>
-                        fired
-                      </span>
-                    ) : null}
-                  </div>
-                  <div style={{ display: 'flex', gap: 16, marginTop: 7, fontSize: 12.5 }}>
-                    {r.threadId ? (
-                      <span style={actionStyle} onClick={() => openThread(r.threadId)}>
-                        Open thread
-                      </span>
-                    ) : null}
-                    <span style={actionStyle} onClick={() => void completeReminder(r.id)}>
-                      Complete
-                    </span>
-                    <span
-                      style={mutedActionStyle}
-                      onClick={() => {
-                        // Reschedule the reminder: +1h default, or a custom local datetime.
-                        const next = promptReminderSnooze()
-                        if (next != null) void snoozeReminder(r.id, next)
-                      }}
-                    >
-                      Snooze
-                    </span>
-                  </div>
-                </div>
-              )
-            })}
-          </>
-        ) : null}
+            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{n.title}</div>
+            <div style={{ fontSize: 13, color: 'var(--gray-1)', marginTop: 3 }}>{n.detail}</div>
+            <div style={{ display: 'flex', gap: 16, marginTop: 8 }}>
+              {n.threadId ? (
+                <button type="button" className="btn-reset" style={actionStyle} onClick={() => openThread(n.threadId)}>
+                  Open thread
+                </button>
+              ) : null}
+              <button type="button" className="btn-reset" style={mutedActionStyle} onClick={() => void dismissNudge(n.id)}>
+                Dismiss
+              </button>
+            </div>
+          </div>
+        ))
+      )}
 
-        <span style={closeStyle} onClick={() => setNudges(false)}>
-          Close
-        </span>
-      </div>
-    </>
+      {liveReminders.length > 0 ? (
+        <>
+          <div
+            style={{
+              fontSize: 10.5,
+              letterSpacing: '.14em',
+              textTransform: 'uppercase',
+              color: 'var(--gray-2)',
+              margin: '18px 0 8px'
+            }}
+          >
+            Reminders
+          </div>
+          {liveReminders.map((r) => {
+            const fired = r.firedAt != null
+            return (
+              <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--line-soft)' }}>
+                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
+                  <b>{r.title}</b> · {new Date(r.dueAt).toLocaleString()}
+                  {fired ? (
+                    <span style={{ marginLeft: 8, color: 'var(--gray-2)', fontSize: 11.5 }}>fired</span>
+                  ) : null}
+                </div>
+                <div style={{ display: 'flex', gap: 16, marginTop: 7 }}>
+                  {r.threadId ? (
+                    <button type="button" className="btn-reset" style={actionStyle} onClick={() => openThread(r.threadId)}>
+                      Open thread
+                    </button>
+                  ) : null}
+                  <button type="button" className="btn-reset" style={actionStyle} onClick={() => void completeReminder(r.id)}>
+                    Complete
+                  </button>
+                  <button
+                    type="button"
+                    className="btn-reset"
+                    style={mutedActionStyle}
+                    onClick={() => {
+                      // Reschedule the reminder: +1h default, or a custom local datetime.
+                      const next = promptReminderSnooze()
+                      if (next != null) void snoozeReminder(r.id, next)
+                    }}
+                  >
+                    Snooze
+                  </button>
+                </div>
+              </div>
+            )
+          })}
+        </>
+      ) : null}
+    </ModalCard>
   )
 }
 

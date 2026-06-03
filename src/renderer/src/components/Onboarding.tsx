@@ -101,7 +101,9 @@ export function Onboarding(): JSX.Element {
         </div>
 
         {accountError ? (
-          <div style={{ marginTop: 18, fontSize: 12.5, color: '#b3261e' }}>{accountError}</div>
+          <div className="set-status-bad" style={{ marginTop: 18, fontSize: 12.5 }}>
+            {accountError}
+          </div>
         ) : null}
       </div>
     </div>

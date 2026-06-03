@@ -14,6 +14,7 @@ import { ComposeOverlay } from './components/ComposeOverlay'
 import { ToastStack } from './components/ToastStack'
 import { Onboarding } from './components/Onboarding'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
+import { SEARCH_INPUT_ID } from './components/TitleBar'
 
 export function App(): JSX.Element {
   const ready = useStore((s) => s.ready)
@@ -60,6 +61,32 @@ export function App(): JSX.Element {
     s.setNudges(false)
     s.setSettings(false)
     if (threadId) void s.openThreadAndSurface(threadId)
+  })
+  // App-menu "New Message" / tray Compose / clicked mailto: link — open a fresh compose pre-filled
+  // with any parsed fields (all optional; a bare trigger sends {}). openCompose seeds the signature.
+  useIpcEvent('compose:new', (p) => {
+    const s = useStore.getState()
+    s.setSettings(false)
+    s.setNudges(false)
+    s.openCompose('new', {
+      ...(p.to ? { to: p.to } : {}),
+      ...(p.cc ? { cc: p.cc } : {}),
+      ...(p.bcc ? { bcc: p.bcc } : {}),
+      ...(p.subject !== undefined ? { subject: p.subject } : {}),
+      ...(p.bodyText !== undefined ? { bodyText: p.bodyText } : {})
+    })
+  })
+  // App-menu "Settings…" (Cmd+,) — open the settings panel.
+  useIpcEvent('app:openSettings', () => {
+    useStore.getState().setSettings(true)
+  })
+  // App-menu "Search" (Cmd+F) — focus the header search input.
+  useIpcEvent('app:focusSearch', () => {
+    const el = document.getElementById(SEARCH_INPUT_ID)
+    if (el instanceof HTMLInputElement) {
+      el.focus()
+      el.select()
+    }
   })
 
   // App-wide triage/navigation keyboard layer (no-ops while typing or in an overlay).
