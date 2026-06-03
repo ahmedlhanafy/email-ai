@@ -22,6 +22,7 @@ import {
 } from '../types'
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import type { Logger } from '../../core/logger'
+import { htmlToText } from './html-to-text'
 
 /**
  * Real Gmail adapter (Gmail API via googleapis). Implemented but INACTIVE until OAuth credentials
@@ -449,6 +450,31 @@ export class GmailProvider implements MailProvider {
     })
   }
 
+  async getAttachment(
+    providerId: ProviderMessageId,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; data: string }> {
+    const gmail = await this.client()
+    // Gmail returns attachment bytes as base64url; the message metadata carries filename/mimeType.
+    const [att, full] = await Promise.all([
+      gmail.users.messages.attachments.get({
+        userId: USER_ID,
+        messageId: providerId as string,
+        id: attachmentId
+      }),
+      gmail.users.messages.get({ userId: USER_ID, id: providerId as string, format: 'full' })
+    ])
+    const meta = this.extractAttachments(full.data.payload).find((a) => a.id === attachmentId)
+    const data = att.data.data ?? ''
+    // Re-encode base64url → standard base64 to satisfy the contract.
+    const base64 = Buffer.from(data, 'base64url').toString('base64')
+    return {
+      filename: meta?.filename ?? attachmentId,
+      mimeType: meta?.mimeType ?? 'application/octet-stream',
+      data: base64
+    }
+  }
+
   dispose(): void {
     if (this.pollTimer) clearInterval(this.pollTimer)
     this.pollTimer = null
@@ -585,7 +611,7 @@ export class GmailProvider implements MailProvider {
     walk(part)
 
     // If we only have HTML, derive a rough text fallback so bodyText is never empty for HTML mail.
-    if (!bodyText && bodyHtml) bodyText = this.htmlToText(bodyHtml)
+    if (!bodyText && bodyHtml) bodyText = htmlToText(bodyHtml)
     return { bodyText, bodyHtml }
   }
 
@@ -610,15 +636,6 @@ export class GmailProvider implements MailProvider {
   private decodeBody(data: string): string {
     // Gmail returns base64url.
     return Buffer.from(data, 'base64url').toString('utf8')
-  }
-
-  private htmlToText(html: string): string {
-    return html
-      .replace(/<style[\s\S]*?<\/style>/gi, '')
-      .replace(/<script[\s\S]*?<\/script>/gi, '')
-      .replace(/<[^>]+>/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim()
   }
 
   private decodeEntities(s: string): string {

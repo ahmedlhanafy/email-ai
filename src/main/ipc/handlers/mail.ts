@@ -6,8 +6,8 @@ export function registerMailHandlers(c: AppContainer): void {
 
   c.registry.handle('mail:listAccounts', () => repos.accounts.list())
 
-  c.registry.handle('mail:listThreads', ({ accountIds, limit, offset }) =>
-    repos.threads.list({ accountIds, limit, offset })
+  c.registry.handle('mail:listThreads', ({ accountIds, limit, offset, folder }) =>
+    repos.threads.list({ accountIds, limit, offset, folder })
   )
 
   c.registry.handle('mail:getThread', ({ threadId }) => {
@@ -17,6 +17,15 @@ export function registerMailHandlers(c: AppContainer): void {
   })
 
   c.registry.handle('mail:listLabels', () => repos.labels.listAll())
+
+  c.registry.handle('mail:getAttachment', async ({ messageId, attachmentId }) => {
+    const resolved = repos.messages.resolveAttachment(messageId, attachmentId)
+    if (!resolved) throw new Error('attachment not found')
+    const cfg = c.providers.accountConfigs().find((a) => a.id === resolved.accountId)
+    if (!cfg) throw new Error('account not found for attachment')
+    const provider = c.providers.get(cfg)
+    return provider.getAttachment(resolved.providerId, attachmentId)
+  })
 
   c.registry.handle('mail:setFlags', ({ messageId, isRead, isStarred }) => {
     repos.messages.setFlags(messageId, { isRead, isStarred })

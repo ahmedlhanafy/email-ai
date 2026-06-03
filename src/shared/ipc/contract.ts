@@ -3,7 +3,14 @@
  * Channels are added here as each module comes online. No channel is valid unless it appears here.
  */
 import type { AccountId, MessageId, ThreadId, LabelId } from '../domain/ids'
-import type { Account, Thread, Message, Label, ProviderFamily } from '../domain/model'
+import type {
+  Account,
+  Thread,
+  Message,
+  Label,
+  ProviderFamily,
+  WellKnownFolder
+} from '../domain/model'
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities } from '../domain/ai'
 import type { SearchResultItem } from '../domain/search'
@@ -25,11 +32,20 @@ export interface IpcRequestMap {
   /** Dispose provider, delete account (+ cascade messages/threads/labels/sync_state), emit changeset. */
   'accounts:remove': { req: { accountId: AccountId }; res: { ok: true } }
   'mail:listThreads': {
-    req: { accountIds?: AccountId[]; limit?: number; offset?: number }
+    /**
+     * `folder` is a well-known folder key (matched against labels.well_known, NOT a display name).
+     * Omitted/undefined preserves legacy behavior (all folders mixed).
+     */
+    req: { accountIds?: AccountId[]; limit?: number; offset?: number; folder?: WellKnownFolder }
     res: Thread[]
   }
   'mail:getThread': { req: { threadId: ThreadId }; res: { thread: Thread; messages: Message[] } }
   'mail:listLabels': { req: Record<string, never>; res: Label[] }
+  /** Fetch a single attachment's bytes (base64) by message + attachment id. */
+  'mail:getAttachment': {
+    req: { messageId: MessageId; attachmentId: string }
+    res: { filename: string; mimeType: string; data: string /* base64 */ }
+  }
 
   // ---- sync (Phase 2) ----
   'sync:trigger': { req: Record<string, never>; res: { ok: true } }

@@ -1,6 +1,15 @@
 import { useStore } from '../store'
 import { relTime } from './util'
-import type { Thread, MessageLabel } from '@shared/domain/model'
+import type { Thread, MessageLabel, WellKnownFolder } from '@shared/domain/model'
+
+const FOLDER_TITLES: Record<WellKnownFolder, string> = {
+  inbox: 'Inbox',
+  sent: 'Sent',
+  drafts: 'Drafts',
+  archive: 'Archive',
+  trash: 'Trash',
+  spam: 'Spam'
+}
 
 function aiLabel(thread: Thread): MessageLabel | undefined {
   return thread.labels.find((l) => l.source === 'ai')
@@ -22,6 +31,7 @@ function labelVariant(name: string | undefined): string {
 export function InboxPane(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const threads = useStore((s) => s.threads)
+  const activeFolder = useStore((s) => s.activeFolder)
   const activeLabel = useStore((s) => s.activeLabel)
   const selectedThreadId = useStore((s) => s.selectedThreadId)
   const surfaced = useStore((s) => s.surfaced)
@@ -30,6 +40,7 @@ export function InboxPane(): JSX.Element {
   const selectThread = useStore((s) => s.selectThread)
 
   const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
+  const folderTitle = activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
 
   const visible = activeLabel
     ? threads.filter((t) => t.labels.some((l) => l.name === activeLabel))
@@ -50,7 +61,7 @@ export function InboxPane(): JSX.Element {
   return (
     <section className="inbox" style={{ flex: `0 0 ${inboxWidth}px`, width: inboxWidth }}>
       <div className="inbox-head">
-        <div className="crumb">Inbox</div>
+        <div className="crumb">{folderTitle}</div>
         <h1>Good morning, {firstName}.</h1>
         <div className="sub">
           <b>

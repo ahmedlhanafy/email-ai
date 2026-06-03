@@ -37,7 +37,8 @@ import {
   type MessageLabel,
   type ProviderKind,
   type Thread,
-  type WellKnown
+  type WellKnown,
+  type WellKnownFolder
 } from '@shared/domain/model'
 
 export interface SyncStateDTO {
@@ -230,17 +231,34 @@ class ThreadsRepo {
     return r ? this.map(r) : null
   }
 
-  list(opts: { accountIds?: AccountId[]; limit?: number; offset?: number }): Thread[] {
+  list(opts: {
+    accountIds?: AccountId[]
+    limit?: number
+    offset?: number
+    folder?: WellKnownFolder
+  }): Thread[] {
     const limit = opts.limit ?? 100
     const offset = opts.offset ?? 0
-    let where = ''
+    const conds: string[] = []
     const params: unknown[] = []
     if (opts.accountIds && opts.accountIds.length > 0) {
-      where = `WHERE account_id IN (${opts.accountIds.map(() => '?').join(',')})`
+      conds.push(`t.account_id IN (${opts.accountIds.map(() => '?').join(',')})`)
       params.push(...opts.accountIds)
     }
+    if (opts.folder) {
+      // A thread is in `folder` iff any of its messages carries the corresponding
+      // well-known folder label. Key off labels.well_known (identity), never the display name.
+      conds.push(`EXISTS (
+        SELECT 1 FROM messages m
+        JOIN message_labels ml ON ml.message_id = m.id
+        JOIN labels l ON l.id = ml.label_id
+        WHERE m.thread_id = t.id AND l.well_known = ?
+      )`)
+      params.push(opts.folder)
+    }
+    const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
     const rows = this.db
-      .prepare(`SELECT * FROM threads ${where} ORDER BY last_date DESC LIMIT ? OFFSET ?`)
+      .prepare(`SELECT t.* FROM threads t ${where} ORDER BY t.last_date DESC LIMIT ? OFFSET ?`)
       .all(...params, limit, offset) as ThreadRow[]
     const threads = rows.map((r) => this.map(r))
     for (const t of threads) t.labels = this.labelsForThread(t.id)
@@ -424,6 +442,35 @@ class MessagesRepo {
 
   count(): number {
     return (this.db.prepare(`SELECT COUNT(*) as c FROM messages`).get() as { c: number }).c
+  }
+
+  /**
+   * Resolve what the future `mail:getAttachment` handler needs: the owning account, the
+   * provider-native message id, and the attachment metadata — all from a canonical messageId.
+   * Returns null if the message or attachment is unknown. (Bytes are fetched from the provider
+   * by the handler; we only persist attachment metadata, not the blob.)
+   */
+  resolveAttachment(
+    messageId: MessageId,
+    attachmentId: string
+  ): {
+    accountId: AccountId
+    providerId: ProviderMessageId
+    attachment: Attachment
+  } | null {
+    const r = this.db
+      .prepare(`SELECT account_id, provider_id, attachments_json FROM messages WHERE id = ?`)
+      .get(messageId) as
+      | { account_id: string; provider_id: string; attachments_json: string }
+      | undefined
+    if (!r) return null
+    const attachment = p<Attachment[]>(r.attachments_json, []).find((a) => a.id === attachmentId)
+    if (!attachment) return null
+    return {
+      accountId: asAccountId(r.account_id),
+      providerId: asProviderMessageId(r.provider_id),
+      attachment
+    }
   }
 
   findIdByProvider(accountId: AccountId, providerId: ProviderMessageId): MessageId | null {

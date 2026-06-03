@@ -1,5 +1,6 @@
 import { useStore } from '../store'
-import type { Label } from '@shared/domain/model'
+import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
+import type { Label, WellKnownFolder } from '@shared/domain/model'
 
 function dedupeByName(labels: Label[]): Label[] {
   const seen = new Set<string>()
@@ -12,27 +13,49 @@ function dedupeByName(labels: Label[]): Label[] {
   return out
 }
 
+/** Display names for the six well-known folder scopes. */
+const FOLDER_LABELS: Record<WellKnownFolder, string> = {
+  inbox: 'Inbox',
+  sent: 'Sent',
+  drafts: 'Drafts',
+  archive: 'Archive',
+  trash: 'Trash',
+  spam: 'Spam'
+}
+
 export function SidebarDrawer(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const labels = useStore((s) => s.labels)
   const threads = useStore((s) => s.threads)
+  const activeFolder = useStore((s) => s.activeFolder)
   const activeLabel = useStore((s) => s.activeLabel)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const nudges = useStore((s) => s.nudges)
   const setSidebar = useStore((s) => s.setSidebar)
+  const setFolder = useStore((s) => s.setFolder)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
   const createFilter = useStore((s) => s.createFilter)
   const setNudges = useStore((s) => s.setNudges)
   const setSettings = useStore((s) => s.setSettings)
 
   const account = accounts[0]
-  const mailboxes = dedupeByName(labels.filter((l) => l.kind === 'folder'))
+
+  // Custom provider folders that don't map to a well-known scope (wellKnown === null) stay as
+  // display-name label filters; well-known folders are driven by the explicit nav below.
+  const customFolders = dedupeByName(
+    labels.filter((l) => l.kind === 'folder' && l.wellKnown === null)
+  )
   const aiLabels = dedupeByName(labels.filter((l) => l.kind === 'system' || l.kind === 'user'))
 
   const countFor = (name: string): number =>
     threads.filter((t) => t.labels.some((l) => l.name === name)).length
 
-  const pick = (name: string): void => {
+  const pickFolder = (f: WellKnownFolder): void => {
+    void setFolder(f)
+    setSidebar(false)
+  }
+
+  const pickLabel = (name: string): void => {
     setActiveLabel(name)
     setSidebar(false)
   }
@@ -52,16 +75,29 @@ export function SidebarDrawer(): JSX.Element {
         </div>
 
         <nav className="sb-nav">
-          {mailboxes.length > 0 ? (
+          <div className="sb-group">
+            <div className="gh">Mailboxes</div>
+            {WELL_KNOWN_FOLDERS.map((f) => (
+              <div
+                className={'sb-item' + (activeFolder === f ? ' active' : '')}
+                key={f}
+                onClick={() => pickFolder(f)}
+              >
+                <span>{FOLDER_LABELS[f]}</span>
+              </div>
+            ))}
+          </div>
+
+          {customFolders.length > 0 ? (
             <div className="sb-group">
-              <div className="gh">Mailboxes</div>
-              {mailboxes.map((l) => {
+              <div className="gh">Folders</div>
+              {customFolders.map((l) => {
                 const ct = countFor(l.name)
                 return (
                   <div
                     className={'sb-item' + (activeLabel === l.name ? ' active' : '')}
                     key={l.id}
-                    onClick={() => pick(l.name)}
+                    onClick={() => pickLabel(l.name)}
                   >
                     <span>{l.name}</span>
                     {ct > 0 ? <span className="ct">{ct}</span> : null}
@@ -80,7 +116,7 @@ export function SidebarDrawer(): JSX.Element {
                   <div
                     className={'sb-item' + (activeLabel === l.name ? ' active' : '')}
                     key={l.id}
-                    onClick={() => pick(l.name)}
+                    onClick={() => pickLabel(l.name)}
                   >
                     <span>{l.name}</span>
                     {ct > 0 ? <span className="ct">{ct}</span> : null}

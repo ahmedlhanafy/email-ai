@@ -36,15 +36,24 @@ export interface Account {
 export type LabelKind = 'system' | 'user' | 'folder' | 'category'
 export type LabelSource = 'provider' | 'ai' | 'manual'
 
-export type WellKnown =
-  | 'inbox'
-  | 'sent'
-  | 'drafts'
-  | 'archive'
-  | 'trash'
-  | 'spam'
-  | 'starred'
-  | 'important'
+/**
+ * Well-known mailbox FOLDERS (mutually-exclusive primary placement). These are the keys
+ * usable for folder scoping in mail:listThreads. A subset of `WellKnown`.
+ */
+export type WellKnownFolder = 'inbox' | 'sent' | 'drafts' | 'archive' | 'trash' | 'spam'
+
+/** All app-recognized well-known label identities (folders + cross-cutting markers). */
+export type WellKnown = WellKnownFolder | 'starred' | 'important'
+
+/** The well-known folder keys, runtime-iterable (e.g. for UI nav / validation). */
+export const WELL_KNOWN_FOLDERS = [
+  'inbox',
+  'sent',
+  'drafts',
+  'archive',
+  'trash',
+  'spam'
+] as const satisfies readonly WellKnownFolder[]
 
 export interface Label {
   id: LabelId

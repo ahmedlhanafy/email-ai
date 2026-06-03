@@ -40,6 +40,10 @@ class MockMailbox {
     return asCursor(String(this.seq))
   }
 
+  get(providerId: ProviderMessageId): NormalizedMessage | undefined {
+    return this.messages.get(providerId)
+  }
+
   page(pageToken: string | null): BackfillPage {
     const start = pageToken ? parseInt(pageToken, 10) : 0
     const slice = this.order.slice(start, start + PAGE_SIZE)
@@ -176,6 +180,24 @@ export class MockProvider implements MailProvider {
 
   send(_input: SendInput): Promise<void> {
     return Promise.resolve()
+  }
+
+  getAttachment(
+    providerId: ProviderMessageId,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; data: string }> {
+    // Mocks never round-trip to a real backend; return a tiny deterministic fake blob.
+    const att = this.findAttachment(providerId, attachmentId)
+    return Promise.resolve({
+      filename: att?.filename ?? `${attachmentId}.txt`,
+      mimeType: att?.mimeType ?? 'text/plain',
+      data: Buffer.from(`mock attachment ${attachmentId}`, 'utf8').toString('base64')
+    })
+  }
+
+  private findAttachment(providerId: ProviderMessageId, attachmentId: string) {
+    const msg = this.mailbox.get(providerId)
+    return msg?.attachments.find((a) => a.id === attachmentId)
   }
 
   // ---- test helpers (deterministic injection) ----

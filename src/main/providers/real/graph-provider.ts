@@ -1,7 +1,7 @@
 import { createServer } from 'http'
 import { URL } from 'url'
 import { shell } from 'electron'
-import { Client } from '@microsoft/microsoft-graph-client'
+import { Client, ResponseType } from '@microsoft/microsoft-graph-client'
 import type { AuthenticationProvider } from '@microsoft/microsoft-graph-client'
 import {
   PublicClientApplication,
@@ -28,6 +28,7 @@ import {
   type SendInput
 } from '../types'
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
+import { htmlToText } from './html-to-text'
 
 /**
  * Real Microsoft Graph adapter (Outlook mail). Implemented but INACTIVE until OAuth credentials are
@@ -37,8 +38,10 @@ import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
  * holds the refresh token + account) is serialized into SecretStore under `graph:<accountId>:tokens`.
  * Per-request access tokens are minted fresh via acquireTokenSilent in a custom AuthenticationProvider.
  *
- * Incremental: Graph delta query (/me/mailFolders/inbox/messages/delta). The opaque @odata.deltaLink
- * is serialized into ProviderCursor. A 410 Gone on the deltaLink signals resyncRequired.
+ * Incremental: a per-folder Graph delta query (/me/mailFolders/{folder}/messages/delta) across all
+ * well-known folders (Inbox, SentItems, Drafts, Archive, DeletedItems, JunkEmail). The opaque
+ * @odata.deltaLink for each folder is serialized into a single ProviderCursor. A 410 Gone on any
+ * deltaLink signals resyncRequired.
  *
  * Push: Graph change-notification subscriptions are signal-only; on desktop we fall back to an
  * interval poll that calls onSignal() (the sync engine then calls changesSince()).
@@ -51,6 +54,20 @@ const AUTHORITY = 'https://login.microsoftonline.com/common'
 const SCOPES = ['Mail.ReadWrite', 'Mail.Send', 'User.Read', 'offline_access']
 const LOOPBACK_PORT = 38274
 const REDIRECT_URI = `http://localhost:${LOOPBACK_PORT}`
+
+/**
+ * Well-known Graph mail folders we sync, keyed by the Graph wellKnownName used directly in the
+ * /me/mailFolders/{name} path, mapped to the canonical well-known folder identity expected by
+ * storage (wellKnownOf recognizes the lowercase values exactly).
+ */
+const SYNCED_FOLDERS: ReadonlyArray<{ graph: string; well: string }> = [
+  { graph: 'inbox', well: 'inbox' },
+  { graph: 'sentitems', well: 'sent' },
+  { graph: 'drafts', well: 'drafts' },
+  { graph: 'archive', well: 'archive' },
+  { graph: 'deleteditems', well: 'trash' },
+  { graph: 'junkemail', well: 'spam' }
+]
 
 /** Fields we $select on /messages. */
 const MESSAGE_SELECT = [
@@ -125,9 +142,13 @@ interface GraphUser {
   proxyAddresses?: string[]
 }
 
-/** Anchor we serialize into ProviderCursor. */
+/**
+ * Anchor we serialize into ProviderCursor: one deltaLink per synced folder, keyed by the canonical
+ * well-known folder identity.
+ */
 interface CursorAnchor {
-  deltaLink: string
+  /** well-known folder identity (inbox/sent/drafts/archive/trash/spam) → opaque @odata.deltaLink */
+  deltaLinks: Record<string, string>
 }
 
 /** A GraphError-shaped object (the SDK throws these; we narrow structurally to avoid a hard dep). */
@@ -337,48 +358,75 @@ export class GraphProvider implements MailProvider {
   async backfill(pageToken: string | null): Promise<BackfillPage> {
     const client = this.getClient()
 
-    // Capture the delta anchor at the START of the very first page so the engine can switch to
-    // incremental once backfill finishes (returned only on the final page).
+    // Capture the per-folder delta anchors at the START of the very first page so the engine can
+    // switch to incremental once backfill finishes (returned only on the final page).
     let startCursor: ProviderCursor | null = null
+    const state = pageToken === null ? { folder: 0, link: null as string | null } : this.decodeBackfillToken(pageToken)
     if (pageToken === null) {
       startCursor = await this.captureDeltaAnchor()
     }
 
+    // Walk folders sequentially. Each call returns one Graph page; we advance to the next folder
+    // once a folder's nextLink runs out, so the whole set is covered before backfill completes.
+    const folder = SYNCED_FOLDERS[state.folder]
+    if (!folder) {
+      // Defensive: token referenced a folder past the end → nothing left to backfill.
+      return { messages: [], nextPageToken: null, cursor: startCursor }
+    }
+
     const collection = (
-      pageToken
-        ? await client.api(pageToken).get()
+      state.link
+        ? await client.api(state.link).get()
         : await client
-            .api('/me/mailFolders/inbox/messages')
+            .api(`/me/mailFolders/${folder.graph}/messages`)
             .top(PAGE_SIZE)
             .orderby('receivedDateTime desc')
             .select(MESSAGE_SELECT)
             .get()
     ) as GraphCollection<GraphMessage>
 
-    const messages = collection.value.map((m) => this.normalize(m)).filter((m): m is NormalizedMessage => m !== null)
-    const nextPageToken = collection['@odata.nextLink'] ?? null
+    const messages = collection.value
+      .map((m) => this.normalize(m, folder.well))
+      .filter((m): m is NormalizedMessage => m !== null)
+
+    const folderNext = collection['@odata.nextLink'] ?? null
+    let nextPageToken: string | null
+    if (folderNext) {
+      nextPageToken = this.encodeBackfillToken({ folder: state.folder, link: folderNext })
+    } else if (state.folder + 1 < SYNCED_FOLDERS.length) {
+      nextPageToken = this.encodeBackfillToken({ folder: state.folder + 1, link: null })
+    } else {
+      nextPageToken = null
+    }
 
     return {
       messages,
       nextPageToken,
-      // cursor only on the final page
+      // cursor only on the final page (all folders exhausted)
       cursor: nextPageToken === null ? startCursor : null
     }
   }
 
-  /** Walk the delta query to its end purely to obtain the current @odata.deltaLink (the anchor). */
+  /**
+   * Walk each folder's delta query to its end purely to obtain the current @odata.deltaLink (the
+   * per-folder anchor). Run sequentially to keep the single-writer Graph client calm.
+   */
   private async captureDeltaAnchor(): Promise<ProviderCursor> {
     const client = this.getClient()
-    let resp = (await client
-      .api('/me/mailFolders/inbox/messages/delta')
-      .select(MESSAGE_SELECT)
-      .get()) as GraphCollection<GraphMessage>
-    while (resp['@odata.nextLink']) {
-      resp = (await client.api(resp['@odata.nextLink']).get()) as GraphCollection<GraphMessage>
+    const deltaLinks: Record<string, string> = {}
+    for (const folder of SYNCED_FOLDERS) {
+      let resp = (await client
+        .api(`/me/mailFolders/${folder.graph}/messages/delta`)
+        .select(MESSAGE_SELECT)
+        .get()) as GraphCollection<GraphMessage>
+      while (resp['@odata.nextLink']) {
+        resp = (await client.api(resp['@odata.nextLink']).get()) as GraphCollection<GraphMessage>
+      }
+      const deltaLink = resp['@odata.deltaLink']
+      if (!deltaLink) throw new Error(`Graph delta query for ${folder.graph} did not return a deltaLink`)
+      deltaLinks[folder.well] = deltaLink
     }
-    const deltaLink = resp['@odata.deltaLink']
-    if (!deltaLink) throw new Error('Graph delta query did not return a deltaLink')
-    return this.encodeCursor({ deltaLink })
+    return this.encodeCursor({ deltaLinks })
   }
 
   async changesSince(cursor: ProviderCursor): Promise<ChangesResult> {
@@ -392,28 +440,38 @@ export class GraphProvider implements MailProvider {
     }
 
     const changes: ProviderChange[] = []
-    let link = anchor.deltaLink
+    const nextDeltaLinks: Record<string, string> = {}
     try {
-      for (;;) {
-        const resp = (await client.api(link).get()) as GraphCollection<GraphMessage>
-        for (const m of resp.value) {
-          if (m['@removed']) {
-            if (m.id) changes.push({ kind: 'delete', providerId: asProviderMessageId(m.id) })
+      // Drain each folder's delta independently; each yields a fresh per-folder deltaLink.
+      for (const folder of SYNCED_FOLDERS) {
+        const startLink = anchor.deltaLinks[folder.well]
+        // A folder missing from the cursor (e.g. cursor predates multi-folder sync) forces resync
+        // so we don't silently skip it forever.
+        if (!startLink) return { changes: [], cursor, resyncRequired: true }
+        let link = startLink
+        for (;;) {
+          const resp = (await client.api(link).get()) as GraphCollection<GraphMessage>
+          for (const m of resp.value) {
+            if (m['@removed']) {
+              if (m.id) changes.push({ kind: 'delete', providerId: asProviderMessageId(m.id) })
+              continue
+            }
+            const normalized = this.normalize(m, folder.well)
+            if (normalized) changes.push({ kind: 'upsert', message: normalized })
+          }
+          if (resp['@odata.nextLink']) {
+            link = resp['@odata.nextLink']
             continue
           }
-          const normalized = this.normalize(m)
-          if (normalized) changes.push({ kind: 'upsert', message: normalized })
+          const nextDelta = resp['@odata.deltaLink']
+          if (!nextDelta) throw new Error('Graph delta page returned neither nextLink nor deltaLink')
+          nextDeltaLinks[folder.well] = nextDelta
+          break
         }
-        if (resp['@odata.nextLink']) {
-          link = resp['@odata.nextLink']
-          continue
-        }
-        const nextDelta = resp['@odata.deltaLink']
-        if (!nextDelta) throw new Error('Graph delta page returned neither nextLink nor deltaLink')
-        return { changes, cursor: this.encodeCursor({ deltaLink: nextDelta }) }
       }
+      return { changes, cursor: this.encodeCursor({ deltaLinks: nextDeltaLinks }) }
     } catch (err) {
-      // 410 Gone → the delta token expired; caller must drop the cursor and re-backfill.
+      // 410 Gone → a delta token expired; caller must drop the cursor and re-backfill.
       if (statusCodeOf(err) === 410) {
         return { changes: [], cursor, resyncRequired: true }
       }
@@ -481,17 +539,50 @@ export class GraphProvider implements MailProvider {
       })
   }
 
+  async getAttachment(
+    providerId: ProviderMessageId,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; data: string }> {
+    const client = this.getClient()
+    // The attachment resource carries metadata; fileAttachment also includes base64 contentBytes.
+    const att = (await client
+      .api(`/me/messages/${providerId}/attachments/${attachmentId}`)
+      .get()) as GraphAttachment & { contentBytes?: string }
+    let data = att.contentBytes
+    if (typeof data !== 'string') {
+      // referenceAttachment / itemAttachment have no contentBytes — fall back to the raw $value bytes.
+      const raw = (await client
+        .api(`/me/messages/${providerId}/attachments/${attachmentId}/$value`)
+        .responseType(ResponseType.ARRAYBUFFER)
+        .get()) as ArrayBuffer
+      data = Buffer.from(raw).toString('base64')
+    }
+    return {
+      filename: att.name ?? attachmentId,
+      mimeType: att.contentType ?? 'application/octet-stream',
+      data
+    }
+  }
+
   dispose(): void {
     this.stopPolling()
   }
 
   // ---- normalization / helpers -------------------------------------------------------
 
-  private normalize(m: GraphMessage): NormalizedMessage | null {
+  /**
+   * @param well the canonical well-known folder identity the message was discovered under (the
+   *   folder whose delta/backfill page yielded it). Used as `folder` so storage can scope it via
+   *   wellKnownOf; falls back to the raw parentFolderId only when unknown.
+   */
+  private normalize(m: GraphMessage, well: string): NormalizedMessage | null {
     if (!m.id) return null
     const body = m.body ?? {}
     const isHtml = (body.contentType ?? '').toLowerCase() === 'html'
     const content = body.content ?? ''
+    // HTML bodies carry no plain text, so derive a rough fallback so bodyText is never empty
+    // (search/embeddings/snippets depend on it). Prefer bodyPreview when there's nothing else.
+    const bodyText = isHtml ? htmlToText(content) || (m.bodyPreview ?? '') : content
     return {
       providerId: asProviderMessageId(m.id),
       providerThreadId: asProviderThreadId(m.conversationId ?? m.id),
@@ -501,12 +592,12 @@ export class GraphProvider implements MailProvider {
       cc: (m.ccRecipients ?? []).map((r) => this.fromAddress(r)),
       subject: m.subject ?? '',
       snippet: m.bodyPreview ?? '',
-      bodyText: isHtml ? '' : content,
+      bodyText,
       bodyHtml: isHtml ? content : null,
       date: m.receivedDateTime ? Date.parse(m.receivedDateTime) : Date.now(),
       isRead: m.isRead ?? false,
       isStarred: (m.flag?.flagStatus ?? 'notFlagged') === 'flagged',
-      folder: m.parentFolderId ?? 'inbox',
+      folder: well || m.parentFolderId || 'inbox',
       labels: m.categories ?? [],
       attachments: this.attachmentsOf(m)
     }
@@ -538,7 +629,25 @@ export class GraphProvider implements MailProvider {
 
   private decodeCursor(cursor: ProviderCursor): CursorAnchor {
     const parsed = JSON.parse(cursor) as Partial<CursorAnchor>
-    if (typeof parsed.deltaLink !== 'string') throw new Error('cursor missing deltaLink')
-    return { deltaLink: parsed.deltaLink }
+    const links = parsed.deltaLinks
+    if (typeof links !== 'object' || links === null) throw new Error('cursor missing deltaLinks')
+    const deltaLinks: Record<string, string> = {}
+    for (const [k, v] of Object.entries(links)) {
+      if (typeof v !== 'string') throw new Error('cursor deltaLinks entry is not a string')
+      deltaLinks[k] = v
+    }
+    return { deltaLinks }
+  }
+
+  /** Opaque backfill paging token: which folder we're on + that folder's @odata.nextLink. */
+  private encodeBackfillToken(state: { folder: number; link: string | null }): string {
+    return JSON.stringify(state)
+  }
+
+  private decodeBackfillToken(token: string): { folder: number; link: string | null } {
+    const parsed = JSON.parse(token) as { folder?: unknown; link?: unknown }
+    const folder = typeof parsed.folder === 'number' ? parsed.folder : 0
+    const link = typeof parsed.link === 'string' ? parsed.link : null
+    return { folder, link }
   }
 }

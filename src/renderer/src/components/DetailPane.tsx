@@ -1,16 +1,34 @@
 import { useStore } from '../store'
-import type { Message } from '@shared/domain/model'
+import { EmailBody } from './EmailBody'
+import type { Message, Attachment } from '@shared/domain/model'
 
 function aiLabelName(message: Message): string | null {
   const ai = message.labels.find((l) => l.source === 'ai')
   return ai ? ai.name : null
 }
 
-function bodyParagraphs(text: string): string[] {
-  return text
-    .split(/\n\s*\n/)
-    .map((p) => p.trim())
-    .filter((p) => p.length > 0)
+function formatSize(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return ''
+  const units = ['B', 'KB', 'MB', 'GB']
+  let n = bytes
+  let i = 0
+  while (n >= 1024 && i < units.length - 1) {
+    n /= 1024
+    i++
+  }
+  return `${n >= 10 || i === 0 ? Math.round(n) : n.toFixed(1)} ${units[i]}`
+}
+
+function attachmentIcon(mimeType: string): string {
+  const m = (mimeType || '').toLowerCase()
+  if (m.startsWith('image/')) return '🖼'
+  if (m === 'application/pdf') return '📄'
+  if (m.startsWith('audio/')) return '🎵'
+  if (m.startsWith('video/')) return '🎬'
+  if (m.includes('zip') || m.includes('compressed') || m.includes('tar')) return '🗜'
+  if (m.includes('spreadsheet') || m.includes('excel') || m.includes('csv')) return '📊'
+  if (m.includes('word') || m.includes('document')) return '📝'
+  return '📎'
 }
 
 export function DetailPane(): JSX.Element {
@@ -19,6 +37,7 @@ export function DetailPane(): JSX.Element {
   const closeDetail = useStore((s) => s.closeDetail)
   const setFlags = useStore((s) => s.setFlags)
   const applyLabel = useStore((s) => s.applyLabel)
+  const downloadAttachment = useStore((s) => s.downloadAttachment)
 
   if (!detail) {
     return (
@@ -54,7 +73,6 @@ export function DetailPane(): JSX.Element {
           const label = aiLabelName(m)
           const labelClass = 'd-label' + (label === 'Action needed' ? ' action' : '')
           const fromName = m.from.name || m.from.email
-          const paras = bodyParagraphs(m.bodyText)
           return (
             <div key={m.id} style={i > 0 ? { marginTop: 40 } : undefined}>
               {label ? <div className={labelClass}>{label}</div> : null}
@@ -100,13 +118,17 @@ export function DetailPane(): JSX.Element {
                 ) : null}
               </div>
               <div className="d-rule"></div>
-              <div className="d-body">
-                {paras.length > 0 ? (
-                  paras.map((p, idx) => <p key={idx}>{p}</p>)
-                ) : (
-                  <p>{m.snippet}</p>
-                )}
-              </div>
+              <EmailBody
+                bodyHtml={m.bodyHtml}
+                bodyText={m.bodyText.trim().length > 0 ? m.bodyText : m.snippet}
+                messageId={m.id}
+              />
+              {m.attachments.length > 0 ? (
+                <AttachmentList
+                  attachments={m.attachments}
+                  onDownload={(attachmentId) => void downloadAttachment(m.id, attachmentId)}
+                />
+              ) : null}
             </div>
           )
         })}
@@ -117,5 +139,46 @@ export function DetailPane(): JSX.Element {
         </div>
       </div>
     </section>
+  )
+}
+
+function AttachmentList({
+  attachments,
+  onDownload
+}: {
+  attachments: Attachment[]
+  onDownload: (attachmentId: string) => void
+}): JSX.Element {
+  return (
+    <div className="d-attachments">
+      <div className="d-att-head">
+        {attachments.length} attachment{attachments.length === 1 ? '' : 's'}
+      </div>
+      <div className="d-att-list">
+        {attachments.map((a) => {
+          const size = formatSize(a.size)
+          return (
+            <button
+              key={a.id}
+              type="button"
+              className="d-att"
+              title={`Download ${a.filename}`}
+              onClick={() => onDownload(a.id)}
+            >
+              <span className="d-att-icon">{attachmentIcon(a.mimeType)}</span>
+              <span className="d-att-main">
+                <span className="d-att-name">{a.filename || 'attachment'}</span>
+                <span className="d-att-meta">
+                  {size}
+                  {size && a.mimeType ? ' · ' : ''}
+                  {a.mimeType}
+                </span>
+              </span>
+              <span className="d-att-dl">↓</span>
+            </button>
+          )
+        })}
+      </div>
+    </div>
   )
 }

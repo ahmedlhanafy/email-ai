@@ -1,6 +1,13 @@
 import { create } from 'zustand'
 import { invoke } from './ipc/client'
-import type { Account, Thread, Message, Label, ProviderFamily } from '@shared/domain/model'
+import type {
+  Account,
+  Thread,
+  Message,
+  Label,
+  ProviderFamily,
+  WellKnownFolder
+} from '@shared/domain/model'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus } from '@shared/domain/events'
 import type { AICapabilities } from '@shared/domain/ai'
@@ -31,6 +38,12 @@ interface AppState {
   accounts: Account[]
   labels: Label[]
   threads: Thread[]
+  /**
+   * Active well-known folder scope (Inbox/Sent/…). Drives mail:listThreads folder filtering.
+   * Defaults to 'inbox'. `null` means "all folders mixed" (legacy behavior).
+   */
+  activeFolder: WellKnownFolder | null
+  /** Active AI/user label filter applied on top of the folder scope (display-name match). */
   activeLabel: string | null
   selectedThreadId: ThreadId | null
   detail: ThreadDetail | null
@@ -76,9 +89,12 @@ interface AppState {
   setInboxWidth: (w: number) => void
   setView: (v: View) => void
   setActiveLabel: (l: string | null) => void
+  /** Switch the well-known folder scope and reload threads for it. */
+  setFolder: (f: WellKnownFolder | null) => Promise<void>
   refreshThreads: () => Promise<void>
   selectThread: (id: ThreadId, markRead?: boolean) => Promise<void>
   setFlags: (messageId: MessageId, flags: { isRead?: boolean; isStarred?: boolean }) => Promise<void>
+  downloadAttachment: (messageId: MessageId, attachmentId: string) => Promise<void>
   createFilter: (name: string) => Promise<void>
   applyLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
   removeLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
@@ -117,6 +133,7 @@ export const useStore = create<AppState>((set, get) => ({
   accounts: [],
   labels: [],
   threads: [],
+  activeFolder: 'inbox',
   activeLabel: null,
   selectedThreadId: null,
   detail: null,
@@ -248,8 +265,21 @@ export const useStore = create<AppState>((set, get) => ({
     set({ activeLabel })
   },
 
+  async setFolder(folder) {
+    set({ activeFolder: folder, activeLabel: null })
+    await get().refreshThreads()
+    // Preview the first thread of the newly-selected folder without marking it read.
+    const first = get().threads[0]
+    if (first) await get().selectThread(first.id, false)
+    else set({ detail: null, selectedThreadId: null })
+  },
+
   async refreshThreads() {
-    const threads = await invoke('mail:listThreads', { limit: 200 })
+    const folder = get().activeFolder
+    const threads = await invoke('mail:listThreads', {
+      limit: 200,
+      ...(folder ? { folder } : {})
+    })
     set({ threads })
   },
 
@@ -273,6 +303,28 @@ export const useStore = create<AppState>((set, get) => ({
       set({ detail })
     }
     void get().refreshThreads()
+  },
+
+  async downloadAttachment(messageId, attachmentId) {
+    const { filename, mimeType, data } = await invoke('mail:getAttachment', {
+      messageId,
+      attachmentId
+    })
+    // Decode base64 -> Blob and trigger an anchor download (no remote fetch involved).
+    const bytes = Uint8Array.from(atob(data), (c) => c.charCodeAt(0))
+    const blob = new Blob([bytes], { type: mimeType || 'application/octet-stream' })
+    const url = URL.createObjectURL(blob)
+    try {
+      const a = document.createElement('a')
+      a.href = url
+      a.download = filename || 'attachment'
+      document.body.appendChild(a)
+      a.click()
+      a.remove()
+    } finally {
+      // Defer revoke so the download can start before the URL is invalidated.
+      setTimeout(() => URL.revokeObjectURL(url), 10000)
+    }
   },
 
   async createFilter(name) {

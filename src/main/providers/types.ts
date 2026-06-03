@@ -103,6 +103,12 @@ export interface MailProvider {
   /** Subscribe to push signals (signal-only). Returns an unsubscribe fn. */
   watch(onSignal: () => void): () => void
 
+  /** Fetch a single attachment's bytes from the provider. `attachmentId` is the provider-native id. */
+  getAttachment(
+    providerId: ProviderMessageId,
+    attachmentId: string
+  ): Promise<{ filename: string; mimeType: string; data: string /* base64 */ }>
+
   // ---- write-back ----
   setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void>
   modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void>
