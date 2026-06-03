@@ -9,9 +9,11 @@ import { CompanionPane } from './components/CompanionPane'
 import { SidebarDrawer } from './components/SidebarDrawer'
 import { CommandPalette } from './components/CommandPalette'
 import { SettingsOverlay, NudgesOverlay } from './components/Overlays'
+import { Onboarding } from './components/Onboarding'
 
 export function App(): JSX.Element {
   const ready = useStore((s) => s.ready)
+  const accounts = useStore((s) => s.accounts)
   const companionOpen = useStore((s) => s.companionOpen)
   const companionFull = useStore((s) => s.companionFull)
 
@@ -66,6 +68,10 @@ export function App(): JSX.Element {
         </div>
       </div>
     )
+  }
+
+  if (accounts.length === 0) {
+    return <Onboarding />
   }
 
   const windowClass = 'window' + (companionFull ? ' comp-full' : '')

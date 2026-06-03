@@ -1,6 +1,7 @@
-import type { ServiceContainer } from '../core/service-container'
+import type { AppContainer } from '../core/service-container'
 import { registerAppHandlers } from './handlers/app'
 import { registerMailHandlers } from './handlers/mail'
+import { registerAccountsHandlers } from './handlers/accounts'
 import { registerSyncHandlers } from './handlers/sync'
 import { registerAiHandlers } from './handlers/ai'
 import { registerSearchHandlers } from './handlers/search'
@@ -10,9 +11,10 @@ import { registerFeatureHandlers } from './handlers/features'
  * The single place IPC handlers are wired. Each module contributes a registerXxxHandlers(container)
  * call here as it comes online.
  */
-export function registerAll(c: ServiceContainer): void {
+export function registerAll(c: AppContainer): void {
   registerAppHandlers(c)
   registerMailHandlers(c)
+  registerAccountsHandlers(c)
   registerSyncHandlers(c)
   registerAiHandlers(c)
   registerSearchHandlers(c)

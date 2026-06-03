@@ -83,7 +83,15 @@ export interface MailProvider {
   readonly kind: ProviderKind
   readonly accountId: AccountId
 
-  /** Resolve account identity (email, aliases). Cheap; called at connect time. */
+  /**
+   * Interactive authentication: acquire OAuth/tokens (opening the system browser as needed) and
+   * persist them via the secret store, then resolve the account identity. This is the only method
+   * that may require human interaction and live OAuth client creds. Overlaps connect() at the end
+   * (it resolves identity), but unlike connect() it works on a not-yet-connected account.
+   */
+  signIn(): Promise<ProviderAccountProfile>
+
+  /** Resolve account identity (email, aliases) from an existing token. Cheap; called at connect time. */
   connect(): Promise<ProviderAccountProfile>
 
   /** Paginated initial backfill (newest-first). */

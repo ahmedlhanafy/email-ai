@@ -6,9 +6,9 @@ import { createLogger } from './core/logger'
 import { IpcRegistry } from './ipc/registry'
 import { EventBus } from './core/event-bus'
 import { Scheduler } from './core/scheduler'
-import type { ServiceContainer } from './core/service-container'
+import type { AppContainer, CoreContainer } from './core/service-container'
 import { registerAll } from './ipc/register-all'
-import { initStorage } from './storage'
+import { initStorage, type StorageHandle } from './storage'
 import { runSelfTests } from './selftest'
 import { SecretStore } from './core/secret-store'
 import { ProviderRegistry } from './providers/provider-registry'
@@ -21,50 +21,64 @@ import { QueryService } from './nlquery/query-service'
 import { CatchMeUpService } from './catchup/catchup-service'
 import { HeartbeatService } from './heartbeat/heartbeat-service'
 
-function initServices(c: ServiceContainer): void {
-  const secrets = new SecretStore(c.paths, c.logger.child('secrets'))
-  c.secrets = secrets
-  const mode = c.config.get().providerMode
+/**
+ * Construct the post-init services on top of the boot deps + opened storage, producing the
+ * fully-populated AppContainer that handlers are registered against.
+ */
+function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppContainer {
+  const { repos } = storage
+  const mode = core.config.get().providerMode
   const providers = new ProviderRegistry(
-    c.repos!,
-    { secrets, logger: c.logger.child('provider'), tickMs: 0 },
+    repos,
+    { secrets: core.secrets, logger: core.logger.child('provider'), tickMs: 0 },
     mode
   )
   providers.ensureAccountRows()
-  c.providers = providers
-  const sync = new SyncManager(c.repos!, providers, c.bus, c.logger.child('sync'))
-  c.sync = sync
+  const sync = new SyncManager(repos, providers, core.bus, core.logger.child('sync'))
 
-  const ai = new OnDeviceAI(c.config.get(), c.paths, c.logger.child('ai'), { embedBackend: 'auto' })
-  c.ai = ai
-  c.search = new SearchService(c.repos!, ai, c.logger.child('search'))
+  const ai = new OnDeviceAI(core.config.get(), core.paths, core.logger.child('ai'), { embedBackend: 'auto' })
+  const search = new SearchService(repos, ai, core.logger.child('search'))
 
   // ChangeSet fan-out: new mail is auto-embedded and auto-labeled post-commit.
-  const indexer = new EmbeddingIndexer(c.repos!, ai, c.bus, c.logger.child('embed'))
-  const labeler = new Labeler(c.repos!, ai, c.bus, c.logger.child('label'))
-  c.indexer = indexer
-  c.labeler = labeler
+  const indexer = new EmbeddingIndexer(repos, ai, core.bus, core.logger.child('embed'))
+  const labeler = new Labeler(repos, ai, core.bus, core.logger.child('label'))
   sync.onChangeSet((cs) => indexer.onChangeSet(cs))
   sync.onChangeSet((cs) => labeler.onChangeSet(cs))
 
-  c.nlQuery = new QueryService(c.repos!, ai, c.search, c.logger.child('ask'))
-  c.catchUp = new CatchMeUpService(c.repos!, ai, c.logger.child('catchup'))
-  c.heartbeat = new HeartbeatService(c.repos!, ai, c.bus, c.scheduler, c.config, c.logger.child('heartbeat'))
+  const nlQuery = new QueryService(repos, ai, search, core.logger.child('ask'))
+  const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
+  const heartbeat = new HeartbeatService(repos, ai, core.bus, core.scheduler, core.config, core.logger.child('heartbeat'))
+
+  return {
+    ...core,
+    db: storage.db,
+    repos,
+    providers,
+    sync,
+    ai,
+    search,
+    indexer,
+    labeler,
+    nlQuery,
+    catchUp,
+    heartbeat
+  }
 }
 
 let mainWindow: BrowserWindow | null = null
 
-function buildContainer(): ServiceContainer {
+function buildCoreContainer(): CoreContainer {
   const logger = createLogger('main')
   const paths = resolvePaths()
   const config = new ConfigStore()
   const registry = new IpcRegistry(logger.child('ipc'))
   const bus = new EventBus(registry)
   const scheduler = new Scheduler(logger.child('scheduler'))
-  return { paths, config, logger, registry, bus, scheduler }
+  const secrets = new SecretStore(paths, logger.child('secrets'))
+  return { paths, config, logger, registry, bus, scheduler, secrets }
 }
 
-function createWindow(container: ServiceContainer): BrowserWindow {
+function createWindow(container: CoreContainer): BrowserWindow {
   const win = new BrowserWindow({
     width: 1480,
     height: 940,
@@ -115,31 +129,31 @@ if (!gotLock) {
   })
 
   app.whenReady().then(async () => {
-    const container = buildContainer()
-    container.logger.info('app ready', `v${app.getVersion()} · provider=${container.config.get().providerMode}`)
-    initStorage(container)
-    initServices(container)
+    const core = buildCoreContainer()
+    core.logger.info('app ready', `v${app.getVersion()} · provider=${core.config.get().providerMode}`)
+    const storage = initStorage(core)
 
     const selftestIdx = process.argv.indexOf('--selftest')
     if (selftestIdx !== -1) {
       const only = process.argv.slice(selftestIdx + 1).filter((a) => !a.startsWith('-'))
-      const ok = await runSelfTests(container, only)
+      const ok = await runSelfTests(core, only)
       app.exit(ok ? 0 : 1)
       return
     }
 
+    const container = buildAppContainer(core, storage)
     registerAll(container)
     mainWindow = createWindow(container)
 
     // initial sync, then embed + label backfill, then live push simulation
-    void container.ai!.refreshChatAvailability()
-    void container.sync!
+    void container.ai.refreshChatAvailability()
+    void container.sync
       .syncAll()
       .then(async () => {
-        await container.indexer!.backfillPending()
-        await container.labeler!.backfillUnlabeled()
-        container.sync!.startWatching()
-        container.heartbeat!.start()
+        await container.indexer.backfillPending()
+        await container.labeler.backfillUnlabeled()
+        container.sync.startWatching()
+        container.heartbeat.start()
       })
       .catch((e) => container.logger.error('startup sync/index failed', e))
 

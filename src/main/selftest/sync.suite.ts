@@ -10,10 +10,10 @@ import { ProviderRegistry } from '../providers/provider-registry'
 import { MockProvider } from '../providers/mock/mock-provider'
 import { SyncManager } from '../sync/sync-manager'
 import { Suite, assert, assertEqual } from './harness'
-import type { ServiceContainer } from '../core/service-container'
+import type { CoreContainer } from '../core/service-container'
 import type { ChangeSet } from '@shared/domain/events'
 
-export async function syncSuite(c: ServiceContainer): Promise<Suite> {
+export async function syncSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:sync')
   const s = new Suite('sync', log)
 

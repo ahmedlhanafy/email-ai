@@ -1,12 +1,12 @@
-import type { ServiceContainer } from '../../core/service-container'
+import type { AppContainer } from '../../core/service-container'
 
-export function registerSyncHandlers(c: ServiceContainer): void {
+export function registerSyncHandlers(c: AppContainer): void {
   c.registry.handle('sync:trigger', async () => {
-    await c.sync!.syncAll()
+    await c.sync.syncAll()
     return { ok: true as const }
   })
 
   c.registry.handle('sync:status', () =>
-    c.providers!.accountConfigs().map((a) => c.sync!.statusFor(a.id))
+    c.providers.accountConfigs().map((a) => c.sync.statusFor(a.id))
   )
 }

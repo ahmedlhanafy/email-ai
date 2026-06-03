@@ -1,4 +1,4 @@
-import type { ServiceContainer } from '../core/service-container'
+import type { CoreContainer } from '../core/service-container'
 import type { Suite } from './harness'
 import { storageSuite } from './storage.suite'
 import { syncSuite } from './sync.suite'
@@ -11,9 +11,9 @@ import { featuresSuite } from './features.suite'
  * Executes under the real Electron ABI so native modules (better-sqlite3, sqlite-vec) are
  * exercised exactly as in production. Returns true if all checks pass.
  */
-export async function runSelfTests(c: ServiceContainer, only?: string[]): Promise<boolean> {
+export async function runSelfTests(c: CoreContainer, only?: string[]): Promise<boolean> {
   const log = c.logger.child('selftest')
-  const registry: Record<string, (c: ServiceContainer) => Promise<Suite>> = {
+  const registry: Record<string, (c: CoreContainer) => Promise<Suite>> = {
     storage: () => storageSuite(log),
     sync: () => syncSuite(c),
     ai: () => aiSuite(c),

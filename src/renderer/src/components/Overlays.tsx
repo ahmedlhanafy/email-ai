@@ -1,4 +1,5 @@
 import { useStore } from '../store'
+import type { ProviderFamily } from '@shared/domain/model'
 
 const cardStyle: React.CSSProperties = {
   position: 'absolute',
@@ -32,13 +33,36 @@ const closeStyle: React.CSSProperties = {
   display: 'inline-block'
 }
 
+const addProviders: Array<{ family: ProviderFamily; label: string }> = [
+  { family: 'google', label: 'Add Google' },
+  { family: 'microsoft', label: 'Add Outlook' }
+]
+
+const addBtnStyle: React.CSSProperties = {
+  fontFamily: 'var(--sans)',
+  fontSize: 12.5,
+  fontWeight: 600,
+  color: 'var(--ink)',
+  background: 'var(--paper)',
+  border: '1px solid var(--line)',
+  borderRadius: 8,
+  padding: '6px 12px',
+  cursor: 'pointer'
+}
+
 export function SettingsOverlay(): JSX.Element | null {
   const settingsOpen = useStore((s) => s.settingsOpen)
   const aiStatus = useStore((s) => s.aiStatus)
   const accounts = useStore((s) => s.accounts)
+  const addingAccount = useStore((s) => s.addingAccount)
+  const accountError = useStore((s) => s.accountError)
+  const addAccount = useStore((s) => s.addAccount)
+  const removeAccount = useStore((s) => s.removeAccount)
   const setSettings = useStore((s) => s.setSettings)
 
   if (!settingsOpen) return null
+
+  const busy = addingAccount !== null
 
   return (
     <>
@@ -92,10 +116,48 @@ export function SettingsOverlay(): JSX.Element | null {
             Accounts
           </div>
           {accounts.map((a) => (
-            <div key={a.id}>
-              <b>{a.displayName}</b> · {a.email}
+            <div
+              key={a.id}
+              style={{ display: 'flex', alignItems: 'baseline', justifyContent: 'space-between' }}
+            >
+              <span>
+                <b>{a.displayName}</b> · {a.email}
+              </span>
+              <span
+                style={{
+                  fontSize: 12,
+                  color: busy ? 'var(--gray-2)' : 'var(--gray-1)',
+                  cursor: busy ? 'default' : 'pointer',
+                  marginLeft: 12
+                }}
+                onClick={() => {
+                  if (busy) return
+                  if (window.confirm(`Remove ${a.email}? Its mail will be deleted from this device.`))
+                    void removeAccount(a.id)
+                }}
+              >
+                Remove
+              </span>
             </div>
           ))}
+
+          <div style={{ display: 'flex', gap: 8, marginTop: 12 }}>
+            {addProviders.map((p) => (
+              <button
+                key={p.family}
+                type="button"
+                disabled={busy}
+                style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
+                onClick={() => void addAccount(p.family)}
+              >
+                {addingAccount === p.family ? 'Signing in…' : p.label}
+              </button>
+            ))}
+          </div>
+
+          {accountError ? (
+            <div style={{ marginTop: 10, fontSize: 12, color: '#b3261e' }}>{accountError}</div>
+          ) : null}
         </div>
 
         <span style={closeStyle} onClick={() => setSettings(false)}>

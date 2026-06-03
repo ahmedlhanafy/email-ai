@@ -130,6 +130,11 @@ export class MockProvider implements MailProvider {
     this.mailbox = new MockMailbox(buildSeed(opts.family, opts.profile.email))
   }
 
+  signIn(): Promise<ProviderAccountProfile> {
+    // No real auth for mocks; "signing in" just resolves the canned profile (no UI, no tokens).
+    return Promise.resolve(this.profile)
+  }
+
   connect(): Promise<ProviderAccountProfile> {
     return Promise.resolve(this.profile)
   }

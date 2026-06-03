@@ -68,6 +68,11 @@ export class ProviderRegistry {
     private mode: 'mock' | 'real'
   ) {}
 
+  /** 'mock' | 'real' — lets the account-add path pick mock-* vs real provider kinds. */
+  get providerMode(): 'mock' | 'real' {
+    return this.mode
+  }
+
   accountConfigs(): MailAccountConfig[] {
     if (this.mode === 'mock') return [MOCK_GOOGLE_ACCOUNT, MOCK_MICROSOFT_ACCOUNT]
     return this.repos.accounts
@@ -107,8 +112,27 @@ export class ProviderRegistry {
     return p
   }
 
+  /**
+   * Construct (and cache) the provider for an account that may not yet exist in the DB or have
+   * tokens — the account-add path calls `.signIn()` on the result. Provider-agnostic: no caller
+   * ever downcasts to GmailProvider/GraphProvider. Reuses the same singleton as get()/all() so a
+   * subsequent sync picks up the freshly signed-in instance.
+   */
+  providerFor(cfg: MailAccountConfig): MailProvider {
+    return this.get(cfg)
+  }
+
   all(): Array<{ cfg: MailAccountConfig; provider: MailProvider }> {
     return this.accountConfigs().map((cfg) => ({ cfg, provider: this.get(cfg) }))
+  }
+
+  /** Dispose and forget a single account's provider instance (used by account removal). */
+  remove(accountId: AccountId): void {
+    const p = this.providers.get(accountId)
+    if (p) {
+      p.dispose()
+      this.providers.delete(accountId)
+    }
   }
 
   disposeAll(): void {

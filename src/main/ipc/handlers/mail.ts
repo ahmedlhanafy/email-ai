@@ -1,8 +1,8 @@
-import type { ServiceContainer } from '../../core/service-container'
+import type { AppContainer } from '../../core/service-container'
 import { fingerprint } from '../../sync/echo-reconciler'
 
-export function registerMailHandlers(c: ServiceContainer): void {
-  const repos = c.repos!
+export function registerMailHandlers(c: AppContainer): void {
+  const repos = c.repos
 
   c.registry.handle('mail:listAccounts', () => repos.accounts.list())
 
@@ -21,7 +21,7 @@ export function registerMailHandlers(c: ServiceContainer): void {
   c.registry.handle('mail:setFlags', ({ messageId, isRead, isStarred }) => {
     repos.messages.setFlags(messageId, { isRead, isStarred })
     const msg = repos.messages.get(messageId)
-    if (msg && c.sync && c.providers) {
+    if (msg) {
       const cfg = c.providers.accountConfigs().find((a) => a.id === msg.accountId)
       if (cfg) {
         const provider = c.providers.get(cfg)

@@ -106,6 +106,9 @@ export function SidebarDrawer(): JSX.Element {
             {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}
           </div>
           <div className="sb-item" onClick={() => setSettings(true)}>
+            <span>Add account</span>
+          </div>
+          <div className="sb-item" onClick={() => setSettings(true)}>
             <span>Settings</span>
           </div>
         </div>

@@ -3,7 +3,7 @@
  * Channels are added here as each module comes online. No channel is valid unless it appears here.
  */
 import type { AccountId, MessageId, ThreadId, LabelId } from '../domain/ids'
-import type { Account, Thread, Message, Label } from '../domain/model'
+import type { Account, Thread, Message, Label, ProviderFamily } from '../domain/model'
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities } from '../domain/ai'
 import type { SearchResultItem } from '../domain/search'
@@ -17,6 +17,13 @@ export interface IpcRequestMap {
 
   // ---- mail (Phase 2) ----
   'mail:listAccounts': { req: Record<string, never>; res: Account[] }
+
+  // ---- account management (Phase 2/8) ----
+  // 'accounts:list' is intentionally NOT defined: 'mail:listAccounts' already covers it.
+  /** Interactive add: construct provider, signIn(), persist account + tokens, kick off backfill. */
+  'accounts:add': { req: { provider: ProviderFamily }; res: Account }
+  /** Dispose provider, delete account (+ cascade messages/threads/labels/sync_state), emit changeset. */
+  'accounts:remove': { req: { accountId: AccountId }; res: { ok: true } }
   'mail:listThreads': {
     req: { accountIds?: AccountId[]; limit?: number; offset?: number }
     res: Thread[]

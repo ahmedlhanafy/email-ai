@@ -1,8 +1,8 @@
-import type { ServiceContainer } from '../../core/service-container'
+import type { AppContainer } from '../../core/service-container'
 
-export function registerAiHandlers(c: ServiceContainer): void {
+export function registerAiHandlers(c: AppContainer): void {
   c.registry.handle('ai:status', async () => {
-    await c.ai!.refreshChatAvailability()
-    return c.ai!.capabilities()
+    await c.ai.refreshChatAvailability()
+    return c.ai.capabilities()
   })
 }

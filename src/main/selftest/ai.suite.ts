@@ -1,8 +1,8 @@
 import { OnDeviceAI } from '../ai/ai-service'
 import { Suite, assert, assertEqual } from './harness'
-import type { ServiceContainer } from '../core/service-container'
+import type { CoreContainer } from '../core/service-container'
 
-export async function aiSuite(c: ServiceContainer): Promise<Suite> {
+export async function aiSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:ai')
   const s = new Suite('ai', log)
   const dim = c.config.get().embeddingDim

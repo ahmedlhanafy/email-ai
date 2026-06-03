@@ -16,9 +16,9 @@ import { QueryService } from '../nlquery/query-service'
 import { CatchMeUpService } from '../catchup/catchup-service'
 import { HeartbeatService } from '../heartbeat/heartbeat-service'
 import { Suite, assert } from './harness'
-import type { ServiceContainer } from '../core/service-container'
+import type { CoreContainer } from '../core/service-container'
 
-export async function featuresSuite(c: ServiceContainer): Promise<Suite> {
+export async function featuresSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:features')
   const s = new Suite('features', log)
 

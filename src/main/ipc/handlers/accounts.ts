@@ -1,0 +1,97 @@
+import { newAccountId } from '@shared/domain/ids'
+import { familyOf, type ProviderFamily, type ProviderKind } from '@shared/domain/model'
+import type { ChangeSetItem } from '@shared/domain/events'
+import type { AppContainer } from '../../core/service-container'
+import type { MailAccountConfig } from '../../providers/provider-registry'
+
+/**
+ * Account management handlers (AppContainer style). Adding an account constructs a provider,
+ * runs interactive signIn(), persists the resolved identity + tokens, and kicks off the initial
+ * backfill via the sync manager. Removing disposes the provider and cascade-deletes all account
+ * data, emitting a deletion changeset so the renderer can drop the rows.
+ */
+export function registerAccountsHandlers(c: AppContainer): void {
+  const repos = c.repos
+
+  // 'accounts:list' reuses 'mail:listAccounts' (registered in mail.ts) — no duplicate handler.
+
+  c.registry.handle('accounts:add', async ({ provider }) => {
+    const cfg = freshConfig(provider, c.providers.providerMode)
+
+    // signIn() acquires tokens (opening the browser as needed) and resolves identity.
+    // It ends by connect()-ing, leaving the provider authenticated and cached for backfill.
+    const mailProvider = c.providers.providerFor(cfg)
+    const profile = await mailProvider.signIn()
+
+    repos.accounts.upsert({
+      id: cfg.id,
+      kind: cfg.kind,
+      family: familyOf(cfg.kind),
+      email: profile.email,
+      displayName: profile.displayName,
+      aliases: profile.aliases,
+      createdAt: Date.now()
+    })
+
+    const account = repos.accounts.get(cfg.id)
+    if (!account) throw new Error('failed to persist account')
+
+    // Initial backfill in the background; the renderer reacts to sync:progress / sync:changeset.
+    void c.sync.syncAccount(cfg.id, mailProvider).catch((e) =>
+      c.logger.error(`initial backfill failed for ${account.email}`, e)
+    )
+
+    return account
+  })
+
+  c.registry.handle('accounts:remove', ({ accountId }) => {
+    const account = repos.accounts.get(accountId)
+    if (!account) throw new Error('account not found')
+
+    // Tear down the live provider (timers/connections) before touching its data.
+    c.providers.remove(accountId)
+
+    // Snapshot the account's messages so we can (a) clear the FTS/vec virtual tables that don't
+    // honor FK cascade and (b) emit a deletion changeset for the renderer.
+    const rows = repos.db
+      .prepare(`SELECT id, thread_id FROM messages WHERE account_id = ?`)
+      .all(accountId) as Array<{ id: string; thread_id: string }>
+
+    const items: ChangeSetItem[] = rows.map((r) => ({
+      messageId: r.id as ChangeSetItem['messageId'],
+      threadId: r.thread_id as ChangeSetItem['threadId'],
+      isNew: false,
+      deleted: true
+    }))
+
+    const mailboxVersion = repos.tx(() => {
+      const version = (repos.syncState.get(accountId)?.mailboxVersion ?? 0) + 1
+      for (const r of rows) {
+        repos.search.deleteFts(r.id as ChangeSetItem['messageId'])
+        repos.search.deleteVec(r.id as ChangeSetItem['messageId'])
+      }
+      // Cascade: deleting the account row removes threads/messages/labels/sync_state.
+      repos.db.prepare(`DELETE FROM accounts WHERE id = ?`).run(accountId)
+      return version
+    })
+
+    // Wipe persisted OAuth tokens (no-op for mock accounts / providers that never stored any).
+    c.secrets.delete(`gmail:${accountId}:tokens`)
+    c.secrets.delete(`graph:${accountId}:tokens`)
+
+    c.bus.emit('sync:changeset', { accountId, mailboxVersion, items })
+
+    return { ok: true as const }
+  })
+}
+
+/** Build a fresh config for a brand-new account, picking mock-* vs real kind per provider mode. */
+function freshConfig(provider: ProviderFamily, mode: 'mock' | 'real'): MailAccountConfig {
+  const id = newAccountId()
+  const kind: ProviderKind =
+    mode === 'mock' ? (provider === 'google' ? 'mock-google' : 'mock-microsoft') : provider
+  // Real signIn() overwrites email/displayName/aliases from the resolved profile; mock returns
+  // this canned identity verbatim, so make it unique per account to avoid collisions.
+  const email = `${provider}-${id.toLowerCase()}@${provider === 'google' ? 'gmail.com' : 'outlook.com'}`
+  return { id, kind, email, displayName: email, aliases: [email] }
+}

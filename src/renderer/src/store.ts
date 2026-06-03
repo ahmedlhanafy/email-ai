@@ -1,7 +1,7 @@
 import { create } from 'zustand'
 import { invoke } from './ipc/client'
-import type { Account, Thread, Message, Label } from '@shared/domain/model'
-import type { ThreadId, MessageId, LabelId } from '@shared/domain/ids'
+import type { Account, Thread, Message, Label, ProviderFamily } from '@shared/domain/model'
+import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus } from '@shared/domain/events'
 import type { AICapabilities } from '@shared/domain/ai'
 import type { SearchResultItem } from '@shared/domain/search'
@@ -52,6 +52,10 @@ interface AppState {
   cmdkOpen: boolean
   settingsOpen: boolean
   nudgesOpen: boolean
+  /** provider family currently being signed in via accounts:add, or null when idle */
+  addingAccount: ProviderFamily | null
+  /** last account add/remove error message, surfaced in onboarding/settings */
+  accountError: string | null
   /** thread ids currently highlighted ("surfaced") in the inbox by a companion answer */
   surfaced: ThreadId[]
   /** width of the inbox list column in px (resizable + persisted) */
@@ -64,6 +68,8 @@ interface AppState {
   setCmdk: (on: boolean) => void
   setSettings: (on: boolean) => void
   setNudges: (on: boolean) => void
+  addAccount: (provider: ProviderFamily) => Promise<void>
+  removeAccount: (accountId: AccountId) => Promise<void>
   closeDetail: () => void
   setSurfaced: (ids: ThreadId[]) => void
   openThreadAndSurface: (id: ThreadId) => Promise<void>
@@ -131,6 +137,8 @@ export const useStore = create<AppState>((set, get) => ({
   cmdkOpen: false,
   settingsOpen: false,
   nudgesOpen: false,
+  addingAccount: null,
+  accountError: null,
   surfaced: [],
   inboxWidth: loadInboxWidth(),
 
@@ -171,6 +179,44 @@ export const useStore = create<AppState>((set, get) => ({
     if (on) void get().loadNudges()
     set({ nudgesOpen: on, sidebarOpen: false })
   },
+
+  async addAccount(provider) {
+    if (get().addingAccount) return
+    set({ addingAccount: provider, accountError: null })
+    try {
+      await invoke('accounts:add', { provider })
+      const [accounts, labels] = await Promise.all([
+        invoke('mail:listAccounts', {}),
+        invoke('mail:listLabels', {})
+      ])
+      set({ accounts, labels })
+      await get().refreshThreads()
+      const first = get().threads[0]
+      if (first && !get().selectedThreadId) await get().selectThread(first.id, false)
+    } catch (e) {
+      set({ accountError: e instanceof Error ? e.message : String(e) })
+    } finally {
+      set({ addingAccount: null })
+    }
+  },
+
+  async removeAccount(accountId) {
+    set({ accountError: null })
+    try {
+      await invoke('accounts:remove', { accountId })
+      const [accounts, labels] = await Promise.all([
+        invoke('mail:listAccounts', {}),
+        invoke('mail:listLabels', {})
+      ])
+      set({ accounts, labels })
+      // If the open thread belonged to the removed account it's gone after cascade.
+      set({ detail: null, selectedThreadId: null })
+      await get().refreshThreads()
+    } catch (e) {
+      set({ accountError: e instanceof Error ? e.message : String(e) })
+    }
+  },
+
   closeDetail() {
     set({ detail: null, selectedThreadId: null })
   },

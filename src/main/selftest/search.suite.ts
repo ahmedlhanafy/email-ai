@@ -13,10 +13,10 @@ import { SearchService } from '../search/search-service'
 import { EmbeddingIndexer } from '../search/embedding-indexer'
 import { Labeler } from '../labeling/labeler'
 import { Suite, assert } from './harness'
-import type { ServiceContainer } from '../core/service-container'
+import type { CoreContainer } from '../core/service-container'
 import type { Message } from '@shared/domain/model'
 
-export async function searchSuite(c: ServiceContainer): Promise<Suite> {
+export async function searchSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:search')
   const s = new Suite('search+label', log)
 

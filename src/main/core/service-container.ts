@@ -18,29 +18,35 @@ import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 
 /**
- * Dependency container constructed once at boot and injected into every module's register().
- * Phase 0 fills the core seams; later phases extend this interface (db/repos/ai/providers/sync/
- * search) by editing the marked section below as each module is implemented.
+ * Always-present boot dependencies, constructed before any storage/service init.
+ * The headless self-test harness runs against a CoreContainer and builds its own
+ * ephemeral services on top of these seams.
  */
-export interface ServiceContainer {
+export interface CoreContainer {
   paths: AppPaths
   config: ConfigStore
   logger: Logger
   registry: IpcRegistry
   bus: EventBus
   scheduler: Scheduler
+  secrets: SecretStore
+}
 
-  // ---- extended by later phases ----
-  db?: DB
-  repos?: Repositories
-  secrets?: SecretStore
-  providers?: ProviderRegistry
-  sync?: SyncManager
-  ai?: AIService
-  search?: SearchService
-  indexer?: EmbeddingIndexer
-  labeler?: Labeler
-  nlQuery?: QueryService
-  catchUp?: CatchMeUpService
-  heartbeat?: HeartbeatService
+/**
+ * The fully-initialised container injected into every module's register(). Every
+ * post-init service is non-optional here, so handlers reference `c.repos` etc.
+ * directly without non-null assertions.
+ */
+export interface AppContainer extends CoreContainer {
+  db: DB
+  repos: Repositories
+  providers: ProviderRegistry
+  sync: SyncManager
+  ai: AIService
+  search: SearchService
+  indexer: EmbeddingIndexer
+  labeler: Labeler
+  nlQuery: QueryService
+  catchUp: CatchMeUpService
+  heartbeat: HeartbeatService
 }
