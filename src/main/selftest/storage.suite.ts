@@ -97,7 +97,7 @@ export async function storageSuite(log: Logger): Promise<Suite> {
 
   await s.check('vec KNN search finds the message', () => {
     const vec = Array.from({ length: dim }, (_, i) => (i === 0 ? 1 : 0.01))
-    repos.search.upsertVec(canonicalId as never, vec)
+    repos.search.upsertVec(canonicalId as never, vec, 'hash', dim)
     repos.messages.markEmbedded(canonicalId as never, true)
     const hits = repos.search.vecSearch(vec, 5)
     assert(hits.length >= 1, 'no vec hits')

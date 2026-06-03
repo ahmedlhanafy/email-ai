@@ -15,7 +15,7 @@ import type {
 import type { ComposeAttachment } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus, ChangeSet } from '@shared/domain/events'
-import type { AICapabilities } from '@shared/domain/ai'
+import type { AICapabilities, ChatProvider } from '@shared/domain/ai'
 import type { SearchResultItem } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
@@ -38,6 +38,8 @@ export interface ChatTurn {
   citations?: Citation[]
   usedLLM?: boolean
   pending?: boolean
+  /** The ask:queryStream run that owns this assistant turn (stale-run guard for streamed deltas). */
+  runId?: string
 }
 
 interface ThreadDetail {
@@ -207,6 +209,12 @@ interface AppState {
   catchupLoading: boolean
   chat: ChatTurn[]
   chatAsking: boolean
+  /** runId of the most-recently-started ask:queryStream run; deltas for any other runId are ignored. */
+  askRunId: string | null
+  /** runId of the in-flight ai:draftReply stream, else null. Deltas for stale runIds are dropped. */
+  draftRunId: string | null
+  /** true while an ai:draftReply suggestion is streaming into the composer. */
+  draftingReply: boolean
   // Companion-layout UI state
   companionOpen: boolean
   companionFull: boolean
@@ -300,6 +308,10 @@ interface AppState {
   clearQuery: () => void
   sendChat: (question: string) => Promise<void>
   clearChat: () => void
+  /** ask:queryStream delta for `runId`; appended to the matching assistant turn iff it's the live run. */
+  onAskChunk: (p: { runId: string; delta: string }) => void
+  /** ask:queryStream terminal event; finalizes the turn (citations/usedLLM) + surfaces cited threads. */
+  onAskDone: (p: { runId: string; citations: Citation[]; usedLLM: boolean; noEvidence: boolean }) => void
   loadCatchup: () => Promise<void>
   loadNudges: () => Promise<void>
   dismissNudge: (id: string) => Promise<void>
@@ -310,6 +322,20 @@ interface AppState {
   /** Reschedule a reminder to fire again at `untilMs`; optimistically updates its due/status. */
   snoozeReminder: (id: string, untilMs: number) => Promise<void>
   refreshAiStatus: () => Promise<void>
+  /** BYOK: write (or clear, when key is empty) a cloud provider's API key. Refreshes aiStatus. */
+  setAiKey: (provider: 'anthropic' | 'openai', key: string) => Promise<void>
+  /** BYOK: switch the active chat provider (+ model for cloud). Refreshes aiStatus. */
+  setAiProvider: (provider: ChatProvider, model?: string) => Promise<void>
+  // ---- AI draft reply (streaming) ----
+  /**
+   * Open the composer as a reply to the given thread (if not already) and stream an AI-suggested
+   * body into it via ai:draftReply. Editable before send. `instruction` is an optional one-liner.
+   */
+  draftReply: (threadId: ThreadId, instruction?: string) => Promise<void>
+  /** ai:draftReply delta for `runId`; appended to the open compose body iff it's the live draft run. */
+  onAiChunk: (p: { runId: string; delta: string }) => void
+  /** ai:draftReply terminal event; clears the drafting flag for the live run. */
+  onAiDone: (p: { runId: string; text: string }) => void
   // ---- compose ----
   /** Open the composer for a new message (mode='new') or with a reply/forward/draft prefill. */
   openCompose: (mode: DraftMode, prefill?: ComposePrefill) => void
@@ -372,6 +398,9 @@ export const useStore = create<AppState>((set, get) => ({
   catchupLoading: false,
   chat: [],
   chatAsking: false,
+  askRunId: null,
+  draftRunId: null,
+  draftingReply: false,
   companionOpen: true,
   companionFull: false,
   sidebarOpen: false,
@@ -868,32 +897,52 @@ export const useStore = create<AppState>((set, get) => ({
     if (!q || get().chatAsking) return
     const userTurn: ChatTurn = { id: crypto.randomUUID(), role: 'user', content: q }
     const pendingId = crypto.randomUUID()
+    // Start the streaming run. The assistant turn is created up front (pending), then ask:chunk
+    // deltas append into it (keyed by runId) and ask:done finalizes it. We tag the turn with its
+    // runId so onAskChunk/onAskDone can target it and the stale-run guard works.
     const pendingTurn: ChatTurn = { id: pendingId, role: 'assistant', content: '', pending: true }
     set((s) => ({ chat: [...s.chat, userTurn, pendingTurn], chatAsking: true }))
     try {
-      const res = await invoke('ask:query', { question: q })
+      const { runId } = await invoke('ask:queryStream', { question: q })
       set((s) => ({
-        chat: s.chat.map((t) =>
-          t.id === pendingId
-            ? { ...t, content: res.answer, citations: res.citations, usedLLM: res.usedLLM, pending: false }
-            : t
-        ),
-        surfaced: [...new Set(res.citations.map((c) => c.threadId))]
+        askRunId: runId,
+        chat: s.chat.map((t) => (t.id === pendingId ? { ...t, runId } : t))
       }))
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       set((s) => ({
+        chatAsking: false,
         chat: s.chat.map((t) =>
           t.id === pendingId ? { ...t, content: `Error: ${msg}`, pending: false } : t
         )
       }))
-    } finally {
-      set({ chatAsking: false })
     }
   },
 
+  onAskChunk({ runId, delta }) {
+    // Stale-run guard: only the most-recently-started run streams into its turn.
+    if (runId !== get().askRunId) return
+    set((s) => ({
+      chat: s.chat.map((t) =>
+        t.runId === runId ? { ...t, content: t.content + delta, pending: false } : t
+      )
+    }))
+  },
+
+  onAskDone({ runId, citations, usedLLM }) {
+    if (runId !== get().askRunId) return
+    set((s) => ({
+      chatAsking: false,
+      askRunId: null,
+      surfaced: [...new Set(citations.map((c) => c.threadId))],
+      chat: s.chat.map((t) =>
+        t.runId === runId ? { ...t, pending: false, usedLLM, citations } : t
+      )
+    }))
+  },
+
   clearChat() {
-    set({ chat: [] })
+    set({ chat: [], askRunId: null, chatAsking: false })
   },
 
   async loadCatchup() {
@@ -957,6 +1006,76 @@ export const useStore = create<AppState>((set, get) => ({
   async refreshAiStatus() {
     const aiStatus = await invoke('ai:status', {})
     set({ aiStatus })
+  },
+
+  async setAiKey(provider, key) {
+    // Write-only: the main side stores the key in SecretStore and returns refreshed capabilities
+    // (incl. hasKey booleans). The key value is never round-tripped back.
+    const aiStatus = await invoke('ai:setKey', { provider, key })
+    set({ aiStatus })
+  },
+
+  async setAiProvider(provider, model) {
+    const aiStatus = await invoke('ai:setProvider', {
+      provider,
+      ...(model !== undefined ? { model } : {})
+    })
+    set({ aiStatus })
+  },
+
+  async draftReply(threadId, instruction) {
+    if (get().draftingReply) return
+    // Ensure a reply composer is open for this thread; if none (or a different thread) is open,
+    // build a reply prefill from the thread's latest message so the streamed body lands somewhere.
+    let compose = get().compose
+    if (!compose || compose.threadId !== threadId) {
+      const open = get().detail
+      const detail =
+        open && open.thread.id === threadId
+          ? open
+          : await invoke('mail:getThread', { threadId })
+      const last = detail.messages[detail.messages.length - 1]
+      if (!last) return
+      const subject = detail.thread.subject || last.subject || ''
+      const reSubject = subject.trim().toLowerCase().startsWith('re:')
+        ? subject.trim()
+        : `Re: ${subject.trim()}`
+      // Minimal reply prefill (To = sender, threading carried). The AI body streams in fresh, so we
+      // don't seed a quoted original here. Inlined rather than importing replyPrefill to avoid a
+      // store<->components/util circular import.
+      get().openCompose('reply', {
+        accountId: last.accountId,
+        threadId: last.threadId,
+        inReplyToMessageId: last.id,
+        to: [last.from],
+        subject: reSubject
+      })
+      compose = get().compose
+    }
+    if (!compose) return
+    // Clear the body so the streamed suggestion writes into a clean slate (the user can still edit).
+    get().updateCompose({ bodyText: '' })
+    set({ draftingReply: true })
+    try {
+      const { runId } = await invoke('ai:draftReply', {
+        threadId,
+        ...(instruction && instruction.trim() ? { instruction: instruction.trim() } : {})
+      })
+      set({ draftRunId: runId })
+    } catch (e) {
+      set({ draftingReply: false, draftRunId: null })
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
+  onAiChunk({ runId, delta }) {
+    if (runId !== get().draftRunId) return
+    set((s) => (s.compose ? { compose: { ...s.compose, bodyText: s.compose.bodyText + delta } } : {}))
+  },
+
+  onAiDone({ runId }) {
+    if (runId !== get().draftRunId) return
+    set({ draftingReply: false, draftRunId: null })
   },
 
   openCompose(mode, prefill) {

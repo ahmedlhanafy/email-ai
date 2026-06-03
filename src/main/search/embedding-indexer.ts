@@ -28,6 +28,31 @@ export class EmbeddingIndexer {
     void this.drain()
   }
 
+  /**
+   * Resolve the live embedding backend (a tiny probe forces transformers-vs-hash selection), then
+   * reconcile the vec index: if the active {backend, embedDim} differs from what the index was built
+   * with, drop+recreate the vec table and reset has_embedding so backfillPending() re-embeds
+   * everything fresh. Idempotent + resumable. Call once at startup before backfillPending().
+   */
+  async reconcileBackend(): Promise<void> {
+    // One throwaway embed forces the backend to resolve (transformers load or hash fallback) so
+    // capabilities() reports the backend that will actually be used for this run.
+    try {
+      await this.ai.embed(['x'])
+    } catch (e) {
+      this.log.warn('embed backend probe failed; proceeding with reported capabilities', e)
+    }
+    const caps = this.ai.capabilities()
+    const rebuilt = this.repos.tx(() =>
+      this.repos.search.reconcileEmbedBackend(caps.embedBackend, caps.embedDim)
+    )
+    if (rebuilt) {
+      this.log.warn(
+        `embedding backend changed to ${caps.embedBackend}/${caps.embedDim}; rebuilt vec index, re-embedding`
+      )
+    }
+  }
+
   async backfillPending(): Promise<void> {
     const pending = this.repos.messages.listUnembedded(2000)
     for (const p of pending) this.queue.push(p.id)
@@ -51,9 +76,13 @@ export class EmbeddingIndexer {
         if (ids.length === 0) continue
 
         const vectors = await this.ai.embed(texts)
+        // Read the ACTUAL backend/dim after embedding (embed() resolves transformers vs hash lazily
+        // and may fall back mid-run); we tag each stored vector with it so a later backend switch is
+        // detected and re-embedded rather than silently mixing incompatible vectors.
+        const caps = this.ai.capabilities()
         this.repos.tx(() => {
           ids.forEach((id, i) => {
-            this.repos.search.upsertVec(id, Array.from(vectors[i]))
+            this.repos.search.upsertVec(id, Array.from(vectors[i]), caps.embedBackend, caps.embedDim)
             this.repos.messages.markEmbedded(id, true)
           })
         })

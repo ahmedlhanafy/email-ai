@@ -43,6 +43,7 @@ import {
   type WellKnownFolder
 } from '@shared/domain/model'
 import type { SendInput } from '../providers/types'
+import type { EmbedBackend } from '@shared/domain/ai'
 
 export interface SyncStateDTO {
   accountId: AccountId
@@ -699,6 +700,33 @@ class LabelsRepo {
       .run(messageId, labelId, source, confidence ?? null)
   }
 
+  /**
+   * The AI category taxonomy is mutually exclusive: a message carries AT MOST ONE ai-sourced
+   * category label at a time. Before (re)classifying, drop any existing ai-sourced rows that point
+   * at an AI taxonomy label (matched by the canonical system-label names, account-agnostic). Manual
+   * and provider labels are untouched. Returns nothing; callers assign the new category right after.
+   */
+  clearAiCategory(messageId: MessageId): void {
+    this.db
+      .prepare(
+        `DELETE FROM message_labels
+         WHERE message_id = ? AND source = 'ai' AND label_id IN (
+           SELECT id FROM labels WHERE kind = 'system' AND account_id IS NULL
+             AND name IN (${AI_LABELS.map(() => '?').join(',')})
+         )`
+      )
+      .run(messageId, ...AI_LABELS)
+  }
+
+  /**
+   * Atomically swap a message's AI category to exactly `labelId`: clear any prior ai-category then
+   * assign the new one. Keeps the taxonomy mutually exclusive at the repo level (single-writer).
+   */
+  assignAiCategory(messageId: MessageId, labelId: LabelId, confidence?: number): void {
+    this.clearAiCategory(messageId)
+    this.assign(messageId, labelId, 'ai', confidence)
+  }
+
   remove(messageId: MessageId, labelId: LabelId, source?: LabelSource): void {
     if (source) {
       this.db
@@ -799,6 +827,7 @@ class SearchRepo {
 
   deleteVec(messageId: MessageId): void {
     this.db.prepare(`DELETE FROM message_vec WHERE message_id = ?`).run(messageId)
+    this.db.prepare(`DELETE FROM message_vec_meta WHERE message_id = ?`).run(messageId)
   }
 
   ftsSearch(query: string, limit: number): Array<{ messageId: MessageId; score: number }> {
@@ -813,11 +842,22 @@ class SearchRepo {
     return rows.map((r) => ({ messageId: asMessageId(r.message_id), score: r.score }))
   }
 
-  upsertVec(messageId: MessageId, embedding: number[]): void {
+  /**
+   * Store a vector tagged with the backend + dim that produced it. The provenance lets us detect a
+   * backend switch (hash <-> transformers) at startup and re-embed, so mismatched vectors never
+   * pollute one index. Caller passes the active backend/dim from AI capabilities.
+   */
+  upsertVec(messageId: MessageId, embedding: number[], backend: EmbedBackend, embedDim: number): void {
     this.db.prepare(`DELETE FROM message_vec WHERE message_id = ?`).run(messageId)
     this.db
       .prepare(`INSERT INTO message_vec (message_id, embedding) VALUES (?, ?)`)
       .run(messageId, JSON.stringify(embedding))
+    this.db
+      .prepare(
+        `INSERT INTO message_vec_meta (message_id, backend, embed_dim) VALUES (?, ?, ?)
+         ON CONFLICT(message_id) DO UPDATE SET backend=excluded.backend, embed_dim=excluded.embed_dim`
+      )
+      .run(messageId, backend, embedDim)
   }
 
   vecSearch(embedding: number[], limit: number): Array<{ messageId: MessageId; distance: number }> {
@@ -828,6 +868,47 @@ class SearchRepo {
       )
       .all(JSON.stringify(embedding), limit) as Array<{ message_id: string; distance: number }>
     return rows.map((r) => ({ messageId: asMessageId(r.message_id), distance: r.distance }))
+  }
+
+  /** The {backend, embedDim} the vec index was last (re)built with, or null on a fresh DB. */
+  getEmbedState(): { backend: EmbedBackend; embedDim: number } | null {
+    const r = this.db.prepare(`SELECT backend, embed_dim FROM embed_state WHERE id = 1`).get() as
+      | { backend: string | null; embed_dim: number | null }
+      | undefined
+    if (!r || !r.backend || r.embed_dim == null) return null
+    return { backend: r.backend as EmbedBackend, embedDim: r.embed_dim }
+  }
+
+  private setEmbedState(backend: EmbedBackend, embedDim: number): void {
+    this.db
+      .prepare(
+        `INSERT INTO embed_state (id, backend, embed_dim) VALUES (1, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET backend=excluded.backend, embed_dim=excluded.embed_dim`
+      )
+      .run(backend, embedDim)
+  }
+
+  /**
+   * Reconcile the vec index with the live embedding backend/dim. If they differ from what's indexed
+   * (or the dim changed), DROP + recreate message_vec at the new dim, clear provenance, reset every
+   * message's has_embedding flag so the indexer re-embeds (resumable, low-priority), and persist the
+   * new active state. Returns true if a rebuild happened. Caller runs this in a transaction.
+   */
+  reconcileEmbedBackend(backend: EmbedBackend, embedDim: number): boolean {
+    const cur = this.getEmbedState()
+    if (cur && cur.backend === backend && cur.embedDim === embedDim) return false
+
+    this.db.exec(`DROP TABLE IF EXISTS message_vec;`)
+    this.db.exec(
+      `CREATE VIRTUAL TABLE message_vec USING vec0(
+         message_id TEXT PRIMARY KEY,
+         embedding float[${embedDim}]
+       );`
+    )
+    this.db.exec(`DELETE FROM message_vec_meta;`)
+    this.db.exec(`UPDATE messages SET has_embedding = 0;`)
+    this.setEmbedState(backend, embedDim)
+    return true
   }
 }
 

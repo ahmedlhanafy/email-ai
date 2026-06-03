@@ -232,6 +232,30 @@ const migrations: Migration[] = [
         CREATE INDEX idx_nudges_active_dedupe ON nudges(dedupe_key) WHERE dismissed = 0;
       `)
     }
+  },
+  {
+    version: 5,
+    name: 'embedding-backend-tagging',
+    up: (db) => {
+      db.exec(`
+        -- Per-message embedding provenance: which backend produced the vector and at what dim.
+        -- Mixing hash-fallback and transformers vectors in one vec index at the same dim corrupts
+        -- similarity, so we tag every stored vector and gate a re-embed when the active backend changes.
+        CREATE TABLE message_vec_meta (
+          message_id TEXT PRIMARY KEY REFERENCES messages(id) ON DELETE CASCADE,
+          backend    TEXT NOT NULL,
+          embed_dim  INTEGER NOT NULL
+        );
+
+        -- Single-row store for the ACTIVE embedding backend/dim the vec index was built with.
+        -- On startup we compare this to the live backend; a mismatch triggers drop+recreate+re-embed.
+        CREATE TABLE embed_state (
+          id        INTEGER PRIMARY KEY CHECK (id = 1),
+          backend   TEXT,
+          embed_dim INTEGER
+        );
+      `)
+    }
   }
 ]
 

@@ -46,6 +46,8 @@ export function DetailPane(): JSX.Element {
   const applyLabel = useStore((s) => s.applyLabel)
   const downloadAttachment = useStore((s) => s.downloadAttachment)
   const openCompose = useStore((s) => s.openCompose)
+  const draftReply = useStore((s) => s.draftReply)
+  const draftingReply = useStore((s) => s.draftingReply)
 
   if (!detail) {
     return (
@@ -99,6 +101,13 @@ export function DetailPane(): JSX.Element {
           <span onClick={onReply}>Reply</span>
           <span onClick={onReplyAll}>Reply all</span>
           <span onClick={() => void onForward()}>Forward</span>
+          <span
+            title="Stream an AI-suggested reply into a new reply draft (editable)"
+            style={draftingReply ? { opacity: 0.6, pointerEvents: 'none' } : undefined}
+            onClick={() => void draftReply(threadId)}
+          >
+            {draftingReply ? 'Drafting…' : 'Smart reply'}
+          </span>
           <span className="d-sep">·</span>
           <span onClick={() => void archiveThread(threadId)}>Archive</span>
           <span onClick={() => void trashThread(threadId)}>Trash</span>

@@ -132,6 +132,9 @@ export function ComposeOverlay(): JSX.Element | null {
   const saveDraft = useStore((s) => s.saveDraft)
   const send = useStore((s) => s.send)
   const discardDraft = useStore((s) => s.discardDraft)
+  const draftReply = useStore((s) => s.draftReply)
+  const draftingReply = useStore((s) => s.draftingReply)
+  const aiStatus = useStore((s) => s.aiStatus)
 
   const fileRef = useRef<HTMLInputElement>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -344,6 +347,31 @@ export function ComposeOverlay(): JSX.Element | null {
           <button type="button" style={ghostBtn} onClick={() => void saveDraft()}>
             Save draft
           </button>
+          {compose.mode === 'reply' && compose.threadId ? (
+            <button
+              type="button"
+              style={{ ...ghostBtn, opacity: draftingReply ? 0.6 : 1 }}
+              disabled={draftingReply}
+              title={
+                aiStatus && !aiStatus.chatAvailable
+                  ? 'Uses a templated draft (no chat backend reachable)'
+                  : 'Stream an AI-suggested reply into the body (editable)'
+              }
+              onClick={() => {
+                const threadId = compose.threadId
+                if (!threadId) return
+                const instruction = window.prompt(
+                  'Optional steer for the AI draft (e.g. "keep it short", "decline politely"). Leave blank for a neutral reply:',
+                  ''
+                )
+                // prompt returns null on Cancel — abort; '' means "no instruction".
+                if (instruction === null) return
+                void draftReply(threadId, instruction)
+              }}
+            >
+              {draftingReply ? 'Drafting…' : 'AI draft'}
+            </button>
+          ) : null}
           <input
             ref={fileRef}
             type="file"

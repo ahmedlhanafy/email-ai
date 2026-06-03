@@ -1,7 +1,9 @@
+import { useState } from 'react'
 import { useStore } from '../store'
 import type { ProviderFamily } from '@shared/domain/model'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId } from '@shared/domain/ids'
+import type { ChatProvider } from '@shared/domain/ai'
 
 const cardStyle: React.CSSProperties = {
   position: 'absolute',
@@ -54,7 +56,6 @@ const addBtnStyle: React.CSSProperties = {
 
 export function SettingsOverlay(): JSX.Element | null {
   const settingsOpen = useStore((s) => s.settingsOpen)
-  const aiStatus = useStore((s) => s.aiStatus)
   const accounts = useStore((s) => s.accounts)
   const addingAccount = useStore((s) => s.addingAccount)
   const accountError = useStore((s) => s.accountError)
@@ -73,38 +74,7 @@ export function SettingsOverlay(): JSX.Element | null {
         <div style={titleStyle}>Settings</div>
 
         <div style={{ fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.8 }}>
-          <div
-            style={{
-              fontSize: 10.5,
-              letterSpacing: '.14em',
-              textTransform: 'uppercase',
-              color: 'var(--gray-2)',
-              marginBottom: 8
-            }}
-          >
-            AI status
-          </div>
-          {aiStatus ? (
-            <>
-              <div>
-                Embed model: <b>{aiStatus.embedModel}</b>
-              </div>
-              <div>
-                Embed backend: <b>{aiStatus.embedBackend}</b>
-              </div>
-              <div>
-                Embed dim: <b>{aiStatus.embedDim}</b>
-              </div>
-              <div>
-                Chat model: <b>{aiStatus.chatModel ?? '—'}</b>
-              </div>
-              <div>
-                Chat available: <b>{aiStatus.chatAvailable ? 'yes' : 'no'}</b>
-              </div>
-            </>
-          ) : (
-            <div>Loading…</div>
-          )}
+          <AiSettingsSection />
 
           <div
             style={{
@@ -167,6 +137,229 @@ export function SettingsOverlay(): JSX.Element | null {
         </span>
       </div>
     </>
+  )
+}
+
+const sectionLabelStyle: React.CSSProperties = {
+  fontSize: 10.5,
+  letterSpacing: '.14em',
+  textTransform: 'uppercase',
+  color: 'var(--gray-2)',
+  marginBottom: 8
+}
+
+const aiInputStyle: React.CSSProperties = {
+  fontFamily: 'var(--sans)',
+  fontSize: 13,
+  color: 'var(--ink)',
+  background: 'var(--paper)',
+  border: '1px solid var(--line)',
+  borderRadius: 8,
+  padding: '6px 10px',
+  outline: 'none',
+  width: '100%'
+}
+
+const aiChatProviders: Array<{ value: ChatProvider; label: string }> = [
+  { value: 'ollama', label: 'On-device (Ollama)' },
+  { value: 'anthropic', label: 'Anthropic (cloud)' },
+  { value: 'openai', label: 'OpenAI (cloud)' }
+]
+
+/** Suggested default models per cloud provider (editable). */
+const DEFAULT_MODEL: Record<'anthropic' | 'openai', string> = {
+  anthropic: 'claude-3-5-haiku-latest',
+  openai: 'gpt-4o-mini'
+}
+
+/**
+ * AI section of Settings: pick the chat provider, choose a model, and (for cloud providers) enter a
+ * write-only API key. The key is NEVER displayed — only a "key set ✓" status sourced from
+ * aiStatus.hasKey. Save persists via ai:setProvider / ai:setKey; Test re-probes via ai:status.
+ */
+function AiSettingsSection(): JSX.Element {
+  const aiStatus = useStore((s) => s.aiStatus)
+  const setAiProvider = useStore((s) => s.setAiProvider)
+  const setAiKey = useStore((s) => s.setAiKey)
+  const refreshAiStatus = useStore((s) => s.refreshAiStatus)
+  const pushToast = useStore((s) => s.pushToast)
+
+  // Local form state (provider/model are draft edits until Save; key is transient + write-only).
+  const [provider, setProvider] = useState<ChatProvider>(aiStatus?.chatProvider ?? 'ollama')
+  const [model, setModel] = useState<string>(aiStatus?.chatModel ?? '')
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [testing, setTesting] = useState(false)
+
+  const isCloud = provider === 'anthropic' || provider === 'openai'
+  const keyConfigured = isCloud && aiStatus ? aiStatus.hasKey[provider] : false
+
+  const onPickProvider = (p: ChatProvider): void => {
+    setProvider(p)
+    setKey('')
+    // Seed a sensible default model for cloud providers if the field is empty.
+    if ((p === 'anthropic' || p === 'openai') && !model.trim()) setModel(DEFAULT_MODEL[p])
+  }
+
+  const onSave = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      if (isCloud && key.trim()) {
+        await setAiKey(provider, key.trim())
+        setKey('')
+      }
+      await setAiProvider(provider, isCloud ? model.trim() : undefined)
+      const next = useStore.getState().aiStatus
+      if (next) {
+        setProvider(next.chatProvider)
+        setModel(next.chatModel ?? '')
+      }
+      pushToast({
+        level: next?.chatAvailable ? 'success' : 'info',
+        message: next?.chatAvailable
+          ? `AI ready · ${next.chatProvider}`
+          : 'Saved — chat backend not reachable (using fallback)'
+      })
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onClearKey = async (): Promise<void> => {
+    if (!isCloud) return
+    setBusy(true)
+    try {
+      await setAiKey(provider, '')
+      setKey('')
+      pushToast({ level: 'info', message: 'API key cleared' })
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onTest = async (): Promise<void> => {
+    setTesting(true)
+    try {
+      await refreshAiStatus()
+      const next = useStore.getState().aiStatus
+      pushToast({
+        level: next?.chatAvailable ? 'success' : 'error',
+        message: next?.chatAvailable
+          ? `Healthy · ${next.chatProvider}${next.chatModel ? ` (${next.chatModel})` : ''}`
+          : 'Chat backend unreachable'
+      })
+    } finally {
+      setTesting(false)
+    }
+  }
+
+  return (
+    <div style={{ marginBottom: 4 }}>
+      <div style={sectionLabelStyle}>AI · chat provider</div>
+
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
+        <select
+          value={provider}
+          disabled={busy}
+          onChange={(e) => onPickProvider(e.target.value as ChatProvider)}
+          style={{ ...aiInputStyle, cursor: busy ? 'default' : 'pointer' }}
+        >
+          {aiChatProviders.map((p) => (
+            <option key={p.value} value={p.value}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+
+        {isCloud ? (
+          <>
+            <input
+              type="text"
+              value={model}
+              placeholder="Model id"
+              disabled={busy}
+              onChange={(e) => setModel(e.target.value)}
+              style={aiInputStyle}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+              <input
+                type="password"
+                value={key}
+                placeholder={keyConfigured ? 'Replace API key…' : 'Paste API key…'}
+                disabled={busy}
+                autoComplete="off"
+                onChange={(e) => setKey(e.target.value)}
+                style={{ ...aiInputStyle, flex: 1 }}
+              />
+              {keyConfigured ? (
+                <span style={{ fontSize: 12, color: '#1a7f37', whiteSpace: 'nowrap' }}>key set ✓</span>
+              ) : (
+                <span style={{ fontSize: 12, color: 'var(--gray-2)', whiteSpace: 'nowrap' }}>no key</span>
+              )}
+            </div>
+            {keyConfigured ? (
+              <span
+                style={{ fontSize: 11.5, color: 'var(--gray-1)', cursor: busy ? 'default' : 'pointer' }}
+                onClick={() => {
+                  if (!busy) void onClearKey()
+                }}
+              >
+                Clear stored key
+              </span>
+            ) : null}
+          </>
+        ) : null}
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void onSave()}
+          style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
+        >
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+        <button
+          type="button"
+          disabled={testing}
+          onClick={() => void onTest()}
+          style={{ ...addBtnStyle, opacity: testing ? 0.55 : 1, cursor: testing ? 'default' : 'pointer' }}
+        >
+          {testing ? 'Testing…' : 'Test'}
+        </button>
+      </div>
+
+      <div style={sectionLabelStyle}>AI status</div>
+      {aiStatus ? (
+        <>
+          <div>
+            Active provider: <b>{aiStatus.chatProvider}</b>
+          </div>
+          <div>
+            Chat model: <b>{aiStatus.chatModel ?? '—'}</b>
+          </div>
+          <div>
+            Chat available:{' '}
+            <b style={{ color: aiStatus.chatAvailable ? '#1a7f37' : '#b3261e' }}>
+              {aiStatus.chatAvailable ? 'yes' : 'no'}
+            </b>
+          </div>
+          <div>
+            Streaming: <b>{aiStatus.supportsStreaming ? 'yes' : 'no'}</b>
+          </div>
+          <div>
+            Embed model: <b>{aiStatus.embedModel}</b> ({aiStatus.embedBackend}, {aiStatus.embedDim}d)
+          </div>
+        </>
+      ) : (
+        <div>Loading…</div>
+      )}
+    </div>
   )
 }
 

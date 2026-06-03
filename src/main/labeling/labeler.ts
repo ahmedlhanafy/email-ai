@@ -119,7 +119,9 @@ export class Labeler {
           if (m.labels.some((l) => l.source === 'manual')) continue
           const guess = await this.classify(m)
           const labelId = this.labelId(guess.label)
-          this.repos.labels.assign(id, labelId, 'ai', guess.confidence)
+          // AI categories are mutually exclusive: clear the prior ai-category, then assign the new
+          // one — atomically — so a message ends with EXACTLY ONE ai label (manual labels untouched).
+          this.repos.tx(() => this.repos.labels.assignAiCategory(id, labelId, guess.confidence))
           this.bus.emit('labels:assigned', {
             messageId: id,
             threadId: m.threadId,

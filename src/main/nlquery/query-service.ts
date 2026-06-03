@@ -3,12 +3,21 @@ import type { AskResult, Citation } from '@shared/domain/ask'
 import type { SearchResultItem } from '@shared/domain/search'
 import type { Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
-import type { AIService, ChatMessage } from '../ai/types'
+import { NoChatBackendError, type AIService, type ChatMessage } from '../ai/types'
 import type { SearchService } from '../search/search-service'
 import type { Logger } from '../core/logger'
 
 const RETRIEVAL_LIMIT = 6
 const SNIPPET_CHARS = 500
+
+/** Final outcome of a streamed ask, delivered to the caller after the deltas have been emitted. */
+export interface AskStreamResult {
+  citations: Citation[]
+  usedLLM: boolean
+  noEvidence: boolean
+  /** The full answer text (also already streamed delta-by-delta via the onDelta callback). */
+  answer: string
+}
 
 /**
  * Natural-language question answering over the mailbox: retrieve (hybrid search) -> ground -> answer
@@ -53,6 +62,55 @@ export class QueryService {
   }
 
   /**
+   * Streaming variant of {@link ask}: retrieve -> ground -> synthesize, emitting answer deltas through
+   * `onDelta` as they arrive (via AIService.chatStream when a backend is reachable). Resolves with the
+   * final substring-verified citations + flags once the stream is exhausted. Falls back to the
+   * extractive answer (emitted as a single delta) when there's no evidence, no chat backend, or the
+   * model drifts to empty output — so the caller always gets a usable answer + a clean terminal event.
+   */
+  async askStream(
+    question: string,
+    onDelta: (delta: string) => void,
+    accountIds?: AccountId[]
+  ): Promise<AskStreamResult> {
+    const hits = await this.search.hybrid(question, { limit: RETRIEVAL_LIMIT, accountIds })
+
+    if (hits.length === 0) {
+      const answer = "I couldn't find anything relevant in your mail to answer that."
+      onDelta(answer)
+      return { answer, citations: [], usedLLM: false, noEvidence: true }
+    }
+
+    const citations = hits.map((h) => this.toCitation(h))
+
+    try {
+      const messages = this.buildSynthPrompt(question, hits)
+      const context = this.buildContext(hits)
+      let answer = ''
+      for await (const chunk of this.ai.chatStream(messages, { temperature: 0, cacheableContext: context })) {
+        if (chunk.delta) {
+          answer += chunk.delta
+          onDelta(chunk.delta)
+        }
+      }
+      answer = answer.trim()
+      if (answer) {
+        return { answer, citations: this.verifyCitations(answer, hits, citations), usedLLM: true, noEvidence: false }
+      }
+    } catch (e) {
+      if (!(e instanceof NoChatBackendError)) {
+        this.log.warn('nl-query streaming synthesis failed; using extractive fallback', e)
+      }
+    }
+
+    // No usable LLM output: emit the deterministic extractive answer as a single delta so the renderer
+    // still renders something, then terminate.
+    const fb = this.extractiveFallback(hits[0].message, citations)
+    onDelta(fb.answer)
+    return { answer: fb.answer, citations: fb.citations, usedLLM: false, noEvidence: false }
+  }
+
+  /**
    * Grounded LLM answer with substring-verified citations. Returns null when the model produced no
    * usable answer (so the caller falls back to the extractive path). Throws on chat-backend errors.
    */
@@ -61,7 +119,22 @@ export class QueryService {
     hits: SearchResultItem[],
     citations: Citation[]
   ): Promise<AskResult | null> {
-    const context = hits
+    const messages = this.buildSynthPrompt(question, hits)
+    const raw = await this.ai.chat(messages, { temperature: 0, cacheableContext: this.buildContext(hits) })
+    const answer = raw.trim()
+    if (!answer) return null
+
+    return {
+      answer,
+      citations: this.verifyCitations(answer, hits, citations),
+      usedLLM: true,
+      noEvidence: false
+    }
+  }
+
+  /** The numbered retrieved-context block (eligible for provider prompt-caching). */
+  private buildContext(hits: SearchResultItem[]): string {
+    return hits
       .map((h, i) => {
         const m = h.message
         const from = m.from.name ?? m.from.email
@@ -70,8 +143,11 @@ export class QueryService {
         return `[${i + 1}] subject: ${m.subject}\n    from: ${from}\n    date: ${date}\n    body: ${body}`
       })
       .join('\n\n')
+  }
 
-    const messages: ChatMessage[] = [
+  private buildSynthPrompt(question: string, hits: SearchResultItem[]): ChatMessage[] {
+    const context = this.buildContext(hits)
+    return [
       {
         role: 'system',
         content:
@@ -85,27 +161,13 @@ export class QueryService {
         content: `Question: ${question}\n\nContext:\n${context}\n\nAnswer (cite sources as [n]):`
       }
     ]
+  }
 
-    const raw = await this.ai.chat(messages, { temperature: 0 })
-    const answer = raw.trim()
-    if (!answer) return null
-
+  /** Map verified [n] markers to real citations; anchor to the top hit when the model cited nothing. */
+  private verifyCitations(answer: string, hits: SearchResultItem[], citations: Citation[]): Citation[] {
     const cited = this.parseCitations(answer, hits.length)
-
-    let used: Citation[]
-    if (cited.length > 0) {
-      used = cited.map((n) => citations[n - 1])
-    } else {
-      // Model gave an answer but cited nothing usable: anchor to the top hit.
-      used = [citations[0]]
-    }
-
-    return {
-      answer,
-      citations: used,
-      usedLLM: true,
-      noEvidence: false
-    }
+    if (cited.length > 0) return cited.map((n) => citations[n - 1])
+    return [citations[0]]
   }
 
   /** Parse [n] markers, keeping only in-range, de-duplicated indices (1-based, ascending). */

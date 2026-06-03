@@ -14,7 +14,7 @@ import { EmbeddingIndexer } from '../search/embedding-indexer'
 import { Labeler } from '../labeling/labeler'
 import { Suite, assert } from './harness'
 import type { CoreContainer } from '../core/service-container'
-import type { Message } from '@shared/domain/model'
+import { AI_LABELS, type Message } from '@shared/domain/model'
 
 export async function searchSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:search')
@@ -88,6 +88,55 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
       const label = aiLabelOf(m!)
       assert(label === expected, `"${needle}" labeled "${label}", expected "${expected}"`)
     }
+  })
+
+  await s.check('re-label leaves exactly one AI category (mutual exclusivity)', () => {
+    const m = find('deposit question')
+    assert(m, 'seed message "deposit question" not found')
+    const aiCategoryCount = (): number => {
+      const labels = repos.messages.get(m!.id)?.labels ?? []
+      return labels.filter(
+        (l) => l.source === 'ai' && (AI_LABELS as readonly string[]).includes(l.name)
+      ).length
+    }
+    assert(aiCategoryCount() === 1, `expected one AI category before relabel, got ${aiCategoryCount()}`)
+    // Swap to a different AI category, then to a third — must never accumulate.
+    const fyiId = repos.labels.ensureLabel({ accountId: null, name: 'FYI', kind: 'system' })
+    repos.tx(() => repos.labels.assignAiCategory(m!.id, fyiId, 0.9))
+    assert(aiLabelOf(m!) === 'FYI', `expected FYI after relabel, got ${aiLabelOf(m!)}`)
+    assert(aiCategoryCount() === 1, `relabel accumulated ${aiCategoryCount()} AI categories`)
+    const meetingId = repos.labels.ensureLabel({ accountId: null, name: 'Meeting', kind: 'system' })
+    repos.tx(() => repos.labels.assignAiCategory(m!.id, meetingId, 0.9))
+    assert(aiLabelOf(m!) === 'Meeting', `expected Meeting after relabel, got ${aiLabelOf(m!)}`)
+    assert(aiCategoryCount() === 1, `second relabel accumulated ${aiCategoryCount()} AI categories`)
+  })
+
+  await s.check('embedding backend tag persists + gates re-embed (no silent corruption)', async () => {
+    const dim = c.config.get().embeddingDim
+    // reconcileBackend() is the real startup path that records index-level provenance (embed_state).
+    // On a fresh index (no embed_state yet) it rebuilds + resets has_embedding; re-drain to reach the
+    // steady state the real startup reaches (reconcile -> backfill).
+    await indexer.reconcileBackend()
+    await indexer.backfillPending()
+    const state = repos.search.getEmbedState()
+    assert(state !== null, 'embed_state not persisted by reconcileBackend')
+    assert(
+      state!.backend === 'hash' && state!.embedDim === dim,
+      `embed_state mismatch: ${state!.backend}/${state!.embedDim}`
+    )
+    // Same backend/dim must be a no-op: no rebuild, embeddings untouched (no silent re-embed churn).
+    const noop = repos.tx(() => repos.search.reconcileEmbedBackend('hash', dim))
+    assert(noop === false, 'same-backend reconcile should be a no-op')
+    assert(repos.messages.listUnembedded(100).length === 0, 'no-op reconcile must not drop embeddings')
+    // A dim change MUST gate a rebuild: drop vec table + reset has_embedding so a re-embed is forced
+    // (never silently mixing incompatible vectors).
+    const rebuilt = repos.tx(() => repos.search.reconcileEmbedBackend('hash', dim + 1))
+    assert(rebuilt === true, 'dim change should trigger a rebuild')
+    assert(
+      repos.messages.listUnembedded(100).length > 0,
+      'dim change must reset has_embedding to force re-embed'
+    )
+    assert(repos.search.getEmbedState()?.embedDim === dim + 1, 'new dim not persisted after rebuild')
   })
 
   db.close()

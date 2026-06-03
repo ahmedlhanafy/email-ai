@@ -17,7 +17,7 @@ import type {
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities } from '../domain/ai'
 import type { SearchResultItem } from '../domain/search'
-import type { AskResult } from '../domain/ask'
+import type { AskResult, Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
 
@@ -63,6 +63,25 @@ export interface IpcRequestMap {
 
   // ---- ai (Phase 3) ----
   'ai:status': { req: Record<string, never>; res: AICapabilities }
+  /**
+   * BYOK: store (or clear) a cloud provider's API key in the SecretStore. WRITE-ONLY — the key is
+   * never read back to the renderer (only the `hasKey` boolean in 'ai:status' reflects that one is
+   * set). Pass an empty string to delete the stored key. The chat backend is rebuilt in place +
+   * re-probed; the refreshed AICapabilities are returned so the UI can settle without a second call.
+   */
+  'ai:setKey': {
+    req: { provider: 'anthropic' | 'openai'; key: string }
+    res: AICapabilities
+  }
+  /**
+   * BYOK: switch the active chat provider (+ model for cloud). Persists chatProvider/chatModel to
+   * config, rebuilds the chat backend in place, re-probes availability, and returns the refreshed
+   * AICapabilities (active provider falls back to Ollama when the cloud key is missing/unhealthy).
+   */
+  'ai:setProvider': {
+    req: { provider: import('../domain/ai').ChatProvider; model?: string }
+    res: AICapabilities
+  }
 
   // ---- search (Phase 4) ----
   'search:query': {
@@ -72,6 +91,29 @@ export interface IpcRequestMap {
 
   // ---- natural-language ask (Phase 5) ----
   'ask:query': { req: { question: string; accountIds?: AccountId[] }; res: AskResult }
+  /**
+   * Streaming variant of 'ask:query'. Returns a `runId` immediately; the grounded answer then streams
+   * as 'ask:chunk' { runId, delta } events and terminates with a single 'ask:done' { runId, ... }.
+   * Citations are still substring-verified against the retrieved set. The renderer MUST ignore chunks/
+   * done for any runId other than the most-recently-started one (stale-run guard). When no chat backend
+   * is reachable the run still completes via 'ask:done' carrying the extractive fallback answer (the
+   * answer text is delivered as one synthetic 'ask:chunk' before 'ask:done').
+   */
+  'ask:queryStream': { req: { question: string; accountIds?: AccountId[] }; res: { runId: string } }
+
+  // ---- smart reply / smart compose (Phase 6) ----
+  /**
+   * Draft a suggested reply body for a thread. Returns a `runId` immediately; the suggested body then
+   * streams as 'ai:chunk' { runId, delta } events and terminates with 'ai:done' { runId, text } (text
+   * is the full accumulated body). `instruction` is an optional steer ("keep it short", "decline
+   * politely"); when omitted a neutral helpful reply is produced. Context is built from the thread's
+   * subject + recent message bodies (trimmed). The model is instructed to never fabricate facts. Works
+   * with cloud or Ollama; with no LLM it streams a short templated draft. Stale runIds must be ignored.
+   */
+  'ai:draftReply': {
+    req: { threadId: ThreadId; instruction?: string }
+    res: { runId: string }
+  }
 
   // ---- catch-me-up (Phase 6) ----
   'catchup:get': { req: { accountIds?: AccountId[]; sinceHours?: number }; res: Digest }
@@ -218,6 +260,21 @@ export interface IpcEventMap {
   'sync:progress': SyncProgress
   'sync:status': SyncStatus
   'embedding:progress': { indexed: number; pending: number }
+  /**
+   * Streaming-ask token. `delta` is the incremental answer text for the run identified by `runId`
+   * (from an 'ask:queryStream' invoke). Ignore any runId that isn't the renderer's current run.
+   */
+  'ask:chunk': { runId: string; delta: string }
+  /**
+   * Terminal event for an 'ask:queryStream' run: the full answer has streamed. `citations` are the
+   * substring-verified sources; `usedLLM` is false when the extractive fallback produced the answer;
+   * `noEvidence` is true when nothing relevant was retrieved.
+   */
+  'ask:done': { runId: string; citations: Citation[]; usedLLM: boolean; noEvidence: boolean }
+  /** Streaming smart-reply token for an 'ai:draftReply' run. Ignore stale runIds. */
+  'ai:chunk': { runId: string; delta: string }
+  /** Terminal event for an 'ai:draftReply' run: `text` is the full accumulated reply body. */
+  'ai:done': { runId: string; text: string }
   'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>

@@ -15,6 +15,7 @@ import type { SearchService } from '../search/search-service'
 import type { EmbeddingIndexer } from '../search/embedding-indexer'
 import type { Labeler } from '../labeling/labeler'
 import type { QueryService } from '../nlquery/query-service'
+import type { SmartReplyService } from '../replies/smart-reply-service'
 import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 import type { Notifier } from '../heartbeat/notifier'
@@ -53,6 +54,7 @@ export interface AppContainer extends CoreContainer {
   indexer: EmbeddingIndexer
   labeler: Labeler
   nlQuery: QueryService
+  smartReply: SmartReplyService
   catchUp: CatchMeUpService
   heartbeat: HeartbeatService
   snooze: SnoozeEngine

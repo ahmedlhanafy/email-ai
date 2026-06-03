@@ -26,6 +26,10 @@ export function App(): JSX.Element {
   const onSyncStatus = useStore((s) => s.onSyncStatus)
   const loadDrafts = useStore((s) => s.loadDrafts)
   const pushToast = useStore((s) => s.pushToast)
+  const onAskChunk = useStore((s) => s.onAskChunk)
+  const onAskDone = useStore((s) => s.onAskDone)
+  const onAiChunk = useStore((s) => s.onAiChunk)
+  const onAiDone = useStore((s) => s.onAiDone)
 
   useEffect(() => {
     void init()
@@ -36,6 +40,11 @@ export function App(): JSX.Element {
   useIpcEvent('nudge:new', (n) => onNudge(n))
   useIpcEvent('sync:status', (s) => onSyncStatus(s))
   useIpcEvent('ui:toast', (t) => pushToast(t))
+  // Streaming AI surfaces (runId-keyed; the store applies the stale-run guard).
+  useIpcEvent('ask:chunk', (p) => onAskChunk(p))
+  useIpcEvent('ask:done', (p) => onAskDone(p))
+  useIpcEvent('ai:chunk', (p) => onAiChunk(p))
+  useIpcEvent('ai:done', (p) => onAiDone(p))
   useIpcEvent('mail:sent', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })

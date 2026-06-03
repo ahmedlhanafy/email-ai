@@ -19,6 +19,7 @@ import { SearchService } from './search/search-service'
 import { EmbeddingIndexer } from './search/embedding-indexer'
 import { Labeler } from './labeling/labeler'
 import { QueryService } from './nlquery/query-service'
+import { SmartReplyService } from './replies/smart-reply-service'
 import { CatchMeUpService } from './catchup/catchup-service'
 import { HeartbeatService } from './heartbeat/heartbeat-service'
 import { Notifier } from './heartbeat/notifier'
@@ -41,7 +42,13 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   const sync = new SyncManager(repos, providers, core.bus, core.logger.child('sync'))
   const outbox = new OutboxEngine(repos, providers, sync, core.bus, core.logger.child('outbox'))
 
-  const ai = new OnDeviceAI(core.config.get(), core.paths, core.logger.child('ai'), { embedBackend: 'auto' })
+  const ai = new OnDeviceAI(
+    core.config.get(),
+    core.paths,
+    core.logger.child('ai'),
+    { embedBackend: 'auto' },
+    core.secrets
+  )
   const search = new SearchService(repos, ai, core.logger.child('search'))
 
   // ChangeSet fan-out: new mail is auto-embedded and auto-labeled post-commit.
@@ -51,6 +58,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   sync.onChangeSet((cs) => labeler.onChangeSet(cs))
 
   const nlQuery = new QueryService(repos, ai, search, core.logger.child('ask'))
+  const smartReply = new SmartReplyService(repos, ai, core.logger.child('reply'))
   const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
   const heartbeat = new HeartbeatService(
     repos,
@@ -82,6 +90,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     indexer,
     labeler,
     nlQuery,
+    smartReply,
     catchUp,
     heartbeat,
     snooze
@@ -215,6 +224,9 @@ if (!gotLock) {
     void container.sync
       .syncAll()
       .then(async () => {
+        // Detect an embedding-backend/dim switch and rebuild+re-embed the vec index if needed,
+        // BEFORE backfilling so we never mix incompatible vectors in one index.
+        await container.indexer.reconcileBackend()
         await container.indexer.backfillPending()
         await container.labeler.backfillUnlabeled()
         container.sync.startWatching()
