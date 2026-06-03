@@ -16,7 +16,7 @@ import type {
 } from '../domain/model'
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities } from '../domain/ai'
-import type { SearchResultItem } from '../domain/search'
+import type { SearchResponse } from '../domain/search'
 import type { AskResult, Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
@@ -83,10 +83,18 @@ export interface IpcRequestMap {
     res: AICapabilities
   }
 
-  // ---- search (Phase 4) ----
+  // ---- search (Phase 4 / WS7) ----
+  /**
+   * Hybrid search with operator support. `query` is a raw string the main-process parser splits into
+   * structured filters (from:/to:/subject:/label:/in:/folder:/is:unread/is:starred/has:attachment/
+   * before:/after:/ "quoted phrases") + a free-text remainder. Structured filters constrain the
+   * candidate set (SQL); the free text drives FTS5 + sqlite-vec ranking (RRF). A pure-filter query
+   * (no free text) returns results ranked by date. `offset` paginates the structured-candidate space.
+   * Response carries the ranked page, the total match count, and the parsed filters/text for the UI.
+   */
   'search:query': {
-    req: { query: string; limit?: number; accountIds?: AccountId[] }
-    res: SearchResultItem[]
+    req: { query: string; limit?: number; offset?: number; accountIds?: AccountId[] }
+    res: SearchResponse
   }
 
   // ---- natural-language ask (Phase 5) ----

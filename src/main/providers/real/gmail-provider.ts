@@ -24,6 +24,7 @@ import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import type { Logger } from '../../core/logger'
 import { htmlToText } from './html-to-text'
 import { buildMimeMessage, generateMessageId } from './mime-builder'
+import { withRetry } from '../retry'
 
 /**
  * Real Gmail adapter (Gmail API via googleapis). Implemented but INACTIVE until OAuth credentials
@@ -260,7 +261,7 @@ export class GmailProvider implements MailProvider {
 
   async connect(): Promise<ProviderAccountProfile> {
     const gmail = await this.client()
-    const { data } = await gmail.users.getProfile({ userId: USER_ID })
+    const { data } = await this.run('getProfile', () => gmail.users.getProfile({ userId: USER_ID }))
     const email = data.emailAddress ?? this.cfg.email
     return {
       email,
@@ -276,26 +277,30 @@ export class GmailProvider implements MailProvider {
     // happened during the (possibly long) backfill.
     let anchorHistoryId: string | null = null
     if (!pageToken) {
-      const profile = await gmail.users.getProfile({ userId: USER_ID })
+      const profile = await this.run('getProfile', () => gmail.users.getProfile({ userId: USER_ID }))
       anchorHistoryId = profile.data.historyId ?? null
     }
 
-    const list = await gmail.users.messages.list({
-      userId: USER_ID,
-      maxResults: BACKFILL_PAGE_SIZE,
-      pageToken: pageToken ?? undefined
-    })
+    const list = await this.run('messages.list', () =>
+      gmail.users.messages.list({
+        userId: USER_ID,
+        maxResults: BACKFILL_PAGE_SIZE,
+        pageToken: pageToken ?? undefined
+      })
+    )
     const refs = list.data.messages ?? []
     const nextPageToken = list.data.nextPageToken ?? null
 
     const messages: NormalizedMessage[] = []
     for (const ref of refs) {
       if (!ref.id) continue
-      const full = await gmail.users.messages.get({
-        userId: USER_ID,
-        id: ref.id,
-        format: 'full'
-      })
+      const full = await this.run('messages.get', () =>
+        gmail.users.messages.get({
+          userId: USER_ID,
+          id: ref.id as string,
+          format: 'full'
+        })
+      )
       messages.push(this.normalize(full.data))
     }
 
@@ -305,7 +310,10 @@ export class GmailProvider implements MailProvider {
     let cursor: ProviderCursor | null = null
     if (nextPageToken === null) {
       const historyId =
-        anchorHistoryId ?? (await gmail.users.getProfile({ userId: USER_ID })).data.historyId ?? null
+        anchorHistoryId ??
+        (await this.run('getProfile', () => gmail.users.getProfile({ userId: USER_ID }))).data
+          .historyId ??
+        null
       if (historyId) cursor = this.encodeCursor({ historyId })
     }
 
@@ -324,12 +332,14 @@ export class GmailProvider implements MailProvider {
 
     try {
       do {
-        const resp = await gmail.users.history.list({
-          userId: USER_ID,
-          startHistoryId: start.historyId,
-          pageToken,
-          historyTypes: ['messageAdded', 'messageDeleted', 'labelAdded', 'labelRemoved']
-        })
+        const resp = await this.run('history.list', () =>
+          gmail.users.history.list({
+            userId: USER_ID,
+            startHistoryId: start.historyId,
+            pageToken,
+            historyTypes: ['messageAdded', 'messageDeleted', 'labelAdded', 'labelRemoved']
+          })
+        )
         const data = resp.data
         if (data.historyId) latestHistoryId = data.historyId
 
@@ -371,7 +381,9 @@ export class GmailProvider implements MailProvider {
     for (const id of touched) {
       if (deletes.has(id)) continue
       try {
-        const full = await gmail.users.messages.get({ userId: USER_ID, id, format: 'full' })
+        const full = await this.run('messages.get', () =>
+          gmail.users.messages.get({ userId: USER_ID, id, format: 'full' })
+        )
         upserts.set(id, { kind: 'upsert', message: this.normalize(full.data) })
       } catch (err) {
         const status = httpStatusOf(err)
@@ -448,12 +460,16 @@ export class GmailProvider implements MailProvider {
 
   async trash(providerId: ProviderMessageId): Promise<void> {
     const gmail = await this.client()
-    await gmail.users.messages.trash({ userId: USER_ID, id: providerId as string })
+    await this.run('messages.trash', () =>
+      gmail.users.messages.trash({ userId: USER_ID, id: providerId as string })
+    )
   }
 
   async deletePermanently(providerId: ProviderMessageId): Promise<void> {
     const gmail = await this.client()
-    await gmail.users.messages.delete({ userId: USER_ID, id: providerId as string })
+    await this.run('messages.delete', () =>
+      gmail.users.messages.delete({ userId: USER_ID, id: providerId as string })
+    )
   }
 
   async send(input: SendInput): Promise<void> {
@@ -461,10 +477,12 @@ export class GmailProvider implements MailProvider {
     const raw = this.buildRawMessage(input)
     let threadId: string | undefined
     if (input.inReplyToThreadId) threadId = input.inReplyToThreadId as string
-    await gmail.users.messages.send({
-      userId: USER_ID,
-      requestBody: { raw, threadId }
-    })
+    await this.run('messages.send', () =>
+      gmail.users.messages.send({
+        userId: USER_ID,
+        requestBody: { raw, threadId }
+      })
+    )
   }
 
   // ---- drafts (synced to the provider) ----
@@ -473,10 +491,12 @@ export class GmailProvider implements MailProvider {
     const gmail = await this.client()
     const raw = this.buildRawMessage(input)
     const threadId = input.inReplyToThreadId ? (input.inReplyToThreadId as string) : undefined
-    const resp = await gmail.users.drafts.create({
-      userId: USER_ID,
-      requestBody: { message: { raw, threadId } }
-    })
+    const resp = await this.run('drafts.create', () =>
+      gmail.users.drafts.create({
+        userId: USER_ID,
+        requestBody: { message: { raw, threadId } }
+      })
+    )
     const id = resp.data.id
     if (!id) throw new Error('Gmail drafts.create did not return a draft id')
     return { providerDraftId: id }
@@ -486,24 +506,30 @@ export class GmailProvider implements MailProvider {
     const gmail = await this.client()
     const raw = this.buildRawMessage(input)
     const threadId = input.inReplyToThreadId ? (input.inReplyToThreadId as string) : undefined
-    await gmail.users.drafts.update({
-      userId: USER_ID,
-      id: providerDraftId,
-      requestBody: { message: { raw, threadId } }
-    })
+    await this.run('drafts.update', () =>
+      gmail.users.drafts.update({
+        userId: USER_ID,
+        id: providerDraftId,
+        requestBody: { message: { raw, threadId } }
+      })
+    )
   }
 
   async deleteDraft(providerDraftId: string): Promise<void> {
     const gmail = await this.client()
-    await gmail.users.drafts.delete({ userId: USER_ID, id: providerDraftId })
+    await this.run('drafts.delete', () =>
+      gmail.users.drafts.delete({ userId: USER_ID, id: providerDraftId })
+    )
   }
 
   async sendDraft(providerDraftId: string): Promise<void> {
     const gmail = await this.client()
-    await gmail.users.drafts.send({
-      userId: USER_ID,
-      requestBody: { id: providerDraftId }
-    })
+    await this.run('drafts.send', () =>
+      gmail.users.drafts.send({
+        userId: USER_ID,
+        requestBody: { id: providerDraftId }
+      })
+    )
   }
 
   async getAttachment(
@@ -513,12 +539,16 @@ export class GmailProvider implements MailProvider {
     const gmail = await this.client()
     // Gmail returns attachment bytes as base64url; the message metadata carries filename/mimeType.
     const [att, full] = await Promise.all([
-      gmail.users.messages.attachments.get({
-        userId: USER_ID,
-        messageId: providerId as string,
-        id: attachmentId
-      }),
-      gmail.users.messages.get({ userId: USER_ID, id: providerId as string, format: 'full' })
+      this.run('attachments.get', () =>
+        gmail.users.messages.attachments.get({
+          userId: USER_ID,
+          messageId: providerId as string,
+          id: attachmentId
+        })
+      ),
+      this.run('messages.get', () =>
+        gmail.users.messages.get({ userId: USER_ID, id: providerId as string, format: 'full' })
+      )
     ])
     const meta = this.extractAttachments(full.data.payload).find((a) => a.id === attachmentId)
     const data = att.data.data ?? ''
@@ -540,17 +570,28 @@ export class GmailProvider implements MailProvider {
   // Internals
   // ---------------------------------------------------------------------------
 
+  /**
+   * Wrap a single Gmail API call in the shared retry/backoff helper: transient failures (429/5xx/
+   * network) are retried with jittered backoff honoring Retry-After; auth/fatal errors surface as a
+   * classified ProviderError (its `.status` still feeds the 404/410 resync checks above).
+   */
+  private run<T>(label: string, fn: () => Promise<T>): Promise<T> {
+    return withRetry(fn, { label: `gmail.${label}`, log: this.log })
+  }
+
   private async modify(
     providerId: ProviderMessageId,
     addLabelIds: string[],
     removeLabelIds: string[]
   ): Promise<void> {
     const gmail = await this.client()
-    await gmail.users.messages.modify({
-      userId: USER_ID,
-      id: providerId as string,
-      requestBody: { addLabelIds, removeLabelIds }
-    })
+    await this.run('messages.modify', () =>
+      gmail.users.messages.modify({
+        userId: USER_ID,
+        id: providerId as string,
+        requestBody: { addLabelIds, removeLabelIds }
+      })
+    )
   }
 
   private encodeCursor(c: GmailCursor): ProviderCursor {

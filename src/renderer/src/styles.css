@@ -388,18 +388,31 @@
 
   .tb-search{
     flex:0 0 440px; max-width:440px;
-    display:flex; align-items:center; gap:10px;
-    height:26px; padding:0 6px 0 12px;
+    display:flex; align-items:center; gap:8px;
+    height:26px; padding:0 6px 0 10px;
     border:1px solid var(--line); border-radius:7px;
     color:var(--gray-2); font-size:12px; cursor:text;
     background:var(--paper); transition:border-color .15s;
   }
   .tb-search:hover{ border-color:var(--gray-3); }
-  .tb-search .ph{ flex:1; font-style:italic; }
+  .tb-search.active{ border-color:var(--gray-2); }
+  .tb-search-ic{ color:var(--gray-2); font-size:13px; flex:0 0 auto; }
+  .tb-search-input{
+    flex:1; min-width:0; border:none; outline:none; background:transparent;
+    font-family:var(--sans); font-size:12px; color:var(--ink);
+  }
+  .tb-search-input::placeholder{ color:var(--gray-2); font-style:italic; }
   .tb-search kbd{
     font-family:var(--sans); font-size:10.5px; color:var(--gray-2);
     border:1px solid var(--line); border-radius:4px; padding:1px 6px;
+    cursor:pointer; flex:0 0 auto;
   }
+  .tb-search kbd:hover{ color:var(--ink); border-color:var(--gray-3); }
+  .tb-search-clear{
+    flex:0 0 auto; border:none; background:transparent; cursor:pointer;
+    color:var(--gray-2); font-size:11px; line-height:1; padding:2px 4px;
+  }
+  .tb-search-clear:hover{ color:var(--ink); }
 
   .tb-right{ display:flex; align-items:center; gap:16px; flex:1; justify-content:flex-end; }
   .comp-toggle{
@@ -792,4 +805,48 @@
     font-family:var(--sans); font-size:11px; color:var(--gray-1);
     background:var(--sunken); border:1px solid var(--line); border-radius:5px;
     padding:2px 8px; white-space:nowrap; letter-spacing:.02em;
+  }
+
+  /* ============ List virtualization ============ */
+  /* The spacer reserves the full scroll height; the window is absolutely positioned and translated
+     to the first visible row. Each .vrow clamps a row to a fixed height so windowing math holds. */
+  .vlist-spacer{ position:relative; width:100%; }
+  .vlist-window{ position:absolute; top:0; left:0; right:0; will-change:transform; }
+  .vrow{ overflow:hidden; }
+  .vrow > .mail{
+    height:100%;
+    border-bottom:1px solid var(--line-soft);
+  }
+  .list-sentinel{
+    padding:14px 40px; text-align:center;
+    font-size:11.5px; color:var(--gray-2); letter-spacing:.04em;
+  }
+
+  /* ============ Search results view ============ */
+  .search-pane .search-q{
+    font-family:var(--serif); font-size:24px; font-weight:500;
+    line-height:1.15; color:var(--ink);
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .search-back{ font-size:12px; }
+  .search-chips{
+    display:flex; flex-wrap:wrap; gap:7px; margin-top:12px;
+  }
+  .schip{
+    display:inline-flex; align-items:center; gap:6px;
+    font-size:11.5px; color:var(--gray-1);
+    background:var(--sunken); border:1px solid var(--line); border-radius:13px;
+    padding:3px 6px 3px 10px;
+  }
+  .schip-x{
+    border:none; background:transparent; cursor:pointer;
+    color:var(--gray-2); font-size:10px; line-height:1; padding:1px 3px; border-radius:50%;
+  }
+  .schip-x:hover{ color:var(--ink); background:var(--line); }
+
+  .search-row{ height:100%; display:flex; flex-direction:column; justify-content:center; }
+  .search-row .srow-tag{
+    display:inline-block; margin-right:8px;
+    font-size:10px; letter-spacing:.1em; text-transform:uppercase;
+    color:var(--gray-2); font-weight:600;
   }

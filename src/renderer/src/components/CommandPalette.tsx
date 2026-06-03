@@ -41,7 +41,7 @@ export function CommandPalette(): JSX.Element | null {
     }
     const handle = setTimeout(() => {
       void invoke('search:query', { query: q, limit: 6 })
-        .then((r) => setResults(r))
+        .then((r) => setResults(r.items))
         .catch(() => setResults([]))
     }, 120)
     return () => clearTimeout(handle)

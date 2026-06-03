@@ -505,8 +505,8 @@ class MessagesRepo {
         .run(row)
     }
 
-    const sender = input.from.name ? `${input.from.name} ${input.from.email}` : input.from.email
-    this.search.upsertFts(id, input.subject, input.bodyText, sender)
+    // messages_fts is an EXTERNAL-CONTENT FTS5 index over `messages` kept in sync by triggers, so the
+    // INSERT/UPDATE above already reindexed this row — no manual FTS write here.
 
     // Reconcile provider-sourced labels (folder + native categories) for this message.
     this.db.prepare(`DELETE FROM message_labels WHERE message_id=? AND source='provider'`).run(id)
@@ -622,12 +622,48 @@ class MessagesRepo {
     return r ? asMessageId(r.id) : null
   }
 
+  /**
+   * Tombstone sweep support for a full resync: list the local messages of `accountId` the caller must
+   * test against the resync's `seen` set — any whose provider id was NOT seen were deleted server-side
+   * while our cursor was invalid and would otherwise linger as orphans. The caller deletes the missing
+   * ids (inside a transaction) and emits a changeset so the UI drops them. Returns {id, threadId,
+   * providerId} so the caller can filter and build the changeset without a second lookup.
+   *
+   * A whole-mailbox resync (`folders` omitted) covers EVERY folder, so the sweep must consider all of
+   * the account's messages — scoping to surviving folders would miss a folder the server emptied out.
+   * Pass `folders` only for a genuinely folder-scoped resync, to keep the sweep from nuking messages in
+   * folders that resync never visited.
+   */
+  listForTombstoneSweep(
+    accountId: AccountId,
+    folders?: string[]
+  ): Array<{ id: MessageId; threadId: ThreadId; providerId: ProviderMessageId }> {
+    let sql = `SELECT id, thread_id, provider_id FROM messages WHERE account_id = ?`
+    const params: unknown[] = [accountId]
+    if (folders !== undefined) {
+      if (folders.length === 0) return []
+      sql += ` AND lower(folder) IN (${folders.map(() => '?').join(',')})`
+      params.push(...folders.map((f) => f.trim().toLowerCase()))
+    }
+    const rows = this.db.prepare(sql).all(...params) as Array<{
+      id: string
+      thread_id: string
+      provider_id: string
+    }>
+    return rows.map((r) => ({
+      id: asMessageId(r.id),
+      threadId: asThreadId(r.thread_id),
+      providerId: asProviderMessageId(r.provider_id)
+    }))
+  }
+
   delete(id: MessageId): void {
     const r = this.db.prepare(`SELECT thread_id FROM messages WHERE id = ?`).get(id) as
       | { thread_id: string }
       | undefined
+    // The AFTER DELETE trigger on `messages` removes this row from the external-content FTS index, so
+    // only the vec index (no triggers) needs an explicit delete here.
     this.db.prepare(`DELETE FROM messages WHERE id = ?`).run(id)
-    this.search.deleteFts(id)
     this.search.deleteVec(id)
     if (r) this.threads.recompute(asThreadId(r.thread_id))
   }
@@ -811,35 +847,128 @@ class SyncStateRepo {
   }
 }
 
+/**
+ * Structured search filters consumed by SearchRepo's SQL candidate builder. Mirrors the query
+ * parser's SearchFilters; kept as its own interface so the storage layer doesn't import the search
+ * module (avoids a cycle) and `folder` is a plain string at the SQL boundary.
+ */
+export interface SearchFilterCriteria {
+  from?: string
+  to?: string
+  subject?: string
+  label?: string
+  folder?: string
+  isUnread?: boolean
+  isStarred?: boolean
+  hasAttachment?: boolean
+  before?: number
+  after?: number
+}
+
 class SearchRepo {
   constructor(private db: DB) {}
-
-  upsertFts(messageId: MessageId, subject: string, body: string, sender: string): void {
-    this.db.prepare(`DELETE FROM messages_fts WHERE message_id = ?`).run(messageId)
-    this.db
-      .prepare(`INSERT INTO messages_fts (message_id, subject, body, sender) VALUES (?, ?, ?, ?)`)
-      .run(messageId, subject, body, sender)
-  }
-
-  deleteFts(messageId: MessageId): void {
-    this.db.prepare(`DELETE FROM messages_fts WHERE message_id = ?`).run(messageId)
-  }
 
   deleteVec(messageId: MessageId): void {
     this.db.prepare(`DELETE FROM message_vec WHERE message_id = ?`).run(messageId)
     this.db.prepare(`DELETE FROM message_vec_meta WHERE message_id = ?`).run(messageId)
   }
 
-  ftsSearch(query: string, limit: number): Array<{ messageId: MessageId; score: number }> {
+  /**
+   * Free-text keyword search over the external-content FTS5 index. The FTS table is keyed by
+   * messages.rowid (content_rowid), so we join it back to messages.id to return canonical ids.
+   * `restrictTo`, when provided, scopes the match to a pre-computed candidate id set (the structured
+   * filters) so FTS ranking only fuses over rows that satisfy the operators.
+   */
+  ftsSearch(
+    query: string,
+    limit: number,
+    restrictTo?: ReadonlySet<string>
+  ): Array<{ messageId: MessageId; score: number }> {
     const match = sanitizeFtsQuery(query)
     if (!match) return []
     const rows = this.db
       .prepare(
-        `SELECT message_id, bm25(messages_fts) AS score
-         FROM messages_fts WHERE messages_fts MATCH ? ORDER BY score LIMIT ?`
+        `SELECT m.id AS message_id, bm25(messages_fts) AS score
+         FROM messages_fts
+         JOIN messages m ON m.rowid = messages_fts.rowid
+         WHERE messages_fts MATCH ? ORDER BY score LIMIT ?`
       )
-      .all(match, limit) as Array<{ message_id: string; score: number }>
-    return rows.map((r) => ({ messageId: asMessageId(r.message_id), score: r.score }))
+      .all(match, restrictTo ? limit * 4 : limit) as Array<{ message_id: string; score: number }>
+    const filtered = restrictTo ? rows.filter((r) => restrictTo.has(r.message_id)) : rows
+    return filtered.slice(0, limit).map((r) => ({ messageId: asMessageId(r.message_id), score: r.score }))
+  }
+
+  /**
+   * Resolve the candidate messageId set for a set of structured filters (operators), honoring account
+   * scoping. This is the SQL WHERE half of operator-aware search: text-driven ranking is then fused
+   * over (or, for pure-filter queries, this set is returned directly ordered by date). Returns the
+   * full ordered id list (newest first) so callers can both rank-restrict and page/total over it.
+   */
+  filterCandidates(filters: SearchFilterCriteria, accountIds?: AccountId[]): MessageId[] {
+    const { sql, params } = this.buildFilterWhere(filters, accountIds)
+    const rows = this.db
+      .prepare(`SELECT m.id FROM messages m ${sql} ORDER BY m.date DESC`)
+      .all(...params) as Array<{ id: string }>
+    return rows.map((r) => asMessageId(r.id))
+  }
+
+  /**
+   * Compose the WHERE clause + bound params for the structured filters. `has:attachment` depends on
+   * attachment metadata being present in messages.attachments_json (it is, populated on upsert). The
+   * `label` operator joins message_labels -> labels by case-insensitive name. Date bounds: before is
+   * exclusive (`< before`), after inclusive (`>= after`).
+   */
+  private buildFilterWhere(
+    filters: SearchFilterCriteria,
+    accountIds?: AccountId[]
+  ): { sql: string; params: unknown[] } {
+    const where: string[] = []
+    const params: unknown[] = []
+
+    if (accountIds && accountIds.length > 0) {
+      where.push(`m.account_id IN (${accountIds.map(() => '?').join(',')})`)
+      params.push(...accountIds)
+    }
+    if (filters.from !== undefined) {
+      where.push(`lower(m.from_json) LIKE ?`)
+      params.push(`%${filters.from.toLowerCase()}%`)
+    }
+    if (filters.to !== undefined) {
+      where.push(`(lower(m.to_json) LIKE ? OR lower(m.cc_json) LIKE ?)`)
+      params.push(`%${filters.to.toLowerCase()}%`, `%${filters.to.toLowerCase()}%`)
+    }
+    if (filters.subject !== undefined) {
+      where.push(`lower(m.subject) LIKE ?`)
+      params.push(`%${filters.subject.toLowerCase()}%`)
+    }
+    if (filters.folder !== undefined) {
+      where.push(`m.folder = ?`)
+      params.push(filters.folder)
+    }
+    if (filters.isUnread === true) where.push(`m.is_read = 0`)
+    if (filters.isStarred === true) where.push(`m.is_starred = 1`)
+    if (filters.hasAttachment === true) {
+      // attachments_json is a JSON array; an empty mailbox stores '[]'. json_array_length is exact.
+      where.push(`json_array_length(m.attachments_json) > 0`)
+    }
+    if (filters.before !== undefined) {
+      where.push(`m.date < ?`)
+      params.push(filters.before)
+    }
+    if (filters.after !== undefined) {
+      where.push(`m.date >= ?`)
+      params.push(filters.after)
+    }
+    if (filters.label !== undefined) {
+      where.push(
+        `EXISTS (SELECT 1 FROM message_labels ml JOIN labels l ON l.id = ml.label_id
+                 WHERE ml.message_id = m.id AND lower(l.name) = ?)`
+      )
+      params.push(filters.label.toLowerCase())
+    }
+
+    const sql = where.length > 0 ? `WHERE ${where.join(' AND ')}` : ''
+    return { sql, params }
   }
 
   /**

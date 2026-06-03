@@ -132,6 +132,82 @@ export async function syncSuite(c: CoreContainer): Promise<Suite> {
     )
   })
 
+  await s.check('full-resync tombstone sweep prunes server-deleted orphans', async () => {
+    const first = providers.all()[0]
+    const provider = first.provider as MockProvider
+    const accountId = first.cfg.id
+
+    // Pick the message in a folder that holds ONLY that message (the prior archive test left exactly
+    // one local message in 'archive'). Deleting it server-side empties that folder, so a sweep scoped
+    // to "surviving folders" would never visit it — this is the regression guard: a full resync covers
+    // EVERY folder, so the orphan must still be pruned even when its folder becomes empty.
+    const folderCounts = repos.db
+      .prepare(`SELECT folder, count(*) AS n FROM messages WHERE account_id = ? GROUP BY folder`)
+      .all(accountId) as Array<{ folder: string; n: number }>
+    const loneFolder = folderCounts.find((f) => f.n === 1)?.folder
+    assert(loneFolder, 'expected a folder holding exactly one local message for the empty-folder case')
+    const victimRow = repos.db
+      .prepare(`SELECT provider_id, id FROM messages WHERE account_id = ? AND folder = ? LIMIT 1`)
+      .get(accountId, loneFolder) as { provider_id: string; id: string }
+    assert(victimRow, 'expected a local message to tombstone')
+    // A survivor (NOT deleted server-side) the sweep must keep — proves we prune only unseen ids.
+    const survivorRow = repos.db
+      .prepare(`SELECT id FROM messages WHERE account_id = ? AND id != ? LIMIT 1`)
+      .get(accountId, victimRow.id) as { id: string }
+    assert(survivorRow, 'expected a surviving local message')
+    const localBefore = (repos.db
+      .prepare(`SELECT count(*) AS n FROM messages WHERE account_id = ?`)
+      .get(accountId) as { n: number }).n
+
+    await provider.deletePermanently(victimRow.provider_id as never)
+
+    // Invalidate the stored cursor so the next sync takes the resyncRequired → full-resync path. A
+    // non-numeric mock cursor yields resyncRequired:true (see MockMailbox.changesSince).
+    repos.syncState.save(accountId, { cursor: 'not-a-number' })
+    changesets.length = 0
+
+    await sync.syncAccount(accountId, provider)
+
+    assert(
+      !repos.messages.get(victimRow.id as never),
+      'server-deleted message in an emptied folder was tombstoned out of local storage'
+    )
+    assert(
+      repos.messages.get(survivorRow.id as never),
+      'tombstone sweep must NOT delete a still-present (seen) message'
+    )
+    const localAfter = (repos.db
+      .prepare(`SELECT count(*) AS n FROM messages WHERE account_id = ?`)
+      .get(accountId) as { n: number }).n
+    assertEqual(localAfter, localBefore - 1, 'sweep removed exactly the one server-deleted orphan')
+    assert(
+      changesets.some((cs) => cs.items.some((i) => i.deleted && i.messageId === (victimRow.id as never))),
+      'tombstone sweep emitted a deleted changeset item for the UI'
+    )
+  })
+
+  await s.check('transient sync failure backs the account off instead of poisoning the engine', async () => {
+    const first = providers.all()[0]
+    const accountId = first.cfg.id
+    // A provider whose read path throws a 429 — the engine must catch + back off, never rethrow.
+    const throttled = {
+      ...first.provider,
+      connect: () => Promise.resolve({ email: 'x', displayName: 'x', aliases: [] }),
+      backfill: () => Promise.reject({ statusCode: 429 }),
+      changesSince: () => Promise.reject({ statusCode: 429 })
+    } as unknown as MockProvider
+
+    // Force the cursor path (incremental) so changesSince is exercised.
+    repos.syncState.save(accountId, { cursor: '0' })
+    // Should resolve (not throw) and leave the account in 'error' without crashing the loop.
+    await sync.syncAccount(accountId, throttled)
+    assertEqual(repos.syncState.get(accountId)!.phase, 'error', 'throttled account parked in error phase')
+
+    // A second immediate call is a no-op (backed off): phase stays error, no throw.
+    await sync.syncAccount(accountId, throttled)
+    assertEqual(repos.syncState.get(accountId)!.phase, 'error', 'still backed off, no recovery yet')
+  })
+
   db.close()
   for (const suffix of ['', '-wal', '-shm']) {
     try {

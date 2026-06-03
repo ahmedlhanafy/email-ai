@@ -1,9 +1,11 @@
+import { useEffect, useRef } from 'react'
 import { useStore, visibleThreads } from '../store'
 import { relTime } from './util'
 import { SnoozeButton } from './SnoozeMenu'
-import { fmtWhen } from './snooze'
+import { ThreadRow } from './ThreadRow'
+import { useVirtualList } from '../hooks/useVirtualList'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
-import type { Thread, MessageLabel, WellKnownFolder, Draft } from '@shared/domain/model'
+import type { Thread, WellKnownFolder, Draft } from '@shared/domain/model'
 
 const FOLDER_TITLES: Record<WellKnownFolder, string> = {
   inbox: 'Inbox',
@@ -14,22 +16,10 @@ const FOLDER_TITLES: Record<WellKnownFolder, string> = {
   spam: 'Spam'
 }
 
-function aiLabel(thread: Thread): MessageLabel | undefined {
-  return thread.labels.find((l) => l.source === 'ai')
-}
-
-function labelVariant(name: string | undefined): string {
-  switch (name) {
-    case 'Action needed':
-      return 'action'
-    case 'Awaiting reply':
-      return 'awaiting'
-    case 'Meeting':
-      return 'meeting'
-    default:
-      return ''
-  }
-}
+/** Fixed virtualized-row height (must match the .mail clamp height in styles.css). */
+export const ROW_HEIGHT = 104
+/** Fetch the next page when within this many pixels of the list bottom. */
+const SCROLL_THRESHOLD = 600
 
 export function InboxPane(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
@@ -37,19 +27,17 @@ export function InboxPane(): JSX.Element {
   const activeFolder = useStore((s) => s.activeFolder)
   const snoozedView = useStore((s) => s.snoozedView)
   const activeLabel = useStore((s) => s.activeLabel)
-  const selectedThreadId = useStore((s) => s.selectedThreadId)
   const selected = useStore((s) => s.selected)
-  const surfaced = useStore((s) => s.surfaced)
   const inboxWidth = useStore((s) => s.inboxWidth)
   const drafts = useStore((s) => s.drafts)
+  const threadsHasMore = useStore((s) => s.threadsHasMore)
+  const threadsLoadingMore = useStore((s) => s.threadsLoadingMore)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
   const selectRow = useStore((s) => s.selectRow)
-  const toggleSelect = useStore((s) => s.toggleSelect)
   const selectAll = useStore((s) => s.selectAll)
   const openCompose = useStore((s) => s.openCompose)
   const openDraft = useStore((s) => s.openDraft)
-  const snoozeThread = useStore((s) => s.snoozeThread)
-  const unsnoozeThread = useStore((s) => s.unsnoozeThread)
+  const loadMoreThreads = useStore((s) => s.loadMoreThreads)
 
   const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
   const folderTitle = snoozedView ? 'Snoozed' : activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
@@ -58,10 +46,33 @@ export function InboxPane(): JSX.Element {
   const visible = visibleThreads({ threads, activeLabel })
   const allSelected = visible.length > 0 && visible.every((t) => selected.has(t.id))
 
+  // Virtualized window over the visible threads. `activeLabel` filtering happens before the window,
+  // so infinite-scroll only kicks in when the *unfiltered* listing has more pages (a filtered tab is
+  // a client-side narrowing of already-loaded threads).
+  const vlist = useVirtualList(visible.length, ROW_HEIGHT)
+
+  // When the active (j/k) row moves, scroll it into view under virtualization.
+  const selectedThreadId = useStore((s) => s.selectedThreadId)
+  useEffect(() => {
+    if (!selectedThreadId) return
+    const idx = visible.findIndex((t) => t.id === selectedThreadId)
+    if (idx >= 0) vlist.scrollToIndex(idx)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedThreadId])
+
   const onRowClick = (e: React.MouseEvent, id: Thread['id']): void => {
     if (e.shiftKey) selectRow(id, 'range')
     else if (e.metaKey || e.ctrlKey) selectRow(id, 'toggle')
     else selectRow(id, 'open')
+  }
+
+  // Infinite scroll: fetch the next folder page as the user nears the bottom.
+  const onScroll = (): void => {
+    const el = vlist.containerRef.current
+    if (!el) return
+    if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD) {
+      void loadMoreThreads()
+    }
   }
 
   const attention = threads.filter((t) =>
@@ -138,69 +149,23 @@ export function InboxPane(): JSX.Element {
 
           {selected.size > 0 ? <BulkBar count={selected.size} /> : null}
 
-          <div className="list">
-            {visible.map((thread) => {
-              const primary = aiLabel(thread)
-              const variant = labelVariant(primary?.name)
-              const sender =
-                thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown'
-              const isSurfaced = surfaced.includes(thread.id)
-              const isChecked = selected.has(thread.id)
-              const classes =
-                'mail' +
-                (thread.unreadCount > 0 ? ' unread' : '') +
-                (isSurfaced ? ' surfaced' : '') +
-                (isChecked ? ' selected' : '') +
-                (selectedThreadId === thread.id ? ' opened' : '')
-              return (
-                <article
-                  key={thread.id}
-                  className={classes}
-                  onClick={(e) => onRowClick(e, thread.id)}
-                >
-                  <input
-                    type="checkbox"
-                    className="mail-check"
-                    checked={isChecked}
-                    onClick={(e) => e.stopPropagation()}
-                    onChange={() => toggleSelect(thread.id)}
-                    aria-label="Select conversation"
-                  />
-                  {primary ? <div className={'label ' + variant}>{primary.name}</div> : null}
-                  <span className="cite-tag">↗ cited in chat</span>
-                  <div className="mail-actions" onClick={(e) => e.stopPropagation()}>
-                    {snoozedView ? (
-                      <button
-                        type="button"
-                        className="row-act"
-                        title="Unsnooze"
-                        onClick={() => void unsnoozeThread(thread.id)}
-                      >
-                        Unsnooze
-                      </button>
-                    ) : (
-                      <SnoozeButton
-                        as="button"
-                        className="row-act"
-                        label="Snooze"
-                        align="right"
-                        onPick={(untilMs) => void snoozeThread(thread.id, untilMs)}
-                      />
-                    )}
-                  </div>
-                  <div className="row">
-                    <span className="sender">{sender}</span>
-                    <span className="subject">{thread.subject || '(no subject)'}</span>
-                    <span className="time">
-                      {snoozedView && thread.snoozeUntil != null
-                        ? `wakes ${fmtWhen(thread.snoozeUntil)}`
-                        : relTime(thread.lastDate)}
-                    </span>
-                  </div>
-                  <div className="snippet">{thread.snippet}</div>
-                </article>
-              )
-            })}
+          <div className="list" ref={vlist.containerRef} onScroll={onScroll}>
+            {visible.length === 0 ? (
+              <div className="inbox-empty">Nothing here.</div>
+            ) : (
+              <div className="vlist-spacer" style={{ height: vlist.totalHeight }}>
+                <div className="vlist-window" style={{ transform: `translateY(${vlist.offsetTop}px)` }}>
+                  {visible.slice(vlist.range.start, vlist.range.end).map((thread) => (
+                    <div key={thread.id} className="vrow" style={{ height: ROW_HEIGHT }}>
+                      <ThreadRow thread={thread} onClick={(e) => onRowClick(e, thread.id)} />
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+            {threadsHasMore && !activeLabel ? (
+              <div className="list-sentinel">{threadsLoadingMore ? 'Loading…' : ''}</div>
+            ) : null}
           </div>
         </>
       )}

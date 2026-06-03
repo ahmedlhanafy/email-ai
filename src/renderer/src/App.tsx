@@ -3,6 +3,7 @@ import { useStore } from './store'
 import { useIpcEvent } from './ipc/client'
 import { TitleBar } from './components/TitleBar'
 import { InboxPane } from './components/InboxPane'
+import { SearchResultsPane } from './components/SearchResultsPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { DetailPane } from './components/DetailPane'
 import { CompanionPane } from './components/CompanionPane'
@@ -19,6 +20,7 @@ export function App(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const companionOpen = useStore((s) => s.companionOpen)
   const companionFull = useStore((s) => s.companionFull)
+  const searchActive = useStore((s) => s.search.active)
 
   const init = useStore((s) => s.init)
   const onChangeset = useStore((s) => s.onChangeset)
@@ -73,6 +75,7 @@ export function App(): JSX.Element {
         if (s.compose) s.closeCompose()
         else if (s.shortcutsOpen) s.setShortcuts(false)
         else if (s.cmdkOpen) s.setCmdk(false)
+        else if (s.search.active) s.clearSearch()
         else if (s.sidebarOpen) s.setSidebar(false)
         else if (s.companionFull) s.setCompanionFull(false)
         else if (s.selected.size > 0) s.clearSelection()
@@ -115,7 +118,7 @@ export function App(): JSX.Element {
     <div className={windowClass}>
       <TitleBar />
       <div className="panes">
-        <InboxPane />
+        {searchActive ? <SearchResultsPane /> : <InboxPane />}
         <ResizeHandle />
         <DetailPane />
       </div>

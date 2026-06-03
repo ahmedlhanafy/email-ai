@@ -256,6 +256,89 @@ const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 6,
+    name: 'fts-external-content',
+    up: (db) => {
+      // Rebuild messages_fts as an EXTERNAL-CONTENT FTS5 table over `messages` so it auto-syncs via
+      // triggers (removing the manual-population drift risk) and indexes more columns. The original
+      // table carried a `message_id` UNINDEXED column + manual INSERT/DELETE in SearchRepo; the new
+      // table is keyed by `messages.rowid` (content_rowid default) and exposes the canonical id back
+      // through a generated-style query (we still select messages.id by joining on rowid at search
+      // time). Attachment filenames are flattened from attachments_json into one indexed column.
+      //
+      // Columns indexed: subject, body_text, sender (from), recipients (to+cc), attachments
+      // (space-joined filenames). `from`/`to`/`cc` are stored as JSON on `messages`, so the FTS
+      // content is derived in the triggers (and in the rebuild) by extracting the address text.
+      db.exec(`DROP TABLE IF EXISTS messages_fts;`)
+
+      db.exec(`
+        CREATE VIRTUAL TABLE messages_fts USING fts5(
+          subject,
+          body_text,
+          sender,
+          recipients,
+          attachments,
+          content='messages',
+          content_rowid='rowid'
+        );
+      `)
+
+      // Triggers keep the external-content index in lock-step with `messages`. For external-content
+      // FTS5 the delete/update path must feed the OLD column values back with the special 'delete'
+      // command so the index can remove the prior terms; insert/update-new then re-index. Because the
+      // FTS columns are DERIVED (sender/recipients/attachments come from JSON), we cannot rely on the
+      // bare `content='messages'` auto-extraction (that would index the raw JSON text). Instead each
+      // trigger supplies every column explicitly, including the canonical rowid.
+      //
+      // SQLite has no JSON-array text aggregation primitive usable inline, so we derive the address /
+      // filename text with json_each via correlated subqueries that group_concat the relevant field.
+      const senderExpr = (alias: string): string =>
+        `(SELECT coalesce(json_extract(${alias}.from_json, '$.name'), '') || ' ' ||
+                 coalesce(json_extract(${alias}.from_json, '$.email'), ''))`
+      const recipientsExpr = (alias: string): string =>
+        `((SELECT coalesce(group_concat(coalesce(json_extract(value, '$.name'), '') || ' ' ||
+                                        coalesce(json_extract(value, '$.email'), ''), ' '), '')
+            FROM json_each(${alias}.to_json)) || ' ' ||
+          (SELECT coalesce(group_concat(coalesce(json_extract(value, '$.name'), '') || ' ' ||
+                                        coalesce(json_extract(value, '$.email'), ''), ' '), '')
+            FROM json_each(${alias}.cc_json)))`
+      const attachmentsExpr = (alias: string): string =>
+        `(SELECT coalesce(group_concat(coalesce(json_extract(value, '$.filename'), ''), ' '), '')
+            FROM json_each(${alias}.attachments_json))`
+
+      db.exec(`
+        CREATE TRIGGER messages_fts_ai AFTER INSERT ON messages BEGIN
+          INSERT INTO messages_fts(rowid, subject, body_text, sender, recipients, attachments)
+          VALUES (new.rowid, new.subject, new.body_text,
+                  ${senderExpr('new')}, ${recipientsExpr('new')}, ${attachmentsExpr('new')});
+        END;
+
+        CREATE TRIGGER messages_fts_ad AFTER DELETE ON messages BEGIN
+          INSERT INTO messages_fts(messages_fts, rowid, subject, body_text, sender, recipients, attachments)
+          VALUES ('delete', old.rowid, old.subject, old.body_text,
+                  ${senderExpr('old')}, ${recipientsExpr('old')}, ${attachmentsExpr('old')});
+        END;
+
+        CREATE TRIGGER messages_fts_au AFTER UPDATE ON messages BEGIN
+          INSERT INTO messages_fts(messages_fts, rowid, subject, body_text, sender, recipients, attachments)
+          VALUES ('delete', old.rowid, old.subject, old.body_text,
+                  ${senderExpr('old')}, ${recipientsExpr('old')}, ${attachmentsExpr('old')});
+          INSERT INTO messages_fts(rowid, subject, body_text, sender, recipients, attachments)
+          VALUES (new.rowid, new.subject, new.body_text,
+                  ${senderExpr('new')}, ${recipientsExpr('new')}, ${attachmentsExpr('new')});
+        END;
+      `)
+
+      // One-time rebuild: backfill the index from the existing messages corpus.
+      db.exec(`
+        INSERT INTO messages_fts(rowid, subject, body_text, sender, recipients, attachments)
+        SELECT m.rowid, m.subject, m.body_text,
+               ${senderExpr('m')}, ${recipientsExpr('m')}, ${attachmentsExpr('m')}
+        FROM messages m;
+      `)
+    }
   }
 ]
 

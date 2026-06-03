@@ -16,12 +16,52 @@ import type { ComposeAttachment } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus, ChangeSet } from '@shared/domain/events'
 import type { AICapabilities, ChatProvider } from '@shared/domain/ai'
-import type { SearchResultItem } from '@shared/domain/search'
+import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
+
+/** Page size for the inbox + search infinite-scroll fetches. */
+export const PAGE_SIZE = 100
+
+/**
+ * Dedicated search-results view state. `active` flips the main pane from the inbox folder listing to
+ * a search-results listing. `query` is the raw text the user typed; `items`/`total`/`filters`/`text`/
+ * `pureFilter` mirror the last SearchResponse; `offset` tracks pagination and `hasMore` is true while
+ * more pages may exist. `loading` covers the first page; `loadingMore` covers subsequent pages.
+ */
+export interface SearchViewState {
+  active: boolean
+  query: string
+  items: SearchResultItem[]
+  total: number
+  filters: SearchFilters
+  text: string
+  pureFilter: boolean
+  offset: number
+  hasMore: boolean
+  loading: boolean
+  loadingMore: boolean
+  /** monotonically increasing token so stale debounced/paged responses are discarded */
+  runId: number
+}
+
+const EMPTY_SEARCH: SearchViewState = {
+  active: false,
+  query: '',
+  items: [],
+  total: 0,
+  filters: {},
+  text: '',
+  pureFilter: false,
+  offset: 0,
+  hasMore: false,
+  loading: false,
+  loadingMore: false,
+  runId: 0
+}
 
 /** A transient toast in the on-screen stack. `undoToken` (when set) wires an Undo affordance. */
 export interface Toast {
@@ -203,7 +243,15 @@ interface AppState {
   nudges: Nudge[]
   reminders: Reminder[]
   catchup: Digest | null
-  search: SearchResultItem[] | null
+  /** Dedicated search-results view (header search bar). See SearchViewState. */
+  search: SearchViewState
+  /**
+   * True while a folder page-fetch (mail:listThreads) is in flight for infinite scroll. Guards
+   * against duplicate next-page fetches when the scroll sentinel fires repeatedly.
+   */
+  threadsLoadingMore: boolean
+  /** False once a folder listing has returned a short (< PAGE_SIZE) page — no more pages to fetch. */
+  threadsHasMore: boolean
   ask: AskResult | null
   asking: boolean
   catchupLoading: boolean
@@ -304,8 +352,19 @@ interface AppState {
   createFilter: (name: string) => Promise<void>
   applyLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
   removeLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
+  /**
+   * Run a fresh search for `q` (resets pagination, opens the search view). Debouncing lives in the
+   * search bar component; this is the actual round-trip. An empty/blank `q` clears the search view.
+   */
   runSearch: (q: string) => Promise<void>
-  clearQuery: () => void
+  /** Fetch the next page of the active search view (offset += PAGE_SIZE) for infinite scroll. */
+  loadMoreSearch: () => Promise<void>
+  /** Clear the search view and return to the inbox folder listing. */
+  clearSearch: () => void
+  /** Fetch the next page of the current folder/snoozed listing (infinite scroll). */
+  loadMoreThreads: () => Promise<void>
+  /** Open the thread for a search result and exit the search view back to the inbox. */
+  openSearchResult: (threadId: ThreadId) => Promise<void>
   sendChat: (question: string) => Promise<void>
   clearChat: () => void
   /** ask:queryStream delta for `runId`; appended to the matching assistant turn iff it's the live run. */
@@ -392,7 +451,9 @@ export const useStore = create<AppState>((set, get) => ({
   nudges: [],
   reminders: [],
   catchup: null,
-  search: null,
+  search: EMPTY_SEARCH,
+  threadsLoadingMore: false,
+  threadsHasMore: true,
   ask: null,
   asking: false,
   catchupLoading: false,
@@ -523,7 +584,12 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   async setFolder(folder) {
-    set({ activeFolder: folder, activeLabel: null, snoozedView: false })
+    set({
+      activeFolder: folder,
+      activeLabel: null,
+      snoozedView: false,
+      search: { ...EMPTY_SEARCH, runId: get().search.runId + 1 }
+    })
     if (folder === 'drafts') {
       // Drafts folder shows compose drafts (mail:listDrafts), not synced threads.
       await get().loadDrafts()
@@ -538,17 +604,48 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   async refreshThreads() {
+    // First page; pagination resets. `threadsHasMore` is true iff the page came back full.
     if (get().snoozedView) {
-      const threads = await invoke('mail:listThreads', { limit: 200, snoozed: true })
-      set({ threads })
+      const threads = await invoke('mail:listThreads', { limit: PAGE_SIZE, offset: 0, snoozed: true })
+      set({ threads, threadsHasMore: threads.length >= PAGE_SIZE, threadsLoadingMore: false })
       return
     }
     const folder = get().activeFolder
     const threads = await invoke('mail:listThreads', {
-      limit: 200,
+      limit: PAGE_SIZE,
+      offset: 0,
       ...(folder ? { folder } : {})
     })
-    set({ threads })
+    set({ threads, threadsHasMore: threads.length >= PAGE_SIZE, threadsLoadingMore: false })
+  },
+
+  async loadMoreThreads() {
+    const s = get()
+    if (s.threadsLoadingMore || !s.threadsHasMore) return
+    // Drafts folder is not a thread listing; nothing to page.
+    if (!s.snoozedView && s.activeFolder === 'drafts') return
+    set({ threadsLoadingMore: true })
+    const offset = s.threads.length
+    try {
+      const page = s.snoozedView
+        ? await invoke('mail:listThreads', { limit: PAGE_SIZE, offset, snoozed: true })
+        : await invoke('mail:listThreads', {
+            limit: PAGE_SIZE,
+            offset,
+            ...(s.activeFolder ? { folder: s.activeFolder } : {})
+          })
+      // Append, de-duping against optimistic patches / overlaps with the prior page.
+      const seen = new Set(get().threads.map((t) => t.id))
+      const fresh = page.filter((t) => !seen.has(t.id))
+      set({
+        threads: [...get().threads, ...fresh],
+        threadsHasMore: page.length >= PAGE_SIZE,
+        threadsLoadingMore: false
+      })
+    } catch (e) {
+      set({ threadsLoadingMore: false })
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
   },
 
   async showSnoozed() {
@@ -883,13 +980,90 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   async runSearch(q) {
-    if (!q.trim()) return set({ search: null })
-    const results = await invoke('search:query', { query: q, limit: 25 })
-    set({ search: results, ask: null })
+    const query = q
+    if (!query.trim()) {
+      // Blank query: collapse the search view back to the inbox listing.
+      set({ search: { ...EMPTY_SEARCH, runId: get().search.runId + 1 } })
+      return
+    }
+    const runId = get().search.runId + 1
+    set({
+      search: {
+        ...get().search,
+        active: true,
+        query,
+        offset: 0,
+        loading: true,
+        loadingMore: false,
+        runId
+      }
+    })
+    try {
+      const res = await invoke('search:query', { query, limit: PAGE_SIZE, offset: 0 })
+      // Discard if a newer search/clear superseded this one.
+      if (get().search.runId !== runId) return
+      set({
+        search: {
+          ...get().search,
+          active: true,
+          query,
+          items: res.items,
+          total: res.total,
+          filters: res.filters,
+          text: res.text,
+          pureFilter: res.pureFilter,
+          offset: 0,
+          hasMore: res.items.length >= PAGE_SIZE && res.items.length < res.total,
+          loading: false,
+          loadingMore: false
+        }
+      })
+    } catch (e) {
+      if (get().search.runId !== runId) return
+      set({ search: { ...get().search, loading: false, loadingMore: false } })
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
   },
 
-  clearQuery() {
-    set({ search: null })
+  async loadMoreSearch() {
+    const s = get().search
+    if (!s.active || s.loading || s.loadingMore || !s.hasMore) return
+    const runId = s.runId
+    const offset = s.items.length
+    set({ search: { ...get().search, loadingMore: true } })
+    try {
+      const res = await invoke('search:query', { query: s.query, limit: PAGE_SIZE, offset })
+      if (get().search.runId !== runId) return
+      const cur = get().search
+      const seen = new Set(cur.items.map((i) => i.message.id))
+      const fresh = res.items.filter((i) => !seen.has(i.message.id))
+      const items = [...cur.items, ...fresh]
+      set({
+        search: {
+          ...cur,
+          items,
+          // total can grow on the text path (candidate window); keep the larger.
+          total: Math.max(cur.total, res.total),
+          offset,
+          hasMore: res.items.length >= PAGE_SIZE && items.length < Math.max(cur.total, res.total),
+          loadingMore: false
+        }
+      })
+    } catch (e) {
+      if (get().search.runId !== runId) return
+      set({ search: { ...get().search, loadingMore: false } })
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
+  clearSearch() {
+    set({ search: { ...EMPTY_SEARCH, runId: get().search.runId + 1 } })
+  },
+
+  async openSearchResult(threadId) {
+    // Leave the search view, return to the inbox, and open + surface the thread.
+    set({ search: { ...EMPTY_SEARCH, runId: get().search.runId + 1 } })
+    await get().openThreadAndSurface(threadId)
   },
 
   async sendChat(question) {

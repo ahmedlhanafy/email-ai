@@ -12,7 +12,8 @@ import { OnDeviceAI } from '../ai/ai-service'
 import { SearchService } from '../search/search-service'
 import { EmbeddingIndexer } from '../search/embedding-indexer'
 import { Labeler } from '../labeling/labeler'
-import { Suite, assert } from './harness'
+import { Suite, assert, assertEqual } from './harness'
+import { parseSearchQuery } from '../search/query-parser'
 import type { CoreContainer } from '../core/service-container'
 import { AI_LABELS, type Message } from '@shared/domain/model'
 
@@ -109,6 +110,90 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
     repos.tx(() => repos.labels.assignAiCategory(m!.id, meetingId, 0.9))
     assert(aiLabelOf(m!) === 'Meeting', `expected Meeting after relabel, got ${aiLabelOf(m!)}`)
     assert(aiCategoryCount() === 1, `second relabel accumulated ${aiCategoryCount()} AI categories`)
+  })
+
+  await s.check('operator parsing extracts structured filters + free-text remainder', () => {
+    const p = parseSearchQuery(
+      'from:alice subject:"quarterly report" has:attachment is:unread before:2024-03-01 budget plan'
+    )
+    assertEqual(p.filters.from, 'alice', 'from: parsed')
+    assertEqual(p.filters.subject, 'quarterly report', 'quoted subject: parsed verbatim')
+    assertEqual(p.filters.hasAttachment, true, 'has:attachment parsed')
+    assertEqual(p.filters.isUnread, true, 'is:unread parsed')
+    assert(p.filters.before !== undefined, 'before: parsed to an epoch')
+    assertEqual(new Date(p.filters.before!).getMonth(), 2, 'before: month is March (0-indexed)')
+    assertEqual(p.text, 'budget plan', 'free text is the un-consumed remainder')
+    // Unknown/garbage operators and invalid values fall through to free text, never to a filter.
+    const g = parseSearchQuery('foo:bar before:nope hello')
+    assert(g.filters.before === undefined, 'unparseable before: must not set a filter')
+    assertEqual(g.text, 'foo:bar before:nope hello', 'unknown operators preserved as free text')
+  })
+
+  await s.check('operator filter narrows the candidate set (from: applied as SQL)', async () => {
+    // A pure-operator query resolves via filterCandidates (SQL WHERE), not FTS/vec. Pick a real sender
+    // and assert every hit actually matches that sender (the filter is applied, not ignored).
+    const sample = allMessages().find((m) => (m.from.email || m.from.name || '').length > 0)
+    assert(sample, 'expected a seeded message with a sender')
+    const needle = (sample!.from.email || sample!.from.name || '').split('@')[0].slice(0, 4).toLowerCase()
+    assert(needle.length >= 2, 'sender needle long enough to filter on')
+    const res = await search.search(`from:${needle}`)
+    assert(res.pureFilter, 'pure-operator query takes the filter path')
+    assert(res.items.length > 0, `no hits for from:${needle}`)
+    assert(
+      res.items.every((it) => `${it.message.from.name} ${it.message.from.email}`.toLowerCase().includes(needle)),
+      'every from: hit actually matches the sender filter'
+    )
+  })
+
+  await s.check('FTS external-content triggers keep the index in sync on update + delete', () => {
+    // Take a real synced message, stamp a unique nonce into its body via the repo upsert (UPDATE path),
+    // and confirm the AFTER UPDATE trigger reindexed it: the new term is findable, and after a delete
+    // the AFTER DELETE trigger removes it (no stale rows — the known external-content drift risk).
+    const victim = allMessages()[0]
+    assert(victim, 'expected at least one synced message')
+    const providerThreadId = repos.threads.providerThreadId(victim.threadId)
+    assert(providerThreadId, 'expected a provider thread id for the victim')
+    const nonce = `zqxnonce${Date.now().toString(36)}`
+    const oldToken = (victim.subject.match(/[a-z]{4,}/i)?.[0] ?? '').toLowerCase()
+
+    repos.messages.upsert({
+      accountId: victim.accountId,
+      providerId: victim.providerId,
+      providerThreadId: providerThreadId!,
+      internetMessageId: victim.internetMessageId ?? null,
+      from: victim.from,
+      to: victim.to,
+      cc: victim.cc,
+      subject: `${nonce} subject`,
+      snippet: victim.snippet,
+      bodyText: `${nonce} body text`,
+      bodyHtml: victim.bodyHtml ?? null,
+      date: victim.date,
+      isRead: victim.isRead,
+      isStarred: victim.isStarred,
+      folder: victim.folder,
+      attachments: victim.attachments
+    })
+
+    const afterUpdate = repos.search.ftsSearch(nonce, 10)
+    assert(
+      afterUpdate.some((r) => r.messageId === victim.id),
+      'AFTER UPDATE trigger did not reindex the new body into messages_fts'
+    )
+    if (oldToken && oldToken.length > 1 && !nonce.includes(oldToken)) {
+      const stale = repos.search.ftsSearch(oldToken, 50)
+      assert(
+        !stale.some((r) => r.messageId === victim.id),
+        'old subject term still indexed after update (stale FTS row — trigger drift)'
+      )
+    }
+
+    repos.messages.delete(victim.id)
+    const afterDelete = repos.search.ftsSearch(nonce, 10)
+    assert(
+      !afterDelete.some((r) => r.messageId === victim.id),
+      'AFTER DELETE trigger did not remove the row from messages_fts (stale index)'
+    )
   })
 
   await s.check('embedding backend tag persists + gates re-embed (no silent corruption)', async () => {

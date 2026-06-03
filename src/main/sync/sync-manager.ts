@@ -5,16 +5,38 @@ import type { ProviderRegistry } from '../providers/provider-registry'
 import type { Repositories } from '../storage/repositories'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
+import { classifyError, ProviderError } from '../providers/retry'
 import { EchoReconciler, fingerprint, folderFingerprint, sendFingerprint } from './echo-reconciler'
 import { toUpsertInput } from './normalize'
 
 export type ChangeSetListener = (cs: ChangeSet) => void
+
+/**
+ * Per-account circuit breaker. A mailbox that keeps failing (throttling, an outage, or an expired
+ * sign-in) must not hammer the API every 30s forever, so we hold it off with growing backoff. A
+ * single successful sync clears it. `auth` marks an account whose token is dead (needs re-sign-in);
+ * we still back off but the toast tells the user to re-authenticate.
+ */
+interface AccountBackoff {
+  /** epoch ms before which we skip this account entirely */
+  until: number
+  /** consecutive failure count, drives the backoff curve and "repeated failure" toast */
+  failures: number
+  kind: 'transient' | 'auth'
+}
+
+const BACKOFF_BASE_MS = 60_000
+const BACKOFF_CAP_MS = 30 * 60_000
+/** Surface a user-facing toast only after this many consecutive failures (avoid one-blip noise). */
+const TOAST_AFTER_FAILURES = 2
 
 export class SyncManager {
   readonly echo: EchoReconciler
   private unwatchers: Array<() => void> = []
   private syncing = new Set<string>()
   private listeners: ChangeSetListener[] = []
+  /** Per-account circuit breakers (see AccountBackoff). Absent = healthy. */
+  private backoff = new Map<string, AccountBackoff>()
 
   constructor(
     private repos: Repositories,
@@ -32,17 +54,22 @@ export class SyncManager {
 
   async syncAll(): Promise<void> {
     for (const { cfg, provider } of this.providers.all()) {
-      await this.syncAccount(cfg.id, provider).catch((e) => {
-        this.log.error(`sync failed for ${cfg.email}`, e)
-        this.repos.syncState.save(cfg.id, { phase: 'error' })
-        this.bus.emit('sync:progress', { accountId: cfg.id, phase: 'error', done: 0, total: null })
-        this.bus.emit('ui:toast', { level: 'error', message: `Couldn't sync ${cfg.email}.` })
-      })
+      // One account throwing must never abort the loop or strand the others; syncAccount swallows +
+      // classifies its own errors, so this catch is only a last-resort guard.
+      await this.syncAccount(cfg.id, provider).catch((e) =>
+        this.log.error(`unexpected sync error for ${cfg.email}`, e)
+      )
     }
   }
 
   async syncAccount(accountId: AccountId, provider: MailProvider): Promise<void> {
     if (this.syncing.has(accountId)) return
+    // Respect a per-account circuit breaker so a failing mailbox isn't retried every tick.
+    const bo = this.backoff.get(accountId)
+    if (bo && Date.now() < bo.until) {
+      this.log.debug(`skipping ${accountId}: backed off for ${bo.until - Date.now()}ms`)
+      return
+    }
     this.syncing.add(accountId)
     try {
       const state = this.repos.syncState.get(accountId)
@@ -52,10 +79,67 @@ export class SyncManager {
       } else {
         await this.incremental(accountId, provider, asCursor(state.cursor))
       }
+      this.onAccountRecovered(accountId)
       this.emitStatus(accountId)
+    } catch (e) {
+      this.onAccountFailed(accountId, e)
     } finally {
       this.syncing.delete(accountId)
     }
+  }
+
+  /**
+   * Classify a sync failure and arm a per-account backoff instead of poisoning the engine. Transient
+   * (throttle/5xx/network) → grow backoff, resume later. Auth (dead token) → back off AND toast the
+   * user to re-sign-in. Fatal → back off once and surface. We never leave the account hammering the
+   * API on the 30s tick; the breaker clears on the next successful sync.
+   */
+  private onAccountFailed(accountId: AccountId, raw: unknown): void {
+    const err = raw instanceof ProviderError ? raw : classifyError(raw)
+    const prev = this.backoff.get(accountId)
+    const failures = (prev?.failures ?? 0) + 1
+    const kind: AccountBackoff['kind'] = err.isAuth ? 'auth' : 'transient'
+
+    // Honor a server Retry-After when present; otherwise grow exponential backoff with jitter.
+    const expo = Math.min(BACKOFF_CAP_MS, BACKOFF_BASE_MS * 2 ** (failures - 1))
+    const delay = err.retryAfterMs ?? Math.floor(expo / 2 + Math.random() * (expo / 2))
+    this.backoff.set(accountId, { until: Date.now() + delay, failures, kind })
+
+    this.log.warn(
+      `sync failed for ${accountId} (${kind}, status ${err.status ?? 'n/a'}, failure #${failures}); backing off ${delay}ms`,
+      err.message
+    )
+    this.repos.syncState.save(accountId, { phase: 'error' })
+    this.bus.emit('sync:progress', { accountId, phase: 'error', done: 0, total: null })
+    this.emitStatus(accountId)
+
+    // Toast once we're past a transient blip (or immediately for an auth failure, which won't fix itself).
+    if (kind === 'auth') {
+      this.bus.emit('ui:toast', {
+        level: 'error',
+        message: `${this.emailFor(accountId)} needs you to sign in again.`
+      })
+    } else if (failures >= TOAST_AFTER_FAILURES) {
+      this.bus.emit('ui:toast', {
+        level: 'error',
+        message: `Couldn't sync ${this.emailFor(accountId)} — retrying with backoff.`
+      })
+    }
+  }
+
+  /** Clear any armed backoff + lingering 'error' phase after a clean sync (recovery). */
+  private onAccountRecovered(accountId: AccountId): void {
+    if (!this.backoff.has(accountId)) return
+    this.backoff.delete(accountId)
+    const st = this.repos.syncState.get(accountId)
+    if (st?.phase === 'error') {
+      this.repos.syncState.save(accountId, { phase: st.cursor ? 'incremental' : 'idle' })
+    }
+    this.log.info(`account ${accountId} recovered; backoff cleared`)
+  }
+
+  private emailFor(accountId: AccountId): string {
+    return this.providers.accountConfigs().find((a) => a.id === accountId)?.email ?? String(accountId)
   }
 
   /** Start push watchers for all accounts; a signal triggers an incremental sync. */
@@ -68,16 +152,32 @@ export class SyncManager {
     }
   }
 
-  private async backfill(accountId: AccountId, provider: MailProvider): Promise<void> {
+  /**
+   * Paginated backfill. When `isResync` is true (cursor was invalidated → we dropped it and re-fetch
+   * everything), we mark-and-sweep: collect the provider ids actually seen + the folders covered, then
+   * after the walk completes DELETE local messages of this account in those folders that the server
+   * no longer returned — server-side deletes that happened while our cursor was dead would otherwise
+   * linger as orphans (see tombstoneSweep).
+   */
+  private async backfill(
+    accountId: AccountId,
+    provider: MailProvider,
+    isResync = false
+  ): Promise<void> {
     this.repos.syncState.save(accountId, { phase: 'backfill' })
     this.bus.emit('sync:progress', { accountId, phase: 'backfill', done: 0, total: null })
 
     let pageToken: string | null = null
     let done = 0
     let finalCursor: ProviderCursor | null = null
+    // Mark phase of mark-and-sweep: every provider id the server still has, captured during the resync.
+    const seen = new Set<string>()
 
     do {
       const page = await provider.backfill(pageToken)
+      if (isResync) {
+        for (const m of page.messages) seen.add(m.providerId as string)
+      }
       const { items, version } = this.commitBatch(accountId, page.messages.map((m) => ({ upsert: m })), false)
       done += page.messages.length
       if (items.length) this.publish({ accountId, mailboxVersion: version, items })
@@ -92,6 +192,38 @@ export class SyncManager {
       pageToken: null
     })
     this.log.info(`backfill complete for ${accountId}: ${done} messages`)
+
+    if (isResync) this.tombstoneSweep(accountId, seen)
+  }
+
+  /**
+   * Mark-and-sweep tombstone pass after a full (whole-mailbox) resync. Delete local messages of
+   * `accountId` whose provider id was NOT in `seen` — the server dropped them while our cursor was
+   * invalid. Because a full resync walks EVERY folder, the sweep spans the whole account (scoping to
+   * surviving folders would miss a folder the server emptied out entirely).
+   *
+   * Safety guard: if the resync returned ZERO messages (`seen` empty), we skip — an empty walk is
+   * almost always a provider error mid-resync, and sweeping then would nuke a healthy mailbox. A
+   * legitimately empty mailbox simply has nothing local to prune anyway. Runs in ONE transaction with
+   * the changeset emit so the UI drops the orphans atomically.
+   */
+  private tombstoneSweep(accountId: AccountId, seen: ReadonlySet<string>): void {
+    if (seen.size === 0) return
+    const candidates = this.repos.messages.listForTombstoneSweep(accountId)
+    const orphans = candidates.filter((c) => !seen.has(c.providerId as string))
+    if (orphans.length === 0) return
+
+    const { items, version } = this.repos.tx(() => {
+      const out: ChangeSetItem[] = []
+      for (const o of orphans) {
+        this.repos.messages.delete(o.id)
+        out.push({ messageId: o.id, threadId: o.threadId, isNew: false, deleted: true })
+      }
+      const v = this.repos.syncState.save(accountId, { bumpVersion: out.length > 0 })
+      return { items: out, version: v }
+    })
+    this.log.info(`tombstone sweep for ${accountId}: removed ${items.length} server-deleted message(s)`)
+    if (items.length) this.publish({ accountId, mailboxVersion: version, items })
   }
 
   private async incremental(
@@ -101,9 +233,9 @@ export class SyncManager {
   ): Promise<void> {
     const res = await provider.changesSince(cursor)
     if (res.resyncRequired) {
-      this.log.warn(`cursor invalid for ${accountId}; full resync`)
+      this.log.warn(`cursor invalid for ${accountId}; full resync + tombstone sweep`)
       this.repos.syncState.save(accountId, { cursor: null, phase: 'needs_full_resync' })
-      await this.backfill(accountId, provider)
+      await this.backfill(accountId, provider, /* isResync */ true)
       return
     }
     if (res.changes.length === 0) {

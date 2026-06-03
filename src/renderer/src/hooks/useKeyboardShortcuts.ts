@@ -3,6 +3,7 @@ import { useStore, visibleThreads } from '../store'
 import { replyPrefill, replyAllPrefill, forwardPrefill } from '../components/util'
 import { SNOOZE_PRESETS } from '../components/snooze'
 import { invoke } from '../ipc/client'
+import { SEARCH_INPUT_ID } from '../components/TitleBar'
 import type { ThreadId } from '@shared/domain/ids'
 
 /** True when focus is in a text input/textarea/contenteditable — shortcuts must yield to typing. */
@@ -47,6 +48,20 @@ export function useKeyboardShortcuts(): void {
         return
       }
       if (s.shortcutsOpen) return
+
+      // In the dedicated search view the inbox isn't shown — only `/` (re-focus search) applies; the
+      // triage/navigation verbs below operate on the inbox listing.
+      if (s.search.active) {
+        if (key === '/') {
+          e.preventDefault()
+          const el = document.getElementById(SEARCH_INPUT_ID)
+          if (el instanceof HTMLInputElement) {
+            el.focus()
+            el.select()
+          }
+        }
+        return
+      }
 
       const vis = visibleThreads(s)
       const curId = s.selectedThreadId
@@ -148,8 +163,13 @@ export function useKeyboardShortcuts(): void {
           return
         }
         case '/': {
+          // Focus the header search bar (search-as-you-type). Cmd-K remains for navigation.
           e.preventDefault()
-          s.setCmdk(true)
+          const el = document.getElementById(SEARCH_INPUT_ID)
+          if (el instanceof HTMLInputElement) {
+            el.focus()
+            el.select()
+          }
           return
         }
         case 'r':

@@ -52,8 +52,10 @@ export function registerAccountsHandlers(c: AppContainer): void {
     // Tear down the live provider (timers/connections) before touching its data.
     c.providers.remove(accountId)
 
-    // Snapshot the account's messages so we can (a) clear the FTS/vec virtual tables that don't
-    // honor FK cascade and (b) emit a deletion changeset for the renderer.
+    // Snapshot the account's messages so we can (a) clear the vec virtual table (which has no
+    // triggers and doesn't honor FK cascade) and (b) emit a deletion changeset for the renderer.
+    // messages_fts is external-content with an AFTER DELETE trigger, so the cascaded message deletes
+    // clean it up automatically — no manual FTS delete needed.
     const rows = repos.db
       .prepare(`SELECT id, thread_id FROM messages WHERE account_id = ?`)
       .all(accountId) as Array<{ id: string; thread_id: string }>
@@ -68,7 +70,6 @@ export function registerAccountsHandlers(c: AppContainer): void {
     const mailboxVersion = repos.tx(() => {
       const version = (repos.syncState.get(accountId)?.mailboxVersion ?? 0) + 1
       for (const r of rows) {
-        repos.search.deleteFts(r.id as ChangeSetItem['messageId'])
         repos.search.deleteVec(r.id as ChangeSetItem['messageId'])
       }
       // Cascade: deleting the account row removes threads/messages/labels/sync_state.

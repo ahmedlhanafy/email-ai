@@ -29,6 +29,7 @@ import {
 } from '../types'
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import { htmlToText } from './html-to-text'
+import { withRetry } from '../retry'
 
 /**
  * Real Microsoft Graph adapter (Outlook mail). Implemented but INACTIVE until OAuth credentials are
@@ -161,11 +162,16 @@ interface CursorAnchor {
   deltaLinks: Record<string, string>
 }
 
-/** A GraphError-shaped object (the SDK throws these; we narrow structurally to avoid a hard dep). */
+/**
+ * A GraphError-shaped object (the SDK throws these; we narrow structurally to avoid a hard dep). Also
+ * recognizes the `status` carried by a classified ProviderError (the retry wrapper rethrows those), so
+ * the 410-Gone resync check below still fires after a call goes through withRetry.
+ */
 function statusCodeOf(err: unknown): number | null {
-  if (typeof err === 'object' && err !== null && 'statusCode' in err) {
-    const sc = (err as { statusCode?: unknown }).statusCode
-    if (typeof sc === 'number') return sc
+  if (typeof err === 'object' && err !== null) {
+    const e = err as { statusCode?: unknown; status?: unknown }
+    if (typeof e.statusCode === 'number') return e.statusCode
+    if (typeof e.status === 'number') return e.status
   }
   return null
 }
@@ -273,6 +279,15 @@ export class GraphProvider implements MailProvider {
     return this.client
   }
 
+  /**
+   * Wrap a single Graph request in the shared retry/backoff helper: transient failures (429/5xx/
+   * network) retry with jittered backoff honoring Retry-After; auth/fatal surface as a classified
+   * ProviderError whose `.status` still feeds the 410-Gone resync check in changesSince.
+   */
+  private run<T>(label: string, fn: () => Promise<T>): Promise<T> {
+    return withRetry(fn, { label: `graph.${label}`, log: this.deps.logger })
+  }
+
   // ---- interactive sign-in (loopback auth-code + PKCE) -------------------------------
 
   /**
@@ -347,10 +362,10 @@ export class GraphProvider implements MailProvider {
 
   async connect(): Promise<ProviderAccountProfile> {
     if (!this.deps.secrets.has(this.secretKey)) this.notConfigured()
-    const user = (await this.getClient()
-      .api('/me')
-      .select('mail,userPrincipalName,displayName,proxyAddresses')
-      .get()) as GraphUser
+    const client = this.getClient()
+    const user = (await this.run('me.get', () =>
+      client.api('/me').select('mail,userPrincipalName,displayName,proxyAddresses').get()
+    )) as GraphUser
     const email = user.mail ?? user.userPrincipalName ?? this.cfg.email
     const aliases = new Set<string>([email, ...this.cfg.aliases])
     for (const proxy of user.proxyAddresses ?? []) {
@@ -384,16 +399,16 @@ export class GraphProvider implements MailProvider {
       return { messages: [], nextPageToken: null, cursor: startCursor }
     }
 
-    const collection = (
+    const collection = (await this.run('backfill.page', () =>
       state.link
-        ? await client.api(state.link).get()
-        : await client
+        ? client.api(state.link).get()
+        : client
             .api(`/me/mailFolders/${folder.graph}/messages`)
             .top(PAGE_SIZE)
             .orderby('receivedDateTime desc')
             .select(MESSAGE_SELECT)
             .get()
-    ) as GraphCollection<GraphMessage>
+    )) as GraphCollection<GraphMessage>
 
     const messages = collection.value
       .map((m) => this.normalize(m, folder.well))
@@ -425,12 +440,14 @@ export class GraphProvider implements MailProvider {
     const client = this.getClient()
     const deltaLinks: Record<string, string> = {}
     for (const folder of SYNCED_FOLDERS) {
-      let resp = (await client
-        .api(`/me/mailFolders/${folder.graph}/messages/delta`)
-        .select(MESSAGE_SELECT)
-        .get()) as GraphCollection<GraphMessage>
+      let resp = (await this.run('delta.anchor', () =>
+        client.api(`/me/mailFolders/${folder.graph}/messages/delta`).select(MESSAGE_SELECT).get()
+      )) as GraphCollection<GraphMessage>
       while (resp['@odata.nextLink']) {
-        resp = (await client.api(resp['@odata.nextLink']).get()) as GraphCollection<GraphMessage>
+        const next = resp['@odata.nextLink']
+        resp = (await this.run('delta.anchor.page', () =>
+          client.api(next).get()
+        )) as GraphCollection<GraphMessage>
       }
       const deltaLink = resp['@odata.deltaLink']
       if (!deltaLink) throw new Error(`Graph delta query for ${folder.graph} did not return a deltaLink`)
@@ -460,7 +477,10 @@ export class GraphProvider implements MailProvider {
         if (!startLink) return { changes: [], cursor, resyncRequired: true }
         let link = startLink
         for (;;) {
-          const resp = (await client.api(link).get()) as GraphCollection<GraphMessage>
+          const current = link
+          const resp = (await this.run('delta.page', () =>
+            client.api(current).get()
+          )) as GraphCollection<GraphMessage>
           for (const m of resp.value) {
             if (m['@removed']) {
               if (m.id) changes.push({ kind: 'delete', providerId: asProviderMessageId(m.id) })
@@ -512,71 +532,87 @@ export class GraphProvider implements MailProvider {
       patch.flag = { flagStatus: flags.isStarred ? 'flagged' : 'notFlagged' }
     }
     if (Object.keys(patch).length === 0) return
-    await this.getClient().api(`/me/messages/${providerId}`).patch(patch)
+    const client = this.getClient()
+    await this.run('messages.patch', () => client.api(`/me/messages/${providerId}`).patch(patch))
   }
 
   async modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void> {
     // Graph has no atomic add/remove for categories — read current set, mutate, PATCH back.
     const client = this.getClient()
-    const current = (await client
-      .api(`/me/messages/${providerId}`)
-      .select('categories')
-      .get()) as GraphMessage
+    const current = (await this.run('categories.get', () =>
+      client.api(`/me/messages/${providerId}`).select('categories').get()
+    )) as GraphMessage
     const set = new Set<string>(current.categories ?? [])
     add.forEach((l) => set.add(l))
     remove.forEach((l) => set.delete(l))
-    await client.api(`/me/messages/${providerId}`).patch({ categories: [...set] })
+    await this.run('categories.patch', () =>
+      client.api(`/me/messages/${providerId}`).patch({ categories: [...set] })
+    )
   }
 
   async move(providerId: ProviderMessageId, folder: string): Promise<void> {
     // Map the canonical well-known folder identity to the Graph wellKnownName; pass anything else
     // through verbatim (a raw Graph folder id, which the move endpoint also accepts).
     const destinationId = graphFolderId(folder)
-    await this.getClient().api(`/me/messages/${providerId}/move`).post({ destinationId })
+    const client = this.getClient()
+    await this.run('messages.move', () =>
+      client.api(`/me/messages/${providerId}/move`).post({ destinationId })
+    )
   }
 
   /** Graph trash = move the message into the DeletedItems folder (recoverable). */
   async trash(providerId: ProviderMessageId): Promise<void> {
-    await this.getClient().api(`/me/messages/${providerId}/move`).post({ destinationId: 'deleteditems' })
+    const client = this.getClient()
+    await this.run('messages.trash', () =>
+      client.api(`/me/messages/${providerId}/move`).post({ destinationId: 'deleteditems' })
+    )
   }
 
   /** Permanent delete: DELETE /me/messages/{id} (skips DeletedItems, not recoverable). */
   async deletePermanently(providerId: ProviderMessageId): Promise<void> {
-    await this.getClient().api(`/me/messages/${providerId}`).delete()
+    const client = this.getClient()
+    await this.run('messages.delete', () => client.api(`/me/messages/${providerId}`).delete())
   }
 
   async send(input: SendInput): Promise<void> {
-    await this.getClient()
-      .api('/me/sendMail')
-      .post({
+    const client = this.getClient()
+    await this.run('sendMail', () =>
+      client.api('/me/sendMail').post({
         message: this.buildGraphMessage(input),
         saveToSentItems: true
       })
+    )
   }
 
   // ---- drafts (synced to the provider) ----
 
   /** Create a draft message resource (POST /me/messages creates it in Drafts). */
   async createDraft(input: SendInput): Promise<{ providerDraftId: string }> {
-    const created = (await this.getClient()
-      .api('/me/messages')
-      .post(this.buildGraphMessage(input))) as GraphMessage
+    const client = this.getClient()
+    const created = (await this.run('draft.create', () =>
+      client.api('/me/messages').post(this.buildGraphMessage(input))
+    )) as GraphMessage
     if (!created.id) throw new Error('Graph POST /me/messages did not return a draft id')
     return { providerDraftId: created.id }
   }
 
   /** Overwrite a draft's fields. PATCH replaces recipients/body wholesale. */
   async updateDraft(providerDraftId: string, input: SendInput): Promise<void> {
-    await this.getClient().api(`/me/messages/${providerDraftId}`).patch(this.buildGraphMessage(input))
+    const client = this.getClient()
+    await this.run('draft.update', () =>
+      client.api(`/me/messages/${providerDraftId}`).patch(this.buildGraphMessage(input))
+    )
   }
 
   async deleteDraft(providerDraftId: string): Promise<void> {
-    await this.getClient().api(`/me/messages/${providerDraftId}`).delete()
+    const client = this.getClient()
+    await this.run('draft.delete', () => client.api(`/me/messages/${providerDraftId}`).delete())
   }
 
   /** Send a draft created via POST /me/messages. */
   async sendDraft(providerDraftId: string): Promise<void> {
-    await this.getClient().api(`/me/messages/${providerDraftId}/send`).post({})
+    const client = this.getClient()
+    await this.run('draft.send', () => client.api(`/me/messages/${providerDraftId}/send`).post({}))
   }
 
   /**
@@ -631,16 +667,18 @@ export class GraphProvider implements MailProvider {
   ): Promise<{ filename: string; mimeType: string; data: string }> {
     const client = this.getClient()
     // The attachment resource carries metadata; fileAttachment also includes base64 contentBytes.
-    const att = (await client
-      .api(`/me/messages/${providerId}/attachments/${attachmentId}`)
-      .get()) as GraphAttachment & { contentBytes?: string }
+    const att = (await this.run('attachment.get', () =>
+      client.api(`/me/messages/${providerId}/attachments/${attachmentId}`).get()
+    )) as GraphAttachment & { contentBytes?: string }
     let data = att.contentBytes
     if (typeof data !== 'string') {
       // referenceAttachment / itemAttachment have no contentBytes — fall back to the raw $value bytes.
-      const raw = (await client
-        .api(`/me/messages/${providerId}/attachments/${attachmentId}/$value`)
-        .responseType(ResponseType.ARRAYBUFFER)
-        .get()) as ArrayBuffer
+      const raw = (await this.run('attachment.value', () =>
+        client
+          .api(`/me/messages/${providerId}/attachments/${attachmentId}/$value`)
+          .responseType(ResponseType.ARRAYBUFFER)
+          .get()
+      )) as ArrayBuffer
       data = Buffer.from(raw).toString('base64')
     }
     return {
