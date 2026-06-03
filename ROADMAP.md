@@ -2,6 +2,26 @@
 
 > Generated from a 9-dimension parallel audit (137 raw gaps deduped). Companion to `BUILD-PLAN.md`.
 
+## ✅ Build status — all 9 workstreams shipped (2026-06-04)
+
+Every workstream in §6 was implemented and committed (one commit each, `ca8d71a` baseline → `5302985`). Final state: `tsc --noEmit` clean, `npm run build` clean, headless selftest **42/42** across storage/sync/search/ai/features suites. Codebase ~7.5k → ~17.6k LOC, 63 IPC channels, migrations v1→v6.
+
+| WS | Commit | Selftest | Highlights |
+|----|--------|----------|------------|
+| WS1 onboarding + container split | `9a47e4c` | 15/15 | ServiceContainer split (no more `!`), provider `signIn`, accounts add/remove + onboarding |
+| WS2 reading fidelity | `cf7a0ce` | 20/20 | folder-scoped inbox, Graph all-folders + htmlToText, sanitized HTML (iframe+DOMPurify+CSP), attachments |
+| WS3 compose/send/drafts/outbox | `4a6cfeb` | 23/23 | RFC822 send + reply threading, drafts (local+provider), durable outbox, echo reconciler wired |
+| WS4 triage + optimistic | `00c75d2` | 24/24 | archive/trash/move/spam write-back, optimistic updates, multi-select, keyboard, undo toasts |
+| WS5 snooze + reminders | `7a7d958` | 27/27 | snooze + re-surface sweep; fixed reminder re-fire, nudge dedupe, notification click-through |
+| WS6 AI completeness | `ad338bc` | 34/34 | Anthropic/OpenAI BYOK (chat-only), streaming ask, smart reply, label exclusivity, embedder reindex |
+| WS7 search & scale | `853544b` | 39/39 | search operators, external-content FTS, retry/backoff, tombstone sweep, virtualization |
+| WS8 settings + platform | `6d86643` | 39/39 | editable settings, atomic writes, app menu, tray/badge, powerMonitor, dark mode, a11y, deep-links |
+| WS9 packaging (macOS) | `5302985` | 42/42 | dmg + notarize config, native asarUnpack (validated via real pack), auto-update, first-run model UX |
+
+**To ship a signed build (user-supplied):** `build/icon.icns`; Apple Developer ID cert + `APPLE_ID`/`APPLE_APP_SPECIFIC_PASSWORD`/`APPLE_TEAM_ID` (+ `CSC_LINK`/`CSC_KEY_PASSWORD`); replace `publish.url` placeholder; `GMAIL_CLIENT_ID`/`GMAIL_CLIENT_SECRET`/`GRAPH_CLIENT_ID` for real accounts. Then `npm run dist`.
+
+**Tracked residuals (non-blocking):** Gmail archive echo quirk (real Gmail only); rich-text/WYSIWYG compose deferred (HTML send path built, UI sends plain text); no server-side AI stream cancellation; free-text search `total` is approximate; Graph attachment-metadata hydration during list/delta; x64 slice needs a real cross-arch `dist`. Live-only paths (tray/menu/notification-click/deep-links/first-run download) are code-verified but can't be exercised headlessly.
+
 ## 1. Verdict
 
 The app is a **polished, read-only mail reader with a genuinely strong local-first spine** (SQLite + FTS5 + sqlite-vec, a real backfill/delta sync engine, real OAuth-capable Gmail/Graph adapters, and on-device AI for embeddings/labeling/catch-up/ask). But it is **functionally hollow as an email client**: the entire write/triage/compose half is absent or unreachable. Provider `send()`/`move()`/`modifyLabels()`/`signIn()` are all implemented yet **dead code** — no IPC channel, handler, or UI ever calls them — so a user cannot send, reply, archive, delete, add a real account, render an HTML email, or open an attachment. The single biggest theme blocking prime time: **the read-only renderer and IPC contract never wired up the already-built write/auth capabilities of the provider layer**, compounded by data-loss risk (no durable drafts/outbox, reminders/nudges that re-fire forever or never re-fire).
