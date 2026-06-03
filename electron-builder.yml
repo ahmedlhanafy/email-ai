@@ -1,0 +1,24 @@
+appId: com.emailai.app
+productName: email-ai
+directories:
+  output: dist
+  buildResources: build
+files:
+  - out/**/*
+  - package.json
+asarUnpack:
+  - "**/*.node"
+  - "node_modules/better-sqlite3/**"
+  - "node_modules/sqlite-vec*/**"
+  - "node_modules/@huggingface/**"
+  - "node_modules/onnxruntime-node/**"
+mac:
+  category: public.app-category.productivity
+  target:
+    - dir
+win:
+  target:
+    - dir
+linux:
+  target:
+    - dir

@@ -1,0 +1,798 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>companion — command</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&family=JetBrains+Mono:wght@400;500&family=Inter:wght@400;450;500&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --ink:#111111;
+    --ink-2:#1a1a1a;
+    --gray-1:#666666;
+    --gray-2:#999999;
+    --gray-3:#bbbbbb;
+    --hair:#e8e8e8;
+    --hair-2:#eeeeee;
+    --paper:#ffffff;
+    --sunken:#fafafa;
+    --mono:"JetBrains Mono", ui-monospace, monospace;
+    --serif:"Newsreader", Georgia, serif;
+    --sans:"Inter", system-ui, sans-serif;
+  }
+  *{ box-sizing:border-box; margin:0; padding:0; }
+  html,body{ height:100%; }
+  body{
+    background:var(--paper);
+    color:var(--ink);
+    font-family:var(--sans);
+    -webkit-font-smoothing:antialiased;
+    text-rendering:optimizeLegibility;
+    font-size:14px;
+    line-height:1.5;
+  }
+  ::selection{ background:#111; color:#fff; }
+
+  .app{
+    width:1280px;
+    min-height:100vh;
+    margin:0 auto;
+    background:var(--paper);
+    border-left:1px solid var(--hair);
+    border-right:1px solid var(--hair);
+    display:flex;
+    flex-direction:column;
+  }
+
+  /* ---------- top command bar ---------- */
+  .topbar{
+    position:sticky; top:0; z-index:20;
+    background:rgba(255,255,255,0.92);
+    backdrop-filter:saturate(180%) blur(8px);
+    border-bottom:1px solid var(--hair);
+  }
+  .brand-row{
+    display:flex; align-items:baseline; justify-content:space-between;
+    padding:18px 40px 0 40px;
+  }
+  .brand{
+    font-family:var(--serif);
+    font-size:17px;
+    letter-spacing:0.2px;
+    font-weight:500;
+  }
+  .brand .dot{ color:var(--gray-3); font-weight:400; }
+  .brand .mode{
+    font-family:var(--mono);
+    font-size:11px;
+    color:var(--gray-2);
+    margin-left:10px;
+    letter-spacing:0.5px;
+  }
+  .acct{
+    font-family:var(--mono);
+    font-size:11px;
+    color:var(--gray-1);
+    letter-spacing:0.3px;
+  }
+
+  .cmdwrap{
+    padding:14px 40px 16px 40px;
+  }
+  .cmd{
+    display:flex; align-items:center;
+    gap:12px;
+    border:1px solid var(--ink);
+    border-radius:2px;
+    padding:0 14px;
+    height:46px;
+    background:#fff;
+    transition:box-shadow .15s ease;
+  }
+  .cmd:focus-within{ box-shadow:0 0 0 3px rgba(17,17,17,0.06); }
+  .cmd .prompt{
+    font-family:var(--mono);
+    font-size:14px;
+    color:var(--ink);
+    user-select:none;
+  }
+  .cmd input{
+    flex:1;
+    border:0; outline:0;
+    font-family:var(--mono);
+    font-size:14px;
+    color:var(--ink);
+    background:transparent;
+    letter-spacing:0.1px;
+  }
+  .cmd input::placeholder{ color:var(--gray-3); }
+  .cmd .ret{
+    font-family:var(--mono);
+    font-size:12px;
+    color:var(--gray-2);
+    border:1px solid var(--hair);
+    border-radius:3px;
+    padding:1px 7px;
+  }
+
+  .hintrow{
+    display:flex; align-items:center; gap:22px;
+    padding:0 40px 12px 40px;
+    font-family:var(--mono);
+    font-size:11px;
+    color:var(--gray-2);
+    letter-spacing:0.2px;
+  }
+  .hintrow b{ color:var(--gray-1); font-weight:500; }
+  .hintrow .sep{ color:var(--hair); }
+  .hintrow .chips{ margin-left:auto; display:flex; gap:8px; }
+  .qchip{
+    font-family:var(--mono); font-size:11px;
+    color:var(--gray-1);
+    border:1px solid var(--hair);
+    border-radius:999px;
+    padding:3px 11px;
+    cursor:pointer;
+    background:#fff;
+    transition:all .12s ease;
+  }
+  .qchip:hover{ border-color:var(--ink); color:var(--ink); }
+
+  /* ---------- body ---------- */
+  .body{ padding:8px 40px 60px 40px; flex:1; }
+
+  .secthead{
+    display:flex; align-items:baseline; gap:14px;
+    margin:26px 0 10px;
+  }
+  .secthead .t{
+    font-family:var(--mono);
+    font-size:11px;
+    letter-spacing:1.4px;
+    text-transform:uppercase;
+    color:var(--gray-1);
+  }
+  .secthead .rule{ flex:1; height:1px; background:var(--hair-2); align-self:center; }
+  .secthead .count{
+    font-family:var(--mono); font-size:11px; color:var(--gray-3);
+  }
+
+  /* inbox list */
+  .list{ }
+  .row{
+    display:grid;
+    grid-template-columns:128px 168px 1fr 78px;
+    gap:18px;
+    align-items:baseline;
+    padding:11px 12px;
+    border-bottom:1px solid var(--hair-2);
+    cursor:pointer;
+    position:relative;
+  }
+  .row:hover{ background:var(--sunken); }
+  .row.sel{ background:var(--sunken); }
+  .row.sel::before{
+    content:""; position:absolute; left:0; top:0; bottom:0;
+    width:2px; background:var(--ink);
+  }
+  .row .cursor{
+    position:absolute; left:-22px; top:50%; transform:translateY(-50%);
+    font-family:var(--mono); font-size:12px; color:var(--ink);
+    opacity:0;
+  }
+  .row.sel .cursor{ opacity:1; }
+
+  .label{
+    font-family:var(--mono);
+    font-size:10.5px;
+    letter-spacing:0.4px;
+    color:var(--gray-1);
+    text-transform:lowercase;
+    white-space:nowrap;
+    display:inline-flex; align-items:center; gap:6px;
+  }
+  .label::before{
+    content:""; width:5px; height:5px; border-radius:50%;
+    background:var(--gray-3); flex:none;
+  }
+  .label.action::before{ background:#111; }
+  .label.action{ color:#111; }
+  .label.awaiting::before{ background:#888; }
+  .label.meeting::before{ background:#555; }
+  .label.receipt{ }
+  .label.fyi{ }
+  .label.news{ }
+
+  .sender{
+    font-weight:500;
+    color:var(--ink);
+    font-size:13.5px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .row.unread .sender{ font-weight:500; }
+  .subjsnip{ min-width:0; }
+  .subj{
+    font-family:var(--serif);
+    font-size:15px;
+    color:var(--ink-2);
+    font-weight:500;
+    line-height:1.35;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .snip{
+    color:var(--gray-1);
+    font-size:12.5px;
+    white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+    margin-top:1px;
+  }
+  .time{
+    font-family:var(--mono);
+    font-size:11px;
+    color:var(--gray-2);
+    text-align:right;
+    white-space:nowrap;
+  }
+  .row.unread .time{ color:var(--gray-1); }
+
+  /* ---------- answer / chat result block ---------- */
+  .panel{ display:none; }
+  .panel.on{ display:block; }
+
+  .answer{
+    border:1px solid var(--hair);
+    border-radius:3px;
+    padding:0;
+    margin-top:4px;
+    overflow:hidden;
+  }
+  .ans-q{
+    display:flex; align-items:center; gap:10px;
+    padding:14px 20px;
+    background:var(--sunken);
+    border-bottom:1px solid var(--hair);
+    font-family:var(--mono);
+    font-size:13px;
+    color:var(--ink);
+  }
+  .ans-q .gt{ color:var(--gray-3); }
+  .ans-body{ padding:22px 24px 18px; }
+  .ans-text{
+    font-family:var(--serif);
+    font-size:17.5px;
+    line-height:1.62;
+    color:var(--ink);
+    max-width:64ch;
+  }
+  .ans-text em{ font-style:italic; }
+  .ans-text .due{
+    border-bottom:1.5px solid var(--ink);
+    font-style:normal;
+  }
+  .ans-meta{
+    margin-top:14px;
+    font-family:var(--mono);
+    font-size:11px; color:var(--gray-2);
+    letter-spacing:0.2px;
+  }
+  .cites{ margin-top:16px; display:flex; flex-direction:column; gap:8px; }
+  .cite-h{
+    font-family:var(--mono); font-size:10.5px;
+    letter-spacing:1px; text-transform:uppercase; color:var(--gray-2);
+    margin-bottom:2px;
+  }
+  .cite{
+    display:grid; grid-template-columns:108px 1fr auto; gap:14px;
+    align-items:baseline;
+    border:1px solid var(--hair-2);
+    border-radius:3px;
+    padding:10px 14px;
+    cursor:pointer;
+    transition:border-color .12s ease;
+  }
+  .cite:hover{ border-color:var(--ink); }
+  .cite .c-sender{ font-weight:500; font-size:13px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .cite .c-subj{ font-family:var(--serif); font-size:14px; color:var(--ink-2); white-space:nowrap; overflow:hidden; text-overflow:ellipsis;}
+  .cite .c-time{ font-family:var(--mono); font-size:11px; color:var(--gray-2); white-space:nowrap;}
+  .cite .c-ref{
+    font-family:var(--mono); font-size:10px; color:var(--gray-3);
+    grid-column:1 / -1; margin-top:2px;
+  }
+
+  /* ---------- catch me up brief ---------- */
+  .brief{ }
+  .brief-top{
+    display:flex; align-items:baseline; justify-content:space-between;
+    margin-bottom:4px;
+  }
+  .brief-title{
+    font-family:var(--serif);
+    font-size:30px;
+    font-weight:500;
+    letter-spacing:-0.2px;
+  }
+  .brief-sub{
+    font-family:var(--mono); font-size:11px; color:var(--gray-2);
+    letter-spacing:0.3px;
+  }
+  .brief-lede{
+    font-family:var(--serif);
+    font-size:18px;
+    line-height:1.6;
+    color:var(--gray-1);
+    max-width:68ch;
+    margin:14px 0 6px;
+  }
+  .brief-lede b{ color:var(--ink); font-weight:500; }
+
+  .bgrid{
+    display:grid; grid-template-columns:1fr 1fr; gap:0 56px;
+    margin-top:18px;
+  }
+  .bgroup{ padding:20px 0; border-top:1px solid var(--hair-2); }
+  .bgroup-h{
+    display:flex; align-items:baseline; gap:10px; margin-bottom:12px;
+  }
+  .bgroup-h .n{
+    font-family:var(--mono); font-size:11px; color:var(--gray-3);
+  }
+  .bgroup-h .lbl{
+    font-family:var(--mono); font-size:11px; letter-spacing:1.2px;
+    text-transform:uppercase; color:var(--gray-1);
+  }
+  .bitem{
+    display:flex; gap:12px; align-items:baseline;
+    padding:8px 0;
+    border-bottom:1px solid var(--hair-2);
+    cursor:pointer;
+  }
+  .bitem:last-child{ border-bottom:0; }
+  .bitem:hover .bi-main{ text-decoration:underline; text-underline-offset:2px;}
+  .bitem .bi-mark{
+    font-family:var(--mono); font-size:11px; color:var(--gray-3);
+    width:16px; flex:none;
+  }
+  .bitem .bi-main{
+    font-family:var(--serif); font-size:15px; color:var(--ink-2);
+    line-height:1.4;
+  }
+  .bitem .bi-main b{ font-weight:500; color:var(--ink); }
+  .bitem .bi-sub{
+    color:var(--gray-1); font-size:12.5px; margin-top:1px;
+  }
+  .bitem .bi-time{
+    margin-left:auto; font-family:var(--mono); font-size:10.5px;
+    color:var(--gray-3); flex:none; white-space:nowrap;
+  }
+  .brief-foot{
+    margin-top:24px; padding-top:16px; border-top:1px solid var(--hair);
+    font-family:var(--mono); font-size:11px; color:var(--gray-2);
+    display:flex; gap:24px; flex-wrap:wrap;
+  }
+  .brief-foot b{ color:var(--gray-1); font-weight:500; }
+
+  .esc-hint{
+    display:inline-flex; align-items:center; gap:7px;
+    font-family:var(--mono); font-size:11px; color:var(--gray-2);
+    cursor:pointer;
+  }
+  .esc-hint .k{
+    border:1px solid var(--hair); border-radius:3px; padding:1px 6px;
+    color:var(--gray-1);
+  }
+  .esc-hint:hover .k{ border-color:var(--ink); color:var(--ink); }
+
+  .backline{ margin:0 0 14px; }
+</style>
+</head>
+<body>
+  <div class="app">
+
+    <!-- ===== TOP COMMAND BAR ===== -->
+    <header class="topbar">
+      <div class="brand-row">
+        <div class="brand">Companion<span class="dot"> · </span><span style="font-weight:400">mail</span><span class="mode" id="modeTag">— inbox</span></div>
+        <div class="acct">ahelhana@microsoft.com</div>
+      </div>
+
+      <div class="cmdwrap">
+        <div class="cmd">
+          <span class="prompt">&gt;</span>
+          <input id="cmd" type="text" autocomplete="off" spellcheck="false"
+                 placeholder="ask anything, or type a command —  try “catch me up”  or  “what did Priya need?”" />
+          <span class="ret">↵</span>
+        </div>
+      </div>
+
+      <div class="hintrow">
+        <span><b>j</b> / <b>k</b> move</span>
+        <span class="sep">|</span>
+        <span><b>↵</b> open</span>
+        <span class="sep">|</span>
+        <span><b>esc</b> clear</span>
+        <span class="sep">|</span>
+        <span><b>/</b> focus command</span>
+        <div class="chips">
+          <span class="qchip" data-q="catch me up">catch me up</span>
+          <span class="qchip" data-q="what did Priya need from me?">what did Priya need?</span>
+          <span class="qchip" data-q="what's waiting on a reply?">waiting on a reply</span>
+        </div>
+      </div>
+    </header>
+
+    <!-- ===== BODY ===== -->
+    <main class="body">
+
+      <!-- ---- INBOX (default) ---- -->
+      <section class="panel on" id="view-inbox">
+        <div class="secthead">
+          <span class="t">Inbox</span>
+          <span class="rule"></span>
+          <span class="count">10 messages · 6 unread</span>
+        </div>
+
+        <div class="list" id="inboxList">
+
+          <div class="row unread sel" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label action">action&nbsp;needed</span>
+            <span class="sender">Priya Nadkarni</span>
+            <span class="subjsnip">
+              <span class="subj">Re: Q3 roadmap sign-off needed by Thu</span>
+              <span class="snip">Can you confirm the launch date so I can lock the deck…</span>
+            </span>
+            <span class="time">9:12 AM</span>
+          </div>
+
+          <div class="row unread" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label receipt">receipt</span>
+            <span class="sender">Stripe</span>
+            <span class="subjsnip">
+              <span class="subj">Your receipt from Acme Cloud</span>
+              <span class="snip">$240.00 paid on Jun 2</span>
+            </span>
+            <span class="time">8:40 AM</span>
+          </div>
+
+          <div class="row unread" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label awaiting">awaiting&nbsp;reply</span>
+            <span class="sender">Daniel Roth</span>
+            <span class="subjsnip">
+              <span class="subj">Lunch next week?</span>
+              <span class="snip">Free Tuesday or Wednesday — your call.</span>
+            </span>
+            <span class="time">Yesterday</span>
+          </div>
+
+          <div class="row" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label fyi">fyi</span>
+            <span class="sender">Figma</span>
+            <span class="subjsnip">
+              <span class="subj">3 people commented on ‘Inbox v2’</span>
+              <span class="snip">@you was mentioned in a thread…</span>
+            </span>
+            <span class="time">Yesterday</span>
+          </div>
+
+          <div class="row unread" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label meeting">meeting</span>
+            <span class="sender">Recruiting @ Northwind</span>
+            <span class="subjsnip">
+              <span class="subj">Interview confirmed: Fri 11:00</span>
+              <span class="snip">Calendar invite attached…</span>
+            </span>
+            <span class="time">Yesterday</span>
+          </div>
+
+          <div class="row" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label news">newsletter</span>
+            <span class="sender">The Browser</span>
+            <span class="subjsnip">
+              <span class="subj">Weekend reads: the quiet web</span>
+              <span class="snip">Five essays we loved this week…</span>
+            </span>
+            <span class="time">Mon</span>
+          </div>
+
+          <div class="row unread" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label action">action&nbsp;needed</span>
+            <span class="sender">Maya Chen</span>
+            <span class="subjsnip">
+              <span class="subj">Contract redlines attached</span>
+              <span class="snip">Legal flagged clause 7.2, need your eyes…</span>
+            </span>
+            <span class="time">Mon</span>
+          </div>
+
+          <div class="row" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label receipt">receipt</span>
+            <span class="sender">AWS</span>
+            <span class="subjsnip">
+              <span class="subj">Your June invoice is available</span>
+              <span class="snip">Total due: $1,204.55</span>
+            </span>
+            <span class="time">Sun</span>
+          </div>
+
+          <div class="row" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label fyi">fyi</span>
+            <span class="sender">Tom Okafor</span>
+            <span class="subjsnip">
+              <span class="subj">Re: design review notes</span>
+              <span class="snip">Thanks — pushed the changes you asked for.</span>
+            </span>
+            <span class="time">Sun</span>
+          </div>
+
+          <div class="row" tabindex="0">
+            <span class="cursor">›</span>
+            <span class="label awaiting">awaiting&nbsp;reply</span>
+            <span class="sender">Lena Fischer</span>
+            <span class="subjsnip">
+              <span class="subj">Still waiting on the signed NDA</span>
+              <span class="snip">Just a gentle nudge on this one.</span>
+            </span>
+            <span class="time">Sat</span>
+          </div>
+
+        </div>
+      </section>
+
+      <!-- ---- CHAT / ANSWER ---- -->
+      <section class="panel" id="view-chat">
+        <div class="backline">
+          <span class="esc-hint" data-clear><span class="k">esc</span> back to inbox</span>
+        </div>
+        <div class="answer">
+          <div class="ans-q"><span class="gt">&gt;</span><span id="chatQ">what did Priya need from me?</span></div>
+          <div class="ans-body">
+            <p class="ans-text">
+              Priya needs the <em>confirmed launch date</em> so she can lock the Q3 roadmap deck
+              before the sign-off review. She’s blocked on this one item —
+              it’s due <span class="due">Thursday</span>.
+            </p>
+            <div class="ans-meta">answered from 1 thread · 0.4s · type a reply with “reply to Priya …”</div>
+
+            <div class="cites">
+              <div class="cite-h">Referenced</div>
+              <div class="cite">
+                <span class="c-sender">Priya Nadkarni</span>
+                <span class="c-subj">Re: Q3 roadmap sign-off needed by Thu</span>
+                <span class="c-time">9:12 AM</span>
+                <span class="c-ref">action needed · “…confirm the launch date so I can lock the deck before Thu.”</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---- WAITING (another chat answer, multi-cite) ---- -->
+      <section class="panel" id="view-waiting">
+        <div class="backline">
+          <span class="esc-hint" data-clear><span class="k">esc</span> back to inbox</span>
+        </div>
+        <div class="answer">
+          <div class="ans-q"><span class="gt">&gt;</span><span>what's waiting on a reply?</span></div>
+          <div class="ans-body">
+            <p class="ans-text">
+              Two people are waiting on you. <em>Daniel</em> proposed lunch Tuesday or Wednesday,
+              and <em>Lena</em> sent a gentle nudge on the still-unsigned NDA.
+            </p>
+            <div class="ans-meta">answered from 2 threads · 0.3s</div>
+            <div class="cites">
+              <div class="cite-h">Referenced</div>
+              <div class="cite">
+                <span class="c-sender">Daniel Roth</span>
+                <span class="c-subj">Lunch next week?</span>
+                <span class="c-time">Yesterday</span>
+                <span class="c-ref">awaiting reply · “Free Tuesday or Wednesday — your call.”</span>
+              </div>
+              <div class="cite">
+                <span class="c-sender">Lena Fischer</span>
+                <span class="c-subj">Still waiting on the signed NDA</span>
+                <span class="c-time">Sat</span>
+                <span class="c-ref">awaiting reply · “Just a gentle nudge on this one.”</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ---- CATCH ME UP ---- -->
+      <section class="panel" id="view-brief">
+        <div class="backline">
+          <span class="esc-hint" data-clear><span class="k">esc</span> back to inbox</span>
+        </div>
+
+        <div class="brief">
+          <div class="brief-top">
+            <div class="brief-title">Catch me up</div>
+            <div class="brief-sub">Wed · Jun 3 · 9:14 AM</div>
+          </div>
+          <p class="brief-lede">
+            Since yesterday: <b>2 things need a reply</b>, <b>2 action items</b> are open,
+            and there’s <b>1 meeting</b> coming up Friday. <b>2 receipts</b> were logged and
+            <b>1 newsletter</b> is parked for later. Nothing on fire.
+          </p>
+
+          <div class="bgrid">
+
+            <div class="bgroup">
+              <div class="bgroup-h"><span class="lbl">Needs a reply</span><span class="n">2</span></div>
+              <div class="bitem">
+                <span class="bi-mark">↩</span>
+                <span>
+                  <span class="bi-main"><b>Daniel Roth</b> — lunch next week</span>
+                  <span class="bi-sub">Pick Tuesday or Wednesday; he left it to you.</span>
+                </span>
+                <span class="bi-time">Yesterday</span>
+              </div>
+              <div class="bitem">
+                <span class="bi-mark">↩</span>
+                <span>
+                  <span class="bi-main"><b>Lena Fischer</b> — signed NDA</span>
+                  <span class="bi-sub">Second nudge. Still unsigned on your side.</span>
+                </span>
+                <span class="bi-time">Sat</span>
+              </div>
+            </div>
+
+            <div class="bgroup">
+              <div class="bgroup-h"><span class="lbl">Action items</span><span class="n">2</span></div>
+              <div class="bitem">
+                <span class="bi-mark">●</span>
+                <span>
+                  <span class="bi-main"><b>Priya</b> — confirm Q3 launch date</span>
+                  <span class="bi-sub">Blocks the roadmap deck. Due Thursday.</span>
+                </span>
+                <span class="bi-time">9:12 AM</span>
+              </div>
+              <div class="bitem">
+                <span class="bi-mark">●</span>
+                <span>
+                  <span class="bi-main"><b>Maya</b> — review contract redlines</span>
+                  <span class="bi-sub">Legal flagged clause 7.2; needs your eyes.</span>
+                </span>
+                <span class="bi-time">Mon</span>
+              </div>
+            </div>
+
+            <div class="bgroup">
+              <div class="bgroup-h"><span class="lbl">Upcoming</span><span class="n">1</span></div>
+              <div class="bitem">
+                <span class="bi-mark">◇</span>
+                <span>
+                  <span class="bi-main"><b>Interview</b> — Northwind</span>
+                  <span class="bi-sub">Confirmed Friday 11:00. Invite on your calendar.</span>
+                </span>
+                <span class="bi-time">Fri</span>
+              </div>
+            </div>
+
+            <div class="bgroup">
+              <div class="bgroup-h"><span class="lbl">Logged &amp; FYI</span><span class="n">5</span></div>
+              <div class="bitem">
+                <span class="bi-mark">$</span>
+                <span>
+                  <span class="bi-main"><b>Stripe</b> — Acme Cloud receipt</span>
+                  <span class="bi-sub">$240.00 paid Jun 2. Filed automatically.</span>
+                </span>
+                <span class="bi-time">8:40 AM</span>
+              </div>
+              <div class="bitem">
+                <span class="bi-mark">$</span>
+                <span>
+                  <span class="bi-main"><b>AWS</b> — June invoice</span>
+                  <span class="bi-sub">$1,204.55 due. Filed automatically.</span>
+                </span>
+                <span class="bi-time">Sun</span>
+              </div>
+              <div class="bitem">
+                <span class="bi-mark">~</span>
+                <span>
+                  <span class="bi-main"><b>The Browser</b> — weekend reads</span>
+                  <span class="bi-sub">Newsletter, parked for later. No action.</span>
+                </span>
+                <span class="bi-time">Mon</span>
+              </div>
+            </div>
+
+          </div>
+
+          <div class="brief-foot">
+            <span><b>Suggested next:</b> reply to Daniel · send Priya the launch date</span>
+            <span>·</span>
+            <span><b>4</b> items handled by Companion · <b>0</b> need triage</span>
+          </div>
+        </div>
+      </section>
+
+    </main>
+  </div>
+
+  <script>
+    const cmd = document.getElementById('cmd');
+    const modeTag = document.getElementById('modeTag');
+    const panels = {
+      inbox:  document.getElementById('view-inbox'),
+      chat:   document.getElementById('view-chat'),
+      waiting:document.getElementById('view-waiting'),
+      brief:  document.getElementById('view-brief'),
+    };
+
+    function show(name, mode){
+      Object.values(panels).forEach(p => p.classList.remove('on'));
+      panels[name].classList.add('on');
+      modeTag.textContent = '— ' + mode;
+    }
+
+    function route(raw){
+      const q = raw.trim().toLowerCase();
+      if(q === ''){ show('inbox','inbox'); return; }
+      if(q.includes('catch') || q === 'brief' || q.includes('what happened')){
+        show('brief','briefing'); return;
+      }
+      if(q.includes('priya')){
+        document.getElementById('chatQ').textContent = raw.trim();
+        show('chat','answer'); return;
+      }
+      if(q.includes('wait') || q.includes('reply') || q.includes('nudge')){
+        show('waiting','answer'); return;
+      }
+      // default: treat as a search/answer about Priya example
+      document.getElementById('chatQ').textContent = raw.trim();
+      show('chat','answer');
+    }
+
+    cmd.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter'){ route(cmd.value); }
+      if(e.key === 'Escape'){ cmd.value=''; show('inbox','inbox'); cmd.blur(); }
+    });
+
+    // quick chips
+    document.querySelectorAll('.qchip').forEach(c => {
+      c.addEventListener('click', () => {
+        cmd.value = c.dataset.q;
+        route(c.dataset.q);
+      });
+    });
+
+    // esc-hint back buttons
+    document.querySelectorAll('[data-clear]').forEach(el => {
+      el.addEventListener('click', () => { cmd.value=''; show('inbox','inbox'); });
+    });
+
+    // ----- inbox j/k navigation -----
+    const rows = Array.from(document.querySelectorAll('#inboxList .row'));
+    let idx = 0;
+    function select(i){
+      idx = Math.max(0, Math.min(rows.length-1, i));
+      rows.forEach((r,n)=> r.classList.toggle('sel', n===idx));
+      rows[idx].scrollIntoView({block:'nearest'});
+    }
+    rows.forEach((r,n)=> r.addEventListener('click', ()=> select(n)));
+
+    document.addEventListener('keydown', (e)=>{
+      const typing = document.activeElement === cmd;
+      if(e.key === '/' && !typing){ e.preventDefault(); cmd.focus(); return; }
+      if(typing) return;
+      if(!panels.inbox.classList.contains('on')) {
+        if(e.key === 'Escape'){ show('inbox','inbox'); }
+        return;
+      }
+      if(e.key === 'j'){ e.preventDefault(); select(idx+1); }
+      if(e.key === 'k'){ e.preventDefault(); select(idx-1); }
+      if(e.key === 'Escape'){ cmd.value=''; }
+    });
+  </script>
+</body>
+</html>

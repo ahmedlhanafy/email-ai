@@ -1,0 +1,746 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Notebook — AI Email Companion</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,300;0,6..72,400;0,6..72,500;0,6..72,600;1,6..72,400&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#111;
+    --ink-soft:#1a1a1a;
+    --gray:#666;
+    --gray-2:#999;
+    --faint:#bdbdbd;
+    --rule:#f6f6f6;
+    --rule-soft:#fafafa;
+    --margin-line:#ececec;
+    --paper:#ffffff;
+    --sunken:#fafafa;
+    --line-h:33px;            /* the ruled line height — everything snaps to this */
+  }
+
+  *{box-sizing:border-box;}
+  html,body{margin:0;padding:0;height:100%;}
+  body{
+    background:#ffffff;
+    font-family:'Inter',sans-serif;
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    display:flex;
+    justify-content:center;
+    padding:0;
+  }
+
+  /* ---------- the page / notebook ---------- */
+  .page{
+    width:1280px;
+    min-height:100vh;
+    background:var(--paper);
+    position:relative;
+    box-shadow:none;
+    /* horizontal ruled lines */
+    background-image:linear-gradient(to bottom, transparent calc(var(--line-h) - 1px), var(--rule) calc(var(--line-h) - 1px), var(--rule) var(--line-h));
+    background-size:100% var(--line-h);
+    background-position:0 12px;       /* nudge so text sits on the rule */
+    overflow:hidden;
+  }
+
+  /* the left margin line */
+  .margin-line{
+    position:absolute;
+    top:0;bottom:0;
+    left:228px;
+    width:1px;
+    background:var(--margin-line);
+    z-index:1;
+  }
+  .margin-line::before{   /* second faint margin line for legal-pad feel */
+    content:"";
+    position:absolute;
+    top:0;bottom:0;left:4px;width:1px;
+    background:#ededed;
+  }
+
+  /* the content sits with a wide left margin (annotation gutter) */
+  .sheet{
+    position:relative;
+    z-index:2;
+    padding:0 96px 120px 0;
+  }
+
+  /* every typographic block snaps to the rule */
+  .gutter{ width:228px; }
+
+  /* ---------- masthead ---------- */
+  .masthead{
+    display:flex;
+    align-items:flex-end;
+    height:calc(var(--line-h) * 3);
+    padding-top:calc(var(--line-h));
+  }
+  .masthead .gutter{
+    padding-right:28px;
+    text-align:right;
+  }
+  .masthead .date{
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:15px;
+    color:var(--gray);
+    line-height:var(--line-h);
+  }
+  .masthead .title-zone{ padding-left:40px; }
+  .wordmark{
+    font-family:'Newsreader',serif;
+    font-weight:500;
+    font-size:27px;
+    letter-spacing:-.01em;
+    line-height:var(--line-h);
+    color:var(--ink);
+  }
+  .wordmark .sub{
+    font-family:'Inter',sans-serif;
+    font-weight:400;
+    font-size:12px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--gray-2);
+    margin-left:14px;
+    vertical-align:2px;
+  }
+
+  /* ---------- tabs (view switch) ---------- */
+  .tabs{
+    display:flex;
+    gap:34px;
+    padding-left:268px;
+    height:calc(var(--line-h) * 2);
+    align-items:center;
+  }
+  .tab{
+    font-family:'Newsreader',serif;
+    font-size:17px;
+    color:var(--gray-2);
+    cursor:pointer;
+    background:none;border:none;padding:0 0 2px 0;
+    position:relative;
+    transition:color .15s;
+    line-height:1;
+  }
+  .tab:hover{color:var(--gray);}
+  .tab.active{ color:var(--ink); }
+  .tab.active::after{
+    content:"";
+    position:absolute;
+    left:0;right:0;bottom:-5px;
+    height:1.5px;
+    background:var(--ink);
+  }
+  .tab .count{
+    font-family:'Inter',sans-serif;
+    font-size:11px;
+    color:var(--gray-2);
+    margin-left:5px;
+    vertical-align:1px;
+  }
+
+  /* ---------- views ---------- */
+  .view{ display:none; }
+  .view.active{ display:block; }
+
+  /* section heading written on a rule */
+  .scrawl-h{
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:19px;
+    color:var(--ink);
+    line-height:var(--line-h);
+    height:var(--line-h);
+    padding-left:268px;
+    display:flex;
+    align-items:baseline;
+    gap:14px;
+  }
+  .scrawl-h .meta{
+    font-family:'Inter',sans-serif;
+    font-style:normal;
+    font-size:11px;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--gray-2);
+  }
+
+  /* ============ INBOX ============ */
+  .entry{
+    display:flex;
+    align-items:flex-start;
+    min-height:calc(var(--line-h) * 2);
+    text-decoration:none;
+    color:inherit;
+    position:relative;
+  }
+  .entry:hover .subj{ text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:3px; }
+  .entry:hover{ background:linear-gradient(to right, rgba(0,0,0,0), rgba(0,0,0,.015) 30%, rgba(0,0,0,.015)); }
+
+  /* margin annotation = the AI label */
+  .entry .gutter{
+    padding-right:28px;
+    text-align:right;
+    flex:0 0 228px;
+    padding-top:5px;
+  }
+  .label{
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:13.5px;
+    color:var(--gray);
+    line-height:var(--line-h);
+    white-space:nowrap;
+  }
+  .label.act{ color:var(--ink); font-weight:500; }
+  .label.act::before{
+    content:"";
+    display:inline-block;
+    width:5px;height:5px;
+    background:var(--ink);
+    border-radius:50%;
+    margin-right:8px;
+    vertical-align:2px;
+  }
+  .label-time{
+    display:block;
+    font-family:'Inter',sans-serif;
+    font-style:normal;
+    font-size:11px;
+    color:var(--gray-2);
+    line-height:1;
+    margin-top:-3px;
+    letter-spacing:.02em;
+  }
+
+  .entry .body{
+    flex:1;
+    padding-left:40px;
+    padding-top:0;
+  }
+  .entry .row1{
+    line-height:var(--line-h);
+    display:flex;
+    align-items:baseline;
+    gap:12px;
+  }
+  .sender{
+    font-family:'Inter',sans-serif;
+    font-weight:600;
+    font-size:14px;
+    color:var(--ink);
+    flex:0 0 auto;
+  }
+  .subj{
+    font-family:'Newsreader',serif;
+    font-size:18px;
+    color:var(--ink-soft);
+    font-weight:400;
+  }
+  .snippet{
+    font-family:'Newsreader',serif;
+    font-size:15.5px;
+    color:var(--gray);
+    line-height:var(--line-h);
+    font-weight:300;
+  }
+
+  /* ============ CHAT ============ */
+  .chat-wrap{ }
+  .chat-q{
+    padding-left:268px;
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:21px;
+    color:var(--ink);
+    line-height:var(--line-h);
+    display:flex;
+    align-items:baseline;
+    gap:14px;
+  }
+  .chat-q .you{
+    font-family:'Inter',sans-serif;
+    font-style:normal;
+    font-size:10px;
+    letter-spacing:.16em;
+    text-transform:uppercase;
+    color:var(--gray-2);
+    flex:0 0 auto;
+  }
+  .ann{   /* margin annotation in chat */
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:13px;
+    color:var(--gray-2);
+    line-height:var(--line-h);
+  }
+
+  .chat-a{
+    display:flex;
+    align-items:flex-start;
+  }
+  .chat-a .gutter{
+    flex:0 0 228px;
+    padding-right:28px;
+    text-align:right;
+    padding-top:4px;
+  }
+  .chat-a .answer{
+    flex:1;
+    padding-left:40px;
+    max-width:720px;
+  }
+  .answer p{
+    margin:0;
+    font-family:'Newsreader',serif;
+    font-size:17.5px;
+    line-height:var(--line-h);
+    color:var(--ink-soft);
+    font-weight:400;
+  }
+  .answer p em{ color:var(--ink); font-style:italic; }
+
+  /* referenced email card — a clipped note */
+  .ref{
+    display:block;
+    text-decoration:none;
+    color:inherit;
+    margin-top:calc(var(--line-h) - 6px);
+    padding:10px 16px 10px 18px;
+    border-left:2px solid var(--ink);
+    background:var(--sunken);
+    max-width:560px;
+  }
+  .ref:hover{ background:#f5f5f5; }
+  .ref .rlabel{
+    font-family:'Inter',sans-serif;
+    font-size:10px;
+    letter-spacing:.14em;
+    text-transform:uppercase;
+    color:var(--gray-2);
+    margin-bottom:3px;
+  }
+  .ref .rsubj{
+    font-family:'Newsreader',serif;
+    font-size:16px;
+    color:var(--ink);
+    line-height:1.45;
+  }
+  .ref .rmeta{
+    font-family:'Inter',sans-serif;
+    font-size:11.5px;
+    color:var(--gray);
+    margin-top:2px;
+  }
+  .inline-cite{
+    color:var(--ink);
+    text-decoration:underline;
+    text-decoration-thickness:1px;
+    text-underline-offset:2px;
+    text-decoration-color:var(--faint);
+    cursor:pointer;
+  }
+
+  /* the writing prompt at bottom — jotting a question */
+  .prompt-line{
+    margin-top:calc(var(--line-h) * 2);
+    display:flex;
+    align-items:center;
+    padding-left:268px;
+    height:var(--line-h);
+  }
+  .prompt-line .caret{
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    color:var(--gray-2);
+    font-size:20px;
+    margin-right:12px;
+  }
+  .prompt-line input{
+    border:none;
+    background:transparent;
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:19px;
+    color:var(--ink);
+    width:560px;
+    outline:none;
+    line-height:var(--line-h);
+  }
+  .prompt-line input::placeholder{ color:var(--faint); }
+  .prompt-line .send{
+    margin-left:18px;
+    font-family:'Inter',sans-serif;
+    font-size:11px;
+    letter-spacing:.12em;
+    text-transform:uppercase;
+    color:var(--gray-2);
+    border:1px solid var(--rule);
+    padding:5px 12px;
+    background:#fff;
+    cursor:pointer;
+  }
+  .prompt-line .send:hover{ color:var(--ink); border-color:var(--faint); }
+
+  /* ============ CATCH ME UP / Today's page ============ */
+  .today-lede{
+    padding-left:268px;
+    max-width:760px;
+  }
+  .today-lede p{
+    margin:0;
+    font-family:'Newsreader',serif;
+    font-size:20px;
+    font-weight:300;
+    line-height:var(--line-h);
+    color:var(--ink-soft);
+  }
+  .today-lede p strong{ font-weight:500; color:var(--ink); }
+
+  .brief-block{
+    display:flex;
+    align-items:flex-start;
+    min-height:var(--line-h);
+  }
+  .brief-block .gutter{
+    flex:0 0 228px;
+    padding-right:28px;
+    text-align:right;
+  }
+  .brief-block .gutter .glabel{
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:15px;
+    color:var(--ink);
+    line-height:var(--line-h);
+  }
+  .brief-block .gutter .gcount{
+    display:block;
+    font-family:'Inter',sans-serif;
+    font-size:11px;
+    color:var(--gray-2);
+    line-height:1;
+    margin-top:-2px;
+  }
+  .brief-block .items{
+    flex:1;
+    padding-left:40px;
+    max-width:760px;
+  }
+  .bitem{
+    line-height:var(--line-h);
+    font-family:'Newsreader',serif;
+    font-size:16.5px;
+    color:var(--ink-soft);
+    display:flex;
+    gap:12px;
+    align-items:baseline;
+  }
+  .bitem .who{ font-family:'Inter',sans-serif;font-weight:600;font-size:13px;color:var(--ink); }
+  .bitem .det{ color:var(--gray); font-weight:300; }
+  .bitem a.link{ color:var(--ink); text-decoration:underline; text-decoration-color:var(--faint); text-underline-offset:2px; }
+  .bitem .tick{ color:var(--gray-2); font-style:italic; font-size:14px; }
+
+  .quiet-note{
+    padding-left:268px;
+    font-family:'Newsreader',serif;
+    font-style:italic;
+    font-size:15px;
+    color:var(--gray-2);
+    line-height:var(--line-h);
+    height:var(--line-h);
+  }
+
+  /* spacer that respects the rule */
+  .rule-gap{ height:var(--line-h); }
+  .rule-gap.x2{ height:calc(var(--line-h) * 2); }
+
+  /* footer crumbs */
+  .crumb{
+    padding-left:268px;
+    font-family:'Inter',sans-serif;
+    font-size:11px;
+    letter-spacing:.1em;
+    text-transform:uppercase;
+    color:var(--faint);
+    line-height:var(--line-h);
+    height:var(--line-h);
+  }
+</style>
+</head>
+<body>
+  <div class="page">
+    <div class="margin-line"></div>
+    <div class="sheet">
+
+      <!-- ===== masthead ===== -->
+      <div class="masthead">
+        <div class="gutter">
+          <div class="date">Wednesday<br>June 3</div>
+        </div>
+        <div class="title-zone">
+          <div class="wordmark">Notebook<span class="sub">An email companion</span></div>
+        </div>
+      </div>
+
+      <!-- ===== tabs ===== -->
+      <div class="tabs">
+        <button class="tab active" data-view="inbox">The list<span class="count">10</span></button>
+        <button class="tab" data-view="today">Today's page</button>
+        <button class="tab" data-view="chat">Ask</button>
+      </div>
+
+      <div class="rule-gap"></div>
+
+      <!-- =================== INBOX =================== -->
+      <section class="view active" id="inbox">
+        <div class="scrawl-h">Wednesday's mail <span class="meta">10 entries · 4 unread</span></div>
+        <div class="rule-gap"></div>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label act">Action needed</span>
+            <span class="label-time">9:12 AM</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Priya Nadkarni</span><span class="subj">Re: Q3 roadmap sign-off needed by Thu</span></div>
+            <div class="snippet">Can you confirm the launch date so I can lock the deck…</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Receipt</span>
+            <span class="label-time">8:40 AM</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Stripe</span><span class="subj">Your receipt from Acme Cloud</span></div>
+            <div class="snippet">$240.00 paid on Jun 2 — logged to receipts.</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Awaiting reply</span>
+            <span class="label-time">Yesterday</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Daniel Roth</span><span class="subj">Lunch next week?</span></div>
+            <div class="snippet">Free Tuesday or Wednesday — your call.</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">FYI</span>
+            <span class="label-time">Yesterday</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Figma</span><span class="subj">3 people commented on ‘Inbox v2’</span></div>
+            <div class="snippet">@you was mentioned in a thread…</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Meeting</span>
+            <span class="label-time">Yesterday</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Recruiting @ Northwind</span><span class="subj">Interview confirmed: Fri 11:00</span></div>
+            <div class="snippet">Calendar invite attached…</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Newsletter</span>
+            <span class="label-time">Mon</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">The Browser</span><span class="subj">Weekend reads: the quiet web</span></div>
+            <div class="snippet">Five essays we loved this week…</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label act">Action needed</span>
+            <span class="label-time">Mon</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Maya Chen</span><span class="subj">Contract redlines attached</span></div>
+            <div class="snippet">Legal flagged clause 7.2, need your eyes…</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Receipt</span>
+            <span class="label-time">Sun</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">AWS</span><span class="subj">Your June invoice is available</span></div>
+            <div class="snippet">Total due: $1,204.55</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">FYI</span>
+            <span class="label-time">Sun</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Tom Okafor</span><span class="subj">Re: design review notes</span></div>
+            <div class="snippet">Thanks — pushed the changes you asked for.</div>
+          </div>
+        </a>
+
+        <a class="entry" href="#">
+          <div class="gutter">
+            <span class="label">Awaiting reply</span>
+            <span class="label-time">Sat</span>
+          </div>
+          <div class="body">
+            <div class="row1"><span class="sender">Lena Fischer</span><span class="subj">Still waiting on the signed NDA</span></div>
+            <div class="snippet">Just a gentle nudge on this one.</div>
+          </div>
+        </a>
+
+        <div class="rule-gap"></div>
+        <div class="crumb">end of page · 10 of 10</div>
+      </section>
+
+      <!-- =================== TODAY'S PAGE / CATCH ME UP =================== -->
+      <section class="view" id="today">
+        <div class="scrawl-h">Today’s page <span class="meta">Wed Jun 3 · caught up to 9:12 AM</span></div>
+        <div class="rule-gap"></div>
+
+        <div class="today-lede">
+          <p>A quiet morning. <strong>Two people are waiting</strong> on you and <strong>two things need doing</strong> before Thursday. One interview is set for Friday, two receipts filed themselves, and there’s a newsletter when you want a breather.</p>
+        </div>
+
+        <div class="rule-gap"></div>
+
+        <div class="brief-block">
+          <div class="gutter"><span class="glabel">Needs a reply</span><span class="gcount">2 waiting</span></div>
+          <div class="items">
+            <div class="bitem"><span class="who">Daniel Roth</span><span class="det">wants lunch next week —</span><a class="link" href="#" data-go="inbox">Tue or Wed</a><span class="det">, your call.</span></div>
+            <div class="bitem"><span class="who">Lena Fischer</span><span class="det">nudged again on the</span><a class="link" href="#" data-go="inbox">signed NDA</a><span class="det">— sitting since Saturday.</span></div>
+          </div>
+        </div>
+
+        <div class="brief-block">
+          <div class="gutter"><span class="glabel">Action needed</span><span class="gcount">2 items</span></div>
+          <div class="items">
+            <div class="bitem"><span class="who">Priya Nadkarni</span><span class="det">needs the confirmed</span><a class="link" href="#" data-go="inbox">launch date</a><span class="det">to lock the Q3 deck — <em>due Thu</em>.</span></div>
+            <div class="bitem"><span class="who">Maya Chen</span><span class="det">flagged</span><a class="link" href="#" data-go="inbox">clause 7.2</a><span class="det">in the contract redlines, needs your eyes.</span></div>
+          </div>
+        </div>
+
+        <div class="brief-block">
+          <div class="gutter"><span class="glabel">On the calendar</span><span class="gcount">1 meeting</span></div>
+          <div class="items">
+            <div class="bitem"><span class="who">Northwind</span><span class="det">interview confirmed for</span><a class="link" href="#" data-go="inbox">Friday 11:00</a><span class="det">— invite already accepted.</span></div>
+          </div>
+        </div>
+
+        <div class="brief-block">
+          <div class="gutter"><span class="glabel">Filed away</span><span class="gcount">2 receipts</span></div>
+          <div class="items">
+            <div class="bitem"><span class="tick">✓</span><span class="det">Stripe / Acme Cloud —</span><span class="who">$240.00</span></div>
+            <div class="bitem"><span class="tick">✓</span><span class="det">AWS June invoice —</span><span class="who">$1,204.55</span></div>
+          </div>
+        </div>
+
+        <div class="brief-block">
+          <div class="gutter"><span class="glabel">For later</span><span class="gcount">1 read</span></div>
+          <div class="items">
+            <div class="bitem"><span class="who">The Browser</span><span class="det">— “the quiet web,” five essays. No rush.</span></div>
+          </div>
+        </div>
+
+        <div class="rule-gap"></div>
+        <div class="quiet-note">That’s everything new since yesterday.</div>
+        <div class="crumb">brief generated 9:14 AM</div>
+      </section>
+
+      <!-- =================== CHAT / ASK =================== -->
+      <section class="view" id="chat">
+        <div class="scrawl-h">Ask the notebook <span class="meta">natural language · cites your mail</span></div>
+        <div class="rule-gap"></div>
+
+        <div class="chat-wrap">
+
+          <div class="chat-q"><span class="you">You</span>What did Priya need from me?</div>
+
+          <div class="rule-gap"></div>
+
+          <div class="chat-a">
+            <div class="gutter"><span class="ann">from one email,<br>9:12 AM today</span></div>
+            <div class="answer">
+              <p>She needs the <em>confirmed launch date</em> so she can lock the Q3 deck. It’s the sign-off blocking her — and she’s asked for it <em>by Thursday</em>.</p>
+              <a class="ref" href="#" data-go="inbox">
+                <div class="rlabel">Action needed · Priya Nadkarni</div>
+                <div class="rsubj">Re: Q3 roadmap sign-off needed by Thu</div>
+                <div class="rmeta">“Can you confirm the launch date so I can lock the deck…” · 9:12 AM</div>
+              </a>
+            </div>
+          </div>
+
+          <div class="rule-gap x2"></div>
+
+          <div class="chat-q"><span class="you">You</span>Anything still waiting on me?</div>
+
+          <div class="rule-gap"></div>
+
+          <div class="chat-a">
+            <div class="gutter"><span class="ann">across two<br>threads</span></div>
+            <div class="answer">
+              <p>Two people are waiting. <span class="inline-cite" data-go="inbox">Daniel</span> asked about lunch (Tue or Wed) and <span class="inline-cite" data-go="inbox">Lena</span> nudged again on the signed NDA — open since Saturday.</p>
+              <a class="ref" href="#" data-go="inbox">
+                <div class="rlabel">Awaiting reply · Lena Fischer</div>
+                <div class="rsubj">Still waiting on the signed NDA</div>
+                <div class="rmeta">“Just a gentle nudge on this one.” · Sat</div>
+              </a>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- the writing prompt at the bottom of the page -->
+        <div class="prompt-line">
+          <span class="caret">›</span>
+          <input type="text" placeholder="jot a question — e.g. what did I spend this week?" />
+          <button class="send">Ask</button>
+        </div>
+        <div class="crumb">answers cite the exact emails they came from</div>
+      </section>
+
+    </div>
+  </div>
+
+<script>
+  // view switching
+  const tabs = document.querySelectorAll('.tab');
+  const views = document.querySelectorAll('.view');
+  function show(name){
+    views.forEach(v=>v.classList.toggle('active', v.id===name));
+    tabs.forEach(t=>t.classList.toggle('active', t.dataset.view===name));
+    window.scrollTo({top:0});
+  }
+  tabs.forEach(t=>t.addEventListener('click',()=>show(t.dataset.view)));
+  document.querySelectorAll('[data-go]').forEach(el=>{
+    el.addEventListener('click',e=>{e.preventDefault();show(el.dataset.go);});
+  });
+</script>
+</body>
+</html>

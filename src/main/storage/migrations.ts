@@ -1,0 +1,168 @@
+import type { DB } from './db'
+import type { Logger } from '../core/logger'
+
+export interface MigrationCtx {
+  embeddingDim: number
+}
+
+interface Migration {
+  version: number
+  name: string
+  up: (db: DB, ctx: MigrationCtx) => void
+}
+
+/**
+ * Globally-numbered, ordered migrations. Every module contributes here so there is ONE
+ * schema_version (PRAGMA user_version) and one runner.
+ */
+const migrations: Migration[] = [
+  {
+    version: 1,
+    name: 'core-schema',
+    up: (db, ctx) => {
+      db.exec(`
+        CREATE TABLE accounts (
+          id            TEXT PRIMARY KEY,
+          kind          TEXT NOT NULL,
+          family        TEXT NOT NULL,
+          email         TEXT NOT NULL,
+          display_name  TEXT NOT NULL,
+          aliases       TEXT NOT NULL DEFAULT '[]',
+          created_at    INTEGER NOT NULL
+        );
+
+        CREATE TABLE threads (
+          id                TEXT PRIMARY KEY,
+          account_id        TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          provider_thread_id TEXT NOT NULL,
+          subject           TEXT NOT NULL DEFAULT '',
+          participants      TEXT NOT NULL DEFAULT '[]',
+          last_date         INTEGER NOT NULL DEFAULT 0,
+          message_count     INTEGER NOT NULL DEFAULT 0,
+          unread_count      INTEGER NOT NULL DEFAULT 0,
+          snippet           TEXT NOT NULL DEFAULT '',
+          UNIQUE(account_id, provider_thread_id)
+        );
+        CREATE INDEX idx_threads_account_date ON threads(account_id, last_date DESC);
+
+        CREATE TABLE messages (
+          id                  TEXT PRIMARY KEY,
+          account_id          TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          thread_id           TEXT NOT NULL REFERENCES threads(id) ON DELETE CASCADE,
+          provider_id         TEXT NOT NULL,
+          internet_message_id TEXT,
+          from_json           TEXT NOT NULL DEFAULT '{}',
+          to_json             TEXT NOT NULL DEFAULT '[]',
+          cc_json             TEXT NOT NULL DEFAULT '[]',
+          subject             TEXT NOT NULL DEFAULT '',
+          snippet             TEXT NOT NULL DEFAULT '',
+          body_text           TEXT NOT NULL DEFAULT '',
+          body_html           TEXT,
+          date                INTEGER NOT NULL DEFAULT 0,
+          is_read             INTEGER NOT NULL DEFAULT 0,
+          is_starred          INTEGER NOT NULL DEFAULT 0,
+          folder              TEXT NOT NULL DEFAULT 'inbox',
+          attachments_json    TEXT NOT NULL DEFAULT '[]',
+          has_embedding       INTEGER NOT NULL DEFAULT 0,
+          UNIQUE(account_id, provider_id)
+        );
+        CREATE INDEX idx_messages_thread ON messages(thread_id, date);
+        CREATE INDEX idx_messages_account_date ON messages(account_id, date DESC);
+        CREATE INDEX idx_messages_unembedded ON messages(has_embedding) WHERE has_embedding = 0;
+
+        CREATE TABLE labels (
+          id          TEXT PRIMARY KEY,
+          account_id  TEXT REFERENCES accounts(id) ON DELETE CASCADE,
+          name        TEXT NOT NULL,
+          kind        TEXT NOT NULL,
+          color       TEXT,
+          well_known  TEXT,
+          UNIQUE(account_id, name, kind)
+        );
+
+        CREATE TABLE message_labels (
+          message_id  TEXT NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+          label_id    TEXT NOT NULL REFERENCES labels(id) ON DELETE CASCADE,
+          source      TEXT NOT NULL,
+          confidence  REAL,
+          PRIMARY KEY (message_id, label_id, source)
+        );
+        CREATE INDEX idx_message_labels_label ON message_labels(label_id);
+
+        CREATE TABLE sync_state (
+          account_id      TEXT PRIMARY KEY REFERENCES accounts(id) ON DELETE CASCADE,
+          cursor          TEXT,
+          phase           TEXT NOT NULL DEFAULT 'idle',
+          page_token      TEXT,
+          last_synced_at  INTEGER,
+          mailbox_version INTEGER NOT NULL DEFAULT 0
+        );
+
+        CREATE VIRTUAL TABLE messages_fts USING fts5(
+          message_id UNINDEXED,
+          subject,
+          body,
+          sender
+        );
+      `)
+
+      db.exec(`
+        CREATE VIRTUAL TABLE message_vec USING vec0(
+          message_id TEXT PRIMARY KEY,
+          embedding float[${ctx.embeddingDim}]
+        );
+      `)
+    }
+  },
+  {
+    version: 2,
+    name: 'reminders-and-nudges',
+    up: (db) => {
+      db.exec(`
+        CREATE TABLE reminders (
+          id          TEXT PRIMARY KEY,
+          title       TEXT NOT NULL,
+          note        TEXT,
+          kind        TEXT NOT NULL,
+          due_at      INTEGER NOT NULL,
+          status      TEXT NOT NULL DEFAULT 'pending',
+          message_id  TEXT,
+          thread_id   TEXT,
+          created_at  INTEGER NOT NULL
+        );
+        CREATE INDEX idx_reminders_due ON reminders(status, due_at);
+
+        CREATE TABLE nudges (
+          id          TEXT PRIMARY KEY,
+          kind        TEXT NOT NULL,
+          title       TEXT NOT NULL,
+          detail      TEXT NOT NULL,
+          message_id  TEXT,
+          thread_id   TEXT,
+          created_at  INTEGER NOT NULL,
+          dismissed   INTEGER NOT NULL DEFAULT 0,
+          dedupe_key  TEXT UNIQUE
+        );
+        CREATE INDEX idx_nudges_active ON nudges(dismissed, created_at DESC);
+      `)
+    }
+  }
+]
+
+export function runMigrations(db: DB, ctx: MigrationCtx, log: Logger): void {
+  const current = db.pragma('user_version', { simple: true }) as number
+  const pending = migrations.filter((m) => m.version > current).sort((a, b) => a.version - b.version)
+  if (pending.length === 0) {
+    log.info(`schema up to date (v${current})`)
+    return
+  }
+  for (const m of pending) {
+    log.info(`migrating to v${m.version} (${m.name})`)
+    const tx = db.transaction(() => {
+      m.up(db, ctx)
+      db.pragma(`user_version = ${m.version}`)
+    })
+    tx()
+  }
+  log.info(`schema now at v${pending[pending.length - 1].version}`)
+}

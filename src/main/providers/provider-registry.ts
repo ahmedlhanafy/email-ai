@@ -1,0 +1,118 @@
+import { asAccountId, type AccountId } from '@shared/domain/ids'
+import { familyOf, isMock, type ProviderKind } from '@shared/domain/model'
+import type { MailProvider } from './types'
+import { MockProvider } from './mock/mock-provider'
+import { GmailProvider } from './real/gmail-provider'
+import { GraphProvider } from './real/graph-provider'
+import type { Repositories } from '../storage/repositories'
+import type { SecretStore } from '../core/secret-store'
+import type { Logger } from '../core/logger'
+
+export interface MailAccountConfig {
+  id: AccountId
+  kind: ProviderKind
+  email: string
+  displayName: string
+  aliases: string[]
+}
+
+export interface ProviderDeps {
+  secrets: SecretStore
+  logger: Logger
+  /** push simulation cadence for mocks (ms); 0 disables */
+  tickMs?: number
+}
+
+// Stable ids so sync_state survives restarts.
+export const MOCK_GOOGLE_ACCOUNT: MailAccountConfig = {
+  id: asAccountId('acct-mock-google'),
+  kind: 'mock-google',
+  email: 'ahmed@gmail.com',
+  displayName: 'Ahmed (Gmail · mock)',
+  aliases: ['ahmed@gmail.com', 'ahelhana@gmail.com']
+}
+
+export const MOCK_MICROSOFT_ACCOUNT: MailAccountConfig = {
+  id: asAccountId('acct-mock-microsoft'),
+  kind: 'mock-microsoft',
+  email: 'ahmed@outlook.com',
+  displayName: 'Ahmed (Outlook · mock)',
+  aliases: ['ahmed@outlook.com']
+}
+
+export function createMailProvider(cfg: MailAccountConfig, deps: ProviderDeps): MailProvider {
+  switch (cfg.kind) {
+    case 'mock-google':
+    case 'mock-microsoft':
+      return new MockProvider({
+        kind: cfg.kind,
+        family: familyOf(cfg.kind),
+        accountId: cfg.id,
+        profile: { email: cfg.email, displayName: cfg.displayName, aliases: cfg.aliases },
+        tickMs: deps.tickMs ?? 0
+      })
+    case 'google':
+      return new GmailProvider(cfg, deps)
+    case 'microsoft':
+      return new GraphProvider(cfg, deps)
+  }
+}
+
+/** Owns provider instances (singletons per account) and ensures account rows exist. */
+export class ProviderRegistry {
+  private providers = new Map<string, MailProvider>()
+
+  constructor(
+    private repos: Repositories,
+    private deps: ProviderDeps,
+    private mode: 'mock' | 'real'
+  ) {}
+
+  accountConfigs(): MailAccountConfig[] {
+    if (this.mode === 'mock') return [MOCK_GOOGLE_ACCOUNT, MOCK_MICROSOFT_ACCOUNT]
+    return this.repos.accounts
+      .list()
+      .filter((a) => !isMock(a.kind))
+      .map((a) => ({
+        id: a.id,
+        kind: a.kind,
+        email: a.email,
+        displayName: a.displayName,
+        aliases: a.aliases
+      }))
+  }
+
+  ensureAccountRows(): void {
+    for (const cfg of this.accountConfigs()) {
+      if (!this.repos.accounts.get(cfg.id)) {
+        this.repos.accounts.upsert({
+          id: cfg.id,
+          kind: cfg.kind,
+          family: familyOf(cfg.kind),
+          email: cfg.email,
+          displayName: cfg.displayName,
+          aliases: cfg.aliases,
+          createdAt: Date.now()
+        })
+      }
+    }
+  }
+
+  get(cfg: MailAccountConfig): MailProvider {
+    let p = this.providers.get(cfg.id)
+    if (!p) {
+      p = createMailProvider(cfg, this.deps)
+      this.providers.set(cfg.id, p)
+    }
+    return p
+  }
+
+  all(): Array<{ cfg: MailAccountConfig; provider: MailProvider }> {
+    return this.accountConfigs().map((cfg) => ({ cfg, provider: this.get(cfg) }))
+  }
+
+  disposeAll(): void {
+    for (const p of this.providers.values()) p.dispose()
+    this.providers.clear()
+  }
+}

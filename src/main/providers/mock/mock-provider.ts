@@ -1,0 +1,191 @@
+import type { AccountId, ProviderMessageId } from '@shared/domain/ids'
+import type { ProviderFamily, ProviderKind } from '@shared/domain/model'
+import {
+  asCursor,
+  type BackfillPage,
+  type ChangesResult,
+  type MailProvider,
+  type NormalizedMessage,
+  type ProviderAccountProfile,
+  type ProviderChange,
+  type ProviderCursor,
+  type SendInput
+} from '../types'
+import { buildSeed, syntheticArrival } from './seed'
+
+const PAGE_SIZE = 4
+
+interface ChangeLogEntry {
+  seq: number
+  change: ProviderChange
+}
+
+/** In-memory mailbox with a monotonic change log. cursor = String(seq). */
+class MockMailbox {
+  private messages = new Map<string, NormalizedMessage>()
+  private order: string[] = [] // providerId order, newest-first
+  private log: ChangeLogEntry[] = []
+  private seq = 0
+  private arrivals = 0
+
+  constructor(seed: NormalizedMessage[]) {
+    const sorted = [...seed].sort((a, b) => b.date - a.date)
+    for (const m of sorted) {
+      this.messages.set(m.providerId, m)
+      this.order.push(m.providerId)
+    }
+  }
+
+  head(): ProviderCursor {
+    return asCursor(String(this.seq))
+  }
+
+  page(pageToken: string | null): BackfillPage {
+    const start = pageToken ? parseInt(pageToken, 10) : 0
+    const slice = this.order.slice(start, start + PAGE_SIZE)
+    const messages = slice.map((id) => this.messages.get(id)!).filter(Boolean)
+    const nextStart = start + PAGE_SIZE
+    const hasMore = nextStart < this.order.length
+    return {
+      messages,
+      nextPageToken: hasMore ? String(nextStart) : null,
+      cursor: hasMore ? null : this.head()
+    }
+  }
+
+  changesSince(cursor: ProviderCursor): ChangesResult {
+    const from = parseInt(cursor, 10)
+    if (Number.isNaN(from)) {
+      return { changes: [], cursor: this.head(), resyncRequired: true }
+    }
+    const changes = this.log.filter((e) => e.seq > from).map((e) => e.change)
+    return { changes, cursor: this.head() }
+  }
+
+  private record(change: ProviderChange): void {
+    this.seq++
+    this.log.push({ seq: this.seq, change })
+  }
+
+  addMessage(m: NormalizedMessage): void {
+    this.messages.set(m.providerId, m)
+    this.order.unshift(m.providerId)
+    this.record({ kind: 'upsert', message: m })
+  }
+
+  setRead(providerId: ProviderMessageId, isRead: boolean): void {
+    const m = this.messages.get(providerId)
+    if (!m) return
+    m.isRead = isRead
+    this.record({ kind: 'upsert', message: { ...m } })
+  }
+
+  modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): void {
+    const m = this.messages.get(providerId)
+    if (!m) return
+    const set = new Set(m.labels)
+    add.forEach((l) => set.add(l))
+    remove.forEach((l) => set.delete(l))
+    m.labels = [...set]
+    this.record({ kind: 'upsert', message: { ...m } })
+  }
+
+  /** Simulate organic activity: a few new mails arrive once, then it goes quiet (demo only). */
+  private static MAX_ARRIVALS = 3
+  tick(provider: ProviderFamily, me: string): boolean {
+    if (this.arrivals >= MockMailbox.MAX_ARRIVALS) return false
+    if (Math.random() < 0.5) {
+      this.arrivals++
+      this.addMessage(syntheticArrival(provider, me, this.arrivals))
+      return true
+    }
+    return false
+  }
+}
+
+export interface MockProviderOptions {
+  kind: ProviderKind
+  family: ProviderFamily
+  accountId: AccountId
+  profile: ProviderAccountProfile
+  /** simulate push every N ms (0 = disabled) */
+  tickMs?: number
+}
+
+export class MockProvider implements MailProvider {
+  readonly kind: ProviderKind
+  readonly accountId: AccountId
+  private mailbox: MockMailbox
+  private profile: ProviderAccountProfile
+  private family: ProviderFamily
+  private timer: ReturnType<typeof setInterval> | null = null
+  private tickMs: number
+
+  constructor(opts: MockProviderOptions) {
+    this.kind = opts.kind
+    this.accountId = opts.accountId
+    this.family = opts.family
+    this.profile = opts.profile
+    this.tickMs = opts.tickMs ?? 0
+    this.mailbox = new MockMailbox(buildSeed(opts.family, opts.profile.email))
+  }
+
+  connect(): Promise<ProviderAccountProfile> {
+    return Promise.resolve(this.profile)
+  }
+
+  backfill(pageToken: string | null): Promise<BackfillPage> {
+    return Promise.resolve(this.mailbox.page(pageToken))
+  }
+
+  changesSince(cursor: ProviderCursor): Promise<ChangesResult> {
+    return Promise.resolve(this.mailbox.changesSince(cursor))
+  }
+
+  watch(onSignal: () => void): () => void {
+    if (this.tickMs > 0) {
+      this.timer = setInterval(() => {
+        const changed = this.mailbox.tick(this.family, this.profile.email)
+        if (changed) onSignal()
+      }, this.tickMs)
+    }
+    return () => {
+      if (this.timer) clearInterval(this.timer)
+      this.timer = null
+    }
+  }
+
+  setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void> {
+    if (flags.isRead !== undefined) this.mailbox.setRead(providerId, flags.isRead)
+    return Promise.resolve()
+  }
+
+  modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void> {
+    this.mailbox.modifyLabels(providerId, add, remove)
+    return Promise.resolve()
+  }
+
+  move(): Promise<void> {
+    return Promise.resolve()
+  }
+
+  send(_input: SendInput): Promise<void> {
+    return Promise.resolve()
+  }
+
+  // ---- test helpers (deterministic injection) ----
+  _injectArrival(): NormalizedMessage {
+    const m = syntheticArrival(this.family, this.profile.email, Math.floor(Math.random() * 100000))
+    this.mailbox.addMessage(m)
+    return m
+  }
+
+  _setRead(providerId: ProviderMessageId, isRead: boolean): void {
+    this.mailbox.setRead(providerId, isRead)
+  }
+
+  dispose(): void {
+    if (this.timer) clearInterval(this.timer)
+    this.timer = null
+  }
+}

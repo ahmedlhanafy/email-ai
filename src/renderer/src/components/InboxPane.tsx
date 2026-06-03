@@ -1,0 +1,106 @@
+import { useStore } from '../store'
+import { relTime } from './util'
+import type { Thread, MessageLabel } from '@shared/domain/model'
+
+function aiLabel(thread: Thread): MessageLabel | undefined {
+  return thread.labels.find((l) => l.source === 'ai')
+}
+
+function labelVariant(name: string | undefined): string {
+  switch (name) {
+    case 'Action needed':
+      return 'action'
+    case 'Awaiting reply':
+      return 'awaiting'
+    case 'Meeting':
+      return 'meeting'
+    default:
+      return ''
+  }
+}
+
+export function InboxPane(): JSX.Element {
+  const accounts = useStore((s) => s.accounts)
+  const threads = useStore((s) => s.threads)
+  const activeLabel = useStore((s) => s.activeLabel)
+  const selectedThreadId = useStore((s) => s.selectedThreadId)
+  const surfaced = useStore((s) => s.surfaced)
+  const inboxWidth = useStore((s) => s.inboxWidth)
+  const setActiveLabel = useStore((s) => s.setActiveLabel)
+  const selectThread = useStore((s) => s.selectThread)
+
+  const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
+
+  const visible = activeLabel
+    ? threads.filter((t) => t.labels.some((l) => l.name === activeLabel))
+    : threads
+
+  const attention = threads.filter((t) =>
+    t.labels.some((l) => l.name === 'Action needed' || l.name === 'Awaiting reply')
+  ).length
+
+  const tabs: Array<{ label: string; value: string | null }> = [
+    { label: 'All', value: null },
+    { label: 'Action needed', value: 'Action needed' },
+    { label: 'Awaiting reply', value: 'Awaiting reply' },
+    { label: 'Receipts', value: 'Receipt' },
+    { label: 'FYI', value: 'FYI' }
+  ]
+
+  return (
+    <section className="inbox" style={{ flex: `0 0 ${inboxWidth}px`, width: inboxWidth }}>
+      <div className="inbox-head">
+        <div className="crumb">Inbox</div>
+        <h1>Good morning, {firstName}.</h1>
+        <div className="sub">
+          <b>
+            {threads.length} message{threads.length === 1 ? '' : 's'}
+          </b>{' '}
+          · {attention} want your attention
+        </div>
+      </div>
+
+      <nav className="filterbar">
+        {tabs.map((t) => (
+          <a
+            key={t.label}
+            className={activeLabel === t.value ? 'active' : ''}
+            onClick={() => setActiveLabel(t.value)}
+          >
+            {t.label}
+          </a>
+        ))}
+        <div className="spacer"></div>
+        <span className="count">
+          {activeLabel ? `Showing ${visible.length}` : 'Showing all'}
+        </span>
+      </nav>
+
+      <div className="list">
+        {visible.map((thread) => {
+          const primary = aiLabel(thread)
+          const variant = labelVariant(primary?.name)
+          const sender = thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown'
+          const isSurfaced = surfaced.includes(thread.id)
+          const classes =
+            'mail' +
+            (thread.unreadCount > 0 ? ' unread' : '') +
+            (isSurfaced ? ' surfaced' : '') +
+            (selectedThreadId === thread.id ? ' opened' : '')
+          return (
+            <article key={thread.id} className={classes} onClick={() => void selectThread(thread.id)}>
+              {primary ? <div className={'label ' + variant}>{primary.name}</div> : null}
+              <span className="cite-tag">↗ cited in chat</span>
+              <div className="row">
+                <span className="sender">{sender}</span>
+                <span className="subject">{thread.subject || '(no subject)'}</span>
+                <span className="time">{relTime(thread.lastDate)}</span>
+              </div>
+              <div className="snippet">{thread.snippet}</div>
+            </article>
+          )
+        })}
+      </div>
+    </section>
+  )
+}

@@ -1,0 +1,90 @@
+import { useEffect } from 'react'
+import { useStore } from './store'
+import { useIpcEvent } from './ipc/client'
+import { TitleBar } from './components/TitleBar'
+import { InboxPane } from './components/InboxPane'
+import { ResizeHandle } from './components/ResizeHandle'
+import { DetailPane } from './components/DetailPane'
+import { CompanionPane } from './components/CompanionPane'
+import { SidebarDrawer } from './components/SidebarDrawer'
+import { CommandPalette } from './components/CommandPalette'
+import { SettingsOverlay, NudgesOverlay } from './components/Overlays'
+
+export function App(): JSX.Element {
+  const ready = useStore((s) => s.ready)
+  const companionOpen = useStore((s) => s.companionOpen)
+  const companionFull = useStore((s) => s.companionFull)
+
+  const init = useStore((s) => s.init)
+  const onChangeset = useStore((s) => s.onChangeset)
+  const onNudge = useStore((s) => s.onNudge)
+  const onSyncStatus = useStore((s) => s.onSyncStatus)
+
+  useEffect(() => {
+    void init()
+  }, [init])
+
+  useIpcEvent('sync:changeset', () => onChangeset())
+  useIpcEvent('labels:assigned', () => onChangeset())
+  useIpcEvent('nudge:new', (n) => onNudge(n))
+  useIpcEvent('sync:status', (s) => onSyncStatus(s))
+
+  useEffect(() => {
+    const handler = (e: KeyboardEvent): void => {
+      const s = useStore.getState()
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault()
+        s.setCmdk(!s.cmdkOpen)
+      } else if (e.key === 'Escape') {
+        if (s.cmdkOpen) s.setCmdk(false)
+        else if (s.sidebarOpen) s.setSidebar(false)
+        else if (s.companionFull) s.setCompanionFull(false)
+        else if (s.detail) s.closeDetail()
+        else if (s.settingsOpen) s.setSettings(false)
+        else if (s.nudgesOpen) s.setNudges(false)
+      }
+    }
+    window.addEventListener('keydown', handler)
+    return () => window.removeEventListener('keydown', handler)
+  }, [])
+
+  if (!ready) {
+    return (
+      <div className="window">
+        <div
+          style={{
+            flex: 1,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            fontFamily: 'var(--serif)',
+            color: 'var(--gray-2)',
+            fontSize: 16
+          }}
+        >
+          Starting…
+        </div>
+      </div>
+    )
+  }
+
+  const windowClass = 'window' + (companionFull ? ' comp-full' : '')
+
+  return (
+    <div className={windowClass}>
+      <TitleBar />
+      <div className="panes">
+        <InboxPane />
+        <ResizeHandle />
+        <DetailPane />
+      </div>
+      <aside className={'companion' + (companionOpen ? '' : ' hidden')}>
+        <CompanionPane />
+      </aside>
+      <SidebarDrawer />
+      <CommandPalette />
+      <SettingsOverlay />
+      <NudgesOverlay />
+    </div>
+  )
+}

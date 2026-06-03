@@ -1,0 +1,836 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lumen — Triage Feed</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:opsz,wght@12..96,400..800&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=DM+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --ink:#241a15;
+    --ink-soft:#5c4f47;
+    --ink-faint:#8b7d73;
+    --paper:#faf3e8;
+    --paper-2:#f3e7d3;
+    --card:#fffdf8;
+    --line:#e7d8c2;
+    --line-soft:#efe3d1;
+
+    /* vibrant accents */
+    --coral:#ff5d3b;
+    --coral-soft:#ffe2da;
+    --amber:#f7a417;
+    --amber-soft:#ffeec6;
+    --grape:#7b4bd6;
+    --grape-soft:#ece1ff;
+    --teal:#138b7a;
+    --teal-soft:#cdeee5;
+    --sky:#2f7ae5;
+    --sky-soft:#d9e8ff;
+    --pink:#e64a8e;
+    --pink-soft:#ffdcec;
+    --moss:#6f8f1f;
+    --moss-soft:#e8f0cb;
+
+    --shadow:0 1px 0 rgba(36,26,21,.04), 0 14px 30px -18px rgba(36,26,21,.30);
+    --shadow-lift:0 2px 0 rgba(36,26,21,.05), 0 26px 50px -22px rgba(36,26,21,.40);
+    --r:22px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{
+    font-family:"Newsreader",Georgia,serif;
+    color:var(--ink);
+    background:
+      radial-gradient(120% 80% at 90% -10%, #ffe9d6 0%, rgba(255,233,214,0) 55%),
+      radial-gradient(90% 70% at -5% 0%, #fdeecb 0%, rgba(253,238,203,0) 50%),
+      var(--paper);
+    font-size:16px;
+    line-height:1.5;
+    -webkit-font-smoothing:antialiased;
+  }
+  ::selection{background:var(--coral);color:#fff}
+  h1,h2,h3,h4{font-family:"Bricolage Grotesque",sans-serif;margin:0;letter-spacing:-.02em;font-weight:700}
+  .mono{font-family:"DM Mono",monospace}
+  button{font-family:inherit;cursor:pointer}
+
+  .shell{max-width:1280px;margin:0 auto;padding:0 26px 80px;}
+
+  /* ===== Topbar ===== */
+  .topbar{
+    position:sticky;top:0;z-index:40;
+    backdrop-filter:saturate(1.3) blur(8px);
+    background:linear-gradient(var(--paper), rgba(250,243,232,.78));
+    border-bottom:1.5px solid var(--line);
+  }
+  .topbar-inner{max-width:1280px;margin:0 auto;padding:14px 26px;display:flex;align-items:center;gap:18px;}
+  .brand{display:flex;align-items:center;gap:11px;flex-shrink:0}
+  .logo{
+    width:38px;height:38px;border-radius:12px;flex-shrink:0;
+    background:radial-gradient(circle at 32% 30%, #fff 0 14%, transparent 15%),
+               conic-gradient(from 200deg,var(--coral),var(--amber),var(--pink),var(--coral));
+    box-shadow:0 6px 16px -6px var(--coral);
+    position:relative;
+  }
+  .logo::after{content:"";position:absolute;inset:0;border-radius:12px;border:1.5px solid rgba(255,255,255,.55)}
+  .brand b{font-family:"Bricolage Grotesque";font-weight:800;font-size:23px;letter-spacing:-.04em}
+  .brand .dirtag{
+    font-family:"DM Mono";font-size:10.5px;letter-spacing:.05em;text-transform:uppercase;
+    color:var(--coral);background:var(--coral-soft);padding:2px 8px;border-radius:999px;margin-left:2px;
+    border:1px solid #ffcdbf;
+  }
+
+  .tabs{display:flex;gap:4px;background:var(--paper-2);padding:4px;border-radius:14px;border:1.5px solid var(--line)}
+  .tab{
+    border:0;background:transparent;color:var(--ink-soft);
+    font-family:"Bricolage Grotesque";font-weight:600;font-size:13.5px;
+    padding:8px 15px;border-radius:10px;display:flex;align-items:center;gap:7px;transition:.16s;
+  }
+  .tab .pip{width:7px;height:7px;border-radius:50%;background:var(--coral)}
+  .tab.active{background:var(--ink);color:#fff;box-shadow:0 6px 14px -8px var(--ink)}
+  .tab:not(.active):hover{color:var(--ink);background:#fff}
+
+  .accounts{margin-left:auto;display:flex;align-items:center;gap:8px}
+  .acct{
+    display:flex;align-items:center;gap:8px;background:var(--card);border:1.5px solid var(--line);
+    padding:6px 11px 6px 6px;border-radius:999px;font-size:12.5px;color:var(--ink-soft);font-family:"DM Mono";
+  }
+  .av{width:24px;height:24px;border-radius:50%;display:grid;place-items:center;color:#fff;font-family:"Bricolage Grotesque";font-weight:700;font-size:11px}
+  .av.g{background:linear-gradient(135deg,#ea4335,#fbbc05)}
+  .av.o{background:linear-gradient(135deg,#0a5bd4,#28c4ff)}
+  .dot-live{width:7px;height:7px;border-radius:50%;background:#23b06a;box-shadow:0 0 0 3px #c8f2dc;margin-left:2px}
+
+  /* ===== Ask bar ===== */
+  .askwrap{padding:26px 0 10px}
+  .ask{
+    background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);
+    box-shadow:var(--shadow);overflow:hidden;
+  }
+  .ask-input{
+    display:flex;align-items:center;gap:13px;padding:15px 18px;
+    border-bottom:1.5px dashed var(--line-soft);
+  }
+  .ask-spark{
+    width:34px;height:34px;border-radius:11px;flex-shrink:0;display:grid;place-items:center;color:#fff;
+    background:linear-gradient(135deg,var(--grape),var(--sky));box-shadow:0 8px 18px -8px var(--grape);font-size:17px;
+  }
+  .ask-q{font-family:"Newsreader";font-style:italic;font-size:19px;color:var(--ink);flex:1}
+  .ask-q .caret{display:inline-block;width:2px;height:19px;background:var(--coral);margin-left:1px;vertical-align:-3px;animation:blink 1.1s steps(1) infinite}
+  @keyframes blink{50%{opacity:0}}
+  .ask-kbd{font-family:"DM Mono";font-size:11px;color:var(--ink-faint);border:1.5px solid var(--line);border-radius:7px;padding:3px 7px;background:var(--paper)}
+  .ask-ans{display:flex;gap:13px;padding:15px 18px;background:linear-gradient(180deg,#fff,#fffaf2)}
+  .ask-ans .badge{
+    flex-shrink:0;font-family:"DM Mono";font-size:10px;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--teal);background:var(--teal-soft);border:1px solid #aedccf;border-radius:999px;padding:5px 9px;height:fit-content;
+  }
+  .ask-ans p{margin:0;font-size:16px;color:var(--ink);line-height:1.55}
+  .ask-ans p b{font-weight:600}
+  .cite{
+    display:inline-flex;align-items:center;gap:6px;margin-left:7px;vertical-align:1px;
+    font-family:"DM Mono";font-size:11.5px;color:var(--coral);text-decoration:none;
+    background:var(--coral-soft);border:1px solid #ffc6b6;border-radius:8px;padding:2px 8px;transition:.15s;
+  }
+  .cite:hover{background:var(--coral);color:#fff;border-color:var(--coral)}
+
+  /* ===== Layout ===== */
+  .grid{display:grid;grid-template-columns:1fr 332px;gap:26px;align-items:start;margin-top:20px}
+  @media(max-width:1040px){.grid{grid-template-columns:1fr}.aside{order:-1}}
+
+  /* ===== Digest hero ===== */
+  .digest{
+    position:relative;border-radius:26px;padding:30px 32px 28px;color:#fff;overflow:hidden;
+    background:
+      radial-gradient(120% 130% at 88% -20%, #ff8a5c 0%, rgba(255,138,92,0) 55%),
+      linear-gradient(145deg,#36231b 0%,#5a2d1f 60%,#7a2f23 100%);
+    box-shadow:var(--shadow-lift);
+  }
+  .digest::before{
+    content:"";position:absolute;right:-60px;top:-60px;width:240px;height:240px;border-radius:50%;
+    background:conic-gradient(from 120deg,var(--amber),var(--coral),var(--pink),var(--amber));
+    filter:blur(2px);opacity:.5;
+  }
+  .digest .topline{position:relative;display:flex;align-items:center;gap:10px;margin-bottom:14px}
+  .digest .topline .label{
+    font-family:"DM Mono";font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;
+    background:rgba(255,255,255,.16);border:1px solid rgba(255,255,255,.25);border-radius:999px;padding:5px 11px;
+  }
+  .digest .topline .date{font-family:"DM Mono";font-size:12px;color:rgba(255,255,255,.78)}
+  .digest h1{position:relative;font-size:33px;line-height:1.08;font-weight:800;letter-spacing:-.035em;max-width:660px;color:#fff}
+  .digest h1 em{font-family:"Newsreader";font-style:italic;font-weight:500;color:#ffd9a0}
+  .digest .body{position:relative;margin-top:14px;font-size:17.5px;line-height:1.6;color:#fbe9da;max-width:680px}
+  .digest .body .hl{color:#fff;font-weight:600;border-bottom:2px solid var(--amber)}
+  .digest .stats{position:relative;display:flex;gap:10px;margin-top:20px;flex-wrap:wrap}
+  .stat{
+    display:flex;align-items:baseline;gap:8px;background:rgba(255,255,255,.1);
+    border:1px solid rgba(255,255,255,.2);border-radius:14px;padding:10px 14px;backdrop-filter:blur(2px);
+  }
+  .stat b{font-family:"Bricolage Grotesque";font-weight:800;font-size:22px;color:#fff;letter-spacing:-.03em}
+  .stat span{font-family:"DM Mono";font-size:11px;letter-spacing:.05em;text-transform:uppercase;color:rgba(255,255,255,.72)}
+  .stat.hot b{color:var(--amber)}
+  .digest .cta{position:relative;display:flex;gap:10px;margin-top:20px}
+  .btn-light{
+    background:#fff;color:var(--ink);border:0;border-radius:12px;padding:10px 16px;font-family:"Bricolage Grotesque";
+    font-weight:700;font-size:14px;display:flex;align-items:center;gap:8px;box-shadow:0 10px 22px -12px #000;transition:.15s;
+  }
+  .btn-light:hover{transform:translateY(-1px)}
+  .btn-ghost-l{
+    background:rgba(255,255,255,.08);color:#fff;border:1.5px solid rgba(255,255,255,.3);border-radius:12px;
+    padding:10px 16px;font-family:"Bricolage Grotesque";font-weight:600;font-size:14px;transition:.15s;
+  }
+  .btn-ghost-l:hover{background:rgba(255,255,255,.18)}
+
+  /* ===== Group headers ===== */
+  .group{margin-top:26px}
+  .grouphead{display:flex;align-items:center;gap:12px;padding:2px 4px 12px}
+  .grouphead .gicon{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;font-size:15px;flex-shrink:0}
+  .grouphead h2{font-size:20px;font-weight:700;letter-spacing:-.03em;display:flex;align-items:baseline;gap:9px}
+  .grouphead h2 .ct{font-family:"DM Mono";font-size:12px;color:var(--ink-faint);font-weight:400;letter-spacing:0}
+  .grouphead .rule{flex:1;height:1.5px;background:repeating-linear-gradient(90deg,var(--line) 0 7px,transparent 7px 13px)}
+  .grouphead .why{font-family:"DM Mono";font-size:10.5px;color:var(--ink-faint);letter-spacing:.04em;display:flex;align-items:center;gap:6px}
+  .grouphead .why::before{content:"⌁";color:var(--grape);font-size:13px}
+
+  /* ===== Cards ===== */
+  .cards{display:flex;flex-direction:column;gap:14px}
+  .card{
+    background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);
+    box-shadow:var(--shadow);padding:18px 19px;position:relative;overflow:hidden;transition:.18s;
+  }
+  .card:hover{transform:translateY(-2px);box-shadow:var(--shadow-lift);border-color:#dcc9ad}
+  .card .accent{position:absolute;left:0;top:0;bottom:0;width:5px}
+  .card.urgent .accent{background:var(--coral)}
+  .card.wait .accent{background:var(--amber)}
+  .card .head{display:flex;align-items:flex-start;gap:13px}
+  .sender-av{
+    width:42px;height:42px;border-radius:13px;flex-shrink:0;display:grid;place-items:center;
+    font-family:"Bricolage Grotesque";font-weight:700;font-size:16px;color:#fff;position:relative;
+  }
+  .sender-av .src{
+    position:absolute;right:-4px;bottom:-4px;width:18px;height:18px;border-radius:50%;border:2.5px solid var(--card);
+    display:grid;place-items:center;font-size:8px;font-family:"DM Mono";font-weight:700;color:#fff;
+  }
+  .src.g{background:#ea4335}.src.o{background:#0a5bd4}
+  .card .meta{flex:1;min-width:0}
+  .card .meta .row1{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+  .card .from{font-family:"Bricolage Grotesque";font-weight:700;font-size:15.5px;letter-spacing:-.01em}
+  .card .who{font-family:"DM Mono";font-size:11px;color:var(--ink-faint)}
+  .card .time{margin-left:auto;font-family:"DM Mono";font-size:11.5px;color:var(--ink-faint);flex-shrink:0}
+  .card .subj{font-family:"Newsreader";font-size:18px;font-weight:500;margin-top:3px;color:var(--ink);line-height:1.3}
+  .card .labels{display:flex;gap:6px;margin-top:9px;flex-wrap:wrap}
+  .chip{
+    font-family:"DM Mono";font-size:10.5px;letter-spacing:.02em;padding:3px 9px;border-radius:999px;
+    display:inline-flex;align-items:center;gap:5px;border:1px solid transparent;white-space:nowrap;
+  }
+  .chip::before{content:"";width:6px;height:6px;border-radius:50%;background:currentColor}
+  .chip.action{color:#c8341a;background:var(--coral-soft);border-color:#ffc6b6}
+  .chip.await{color:#9a6500;background:var(--amber-soft);border-color:#f3d68f}
+  .chip.fyi{color:#1b62b8;background:var(--sky-soft);border-color:#bcd6ff}
+  .chip.news{color:#5c33b0;background:var(--grape-soft);border-color:#d6c2ff}
+  .chip.receipt{color:#0c6f60;background:var(--teal-soft);border-color:#a7ddd0}
+  .chip.meeting{color:#566f0e;background:var(--moss-soft);border-color:#cfdf9a}
+  .chip.social{color:#c2316f;background:var(--pink-soft);border-color:#f7bdd5}
+  .chip.ai{color:var(--grape);background:#fff;border-color:#d6c2ff}
+  .chip.ai::before{content:"⌁";background:none;width:auto;height:auto;color:var(--grape);font-size:11px;line-height:1}
+
+  .ai-summary{
+    margin-top:12px;display:flex;gap:10px;background:var(--paper);border:1.5px solid var(--line-soft);
+    border-radius:14px;padding:11px 13px;font-size:15px;color:var(--ink-soft);line-height:1.5;
+  }
+  .ai-summary .tag{
+    flex-shrink:0;font-family:"DM Mono";font-size:9.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--grape);
+    background:var(--grape-soft);border-radius:6px;padding:3px 6px;height:fit-content;
+  }
+  .ai-summary b{color:var(--ink);font-weight:600}
+
+  .quick{display:flex;gap:8px;margin-top:13px;flex-wrap:wrap}
+  .qa{
+    border:1.5px solid var(--line);background:#fff;border-radius:11px;padding:8px 13px;
+    font-family:"Bricolage Grotesque";font-weight:600;font-size:13px;color:var(--ink);
+    display:inline-flex;align-items:center;gap:7px;transition:.14s;
+  }
+  .qa:hover{border-color:var(--ink);transform:translateY(-1px)}
+  .qa.prime{background:var(--ink);color:#fff;border-color:var(--ink)}
+  .qa.prime:hover{background:#000}
+  .qa.coral{background:var(--coral);color:#fff;border-color:var(--coral)}
+  .qa.coral:hover{filter:brightness(1.05)}
+  .qa .ic{font-size:14px}
+
+  /* compact collapsed groups */
+  .collapsed{
+    background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);
+    overflow:hidden;
+  }
+  .collapsed summary{
+    list-style:none;cursor:pointer;padding:15px 19px;display:flex;align-items:center;gap:13px;transition:.15s;
+  }
+  .collapsed summary::-webkit-details-marker{display:none}
+  .collapsed summary:hover{background:var(--paper)}
+  .collapsed .gicon{width:32px;height:32px;border-radius:10px;display:grid;place-items:center;font-size:15px;flex-shrink:0}
+  .collapsed .ctitle{font-family:"Bricolage Grotesque";font-weight:700;font-size:16px}
+  .collapsed .csub{font-family:"DM Mono";font-size:11.5px;color:var(--ink-faint);margin-top:1px}
+  .collapsed .cnt{
+    margin-left:auto;font-family:"Bricolage Grotesque";font-weight:700;font-size:13px;color:var(--ink-soft);
+    background:var(--paper-2);border:1.5px solid var(--line);border-radius:999px;padding:4px 12px;
+  }
+  .collapsed .chev{font-size:13px;color:var(--ink-faint);transition:.2s;font-family:"DM Mono"}
+  .collapsed[open] .chev{transform:rotate(180deg)}
+  .mini{padding:0 19px 8px}
+  .mini-row{display:flex;align-items:center;gap:12px;padding:11px 0;border-top:1.5px dashed var(--line-soft)}
+  .mini-av{width:30px;height:30px;border-radius:9px;flex-shrink:0;display:grid;place-items:center;font-family:"Bricolage Grotesque";font-weight:700;font-size:12px;color:#fff}
+  .mini-row .mfrom{font-family:"Bricolage Grotesque";font-weight:600;font-size:14px}
+  .mini-row .msubj{font-family:"Newsreader";font-size:15px;color:var(--ink-soft)}
+  .mini-row .mtime{margin-left:auto;font-family:"DM Mono";font-size:11px;color:var(--ink-faint)}
+  .mini-row .mchip{flex-shrink:0}
+
+  /* ===== Aside ===== */
+  .aside{position:sticky;top:84px;display:flex;flex-direction:column;gap:18px}
+  .panel{background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+  .panel .ph{padding:16px 18px 12px;display:flex;align-items:center;gap:10px;border-bottom:1.5px dashed var(--line-soft)}
+  .panel .ph .pic{width:30px;height:30px;border-radius:10px;display:grid;place-items:center;font-size:15px}
+  .panel .ph h3{font-size:16px;font-weight:700}
+  .panel .ph .sub{font-family:"DM Mono";font-size:10.5px;color:var(--ink-faint);margin-top:1px}
+
+  /* heartbeat / nudges */
+  .heart{display:flex;align-items:center;gap:7px;margin-left:auto;font-family:"DM Mono";font-size:10px;color:var(--teal);letter-spacing:.04em}
+  .heart .pulse{width:8px;height:8px;border-radius:50%;background:var(--coral);position:relative}
+  .heart .pulse::after{content:"";position:absolute;inset:-5px;border-radius:50%;border:2px solid var(--coral);animation:pulse 1.8s ease-out infinite;opacity:0}
+  @keyframes pulse{0%{transform:scale(.6);opacity:.7}100%{transform:scale(1.6);opacity:0}}
+
+  .nudge{display:flex;gap:12px;padding:14px 18px;border-bottom:1.5px dashed var(--line-soft);align-items:flex-start}
+  .nudge:last-child{border-bottom:0}
+  .nudge .nc{width:14px;height:14px;border-radius:5px;border:2px solid var(--line);margin-top:3px;flex-shrink:0;cursor:pointer;transition:.15s}
+  .nudge .nc:hover{border-color:var(--coral)}
+  .nudge .nbody{flex:1}
+  .nudge .nt{font-family:"Bricolage Grotesque";font-weight:600;font-size:14.5px;line-height:1.3}
+  .nudge .nmeta{display:flex;align-items:center;gap:8px;margin-top:6px}
+  .due{font-family:"DM Mono";font-size:10.5px;padding:2px 8px;border-radius:999px;letter-spacing:.03em}
+  .due.red{color:#c8341a;background:var(--coral-soft);border:1px solid #ffc6b6}
+  .due.amber{color:#9a6500;background:var(--amber-soft);border:1px solid #f3d68f}
+  .due.gray{color:var(--ink-faint);background:var(--paper-2);border:1px solid var(--line)}
+  .nudge .snooze{font-family:"DM Mono";font-size:10.5px;color:var(--ink-faint);text-decoration:none;border-bottom:1px dotted var(--ink-faint)}
+
+  /* labels legend */
+  .legend{display:flex;flex-wrap:wrap;gap:7px;padding:15px 18px 17px}
+  .legend .ll{font-family:"DM Mono";font-size:10.5px;padding:4px 10px;border-radius:999px;display:inline-flex;align-items:center;gap:6px}
+  .legend .ll::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+
+  .acctpanel{padding:6px 18px 16px}
+  .acctrow{display:flex;align-items:center;gap:11px;padding:12px 0;border-bottom:1.5px dashed var(--line-soft)}
+  .acctrow:last-child{border-bottom:0}
+  .acctrow .ae{font-family:"DM Mono";font-size:12.5px;color:var(--ink)}
+  .acctrow .as{font-family:"DM Mono";font-size:10.5px;color:var(--ink-faint);margin-top:1px}
+  .acctrow .n{margin-left:auto;font-family:"Bricolage Grotesque";font-weight:700;font-size:12px;color:#fff;background:var(--coral);border-radius:999px;min-width:24px;height:24px;display:grid;place-items:center;padding:0 6px}
+
+  .privacy{
+    display:flex;align-items:center;gap:11px;padding:13px 16px;background:linear-gradient(135deg,#eef7f2,#e3f3ec);
+    border:1.5px solid #bfe6d6;border-radius:18px;
+  }
+  .privacy .lock{width:34px;height:34px;border-radius:11px;background:#fff;border:1.5px solid #bfe6d6;display:grid;place-items:center;font-size:16px;flex-shrink:0}
+  .privacy .pt{font-family:"Bricolage Grotesque";font-weight:700;font-size:13.5px;color:#0c6f60}
+  .privacy .ps{font-family:"DM Mono";font-size:10.5px;color:#3f8a78;margin-top:2px;line-height:1.4}
+
+  /* ===== Classic inbox ===== */
+  .inbox{display:none;margin-top:22px;background:var(--card);border:1.5px solid var(--line);border-radius:var(--r);box-shadow:var(--shadow);overflow:hidden}
+  .inbox-head{padding:15px 20px;border-bottom:1.5px solid var(--line);display:flex;align-items:center;gap:12px;background:var(--paper)}
+  .inbox-head h3{font-size:17px}
+  .inbox-head .ih-sub{font-family:"DM Mono";font-size:11px;color:var(--ink-faint)}
+  .irow{display:flex;align-items:center;gap:14px;padding:13px 20px;border-bottom:1.5px dashed var(--line-soft);transition:.13s;cursor:pointer}
+  .irow:hover{background:var(--paper)}
+  .irow:last-child{border-bottom:0}
+  .irow.unread{background:linear-gradient(90deg,#fffaf2,#fff)}
+  .irow.unread .isubj{font-weight:600;color:var(--ink)}
+  .irow .udot{width:8px;height:8px;border-radius:50%;background:var(--coral);flex-shrink:0;visibility:hidden}
+  .irow.unread .udot{visibility:visible}
+  .irow .iav{width:34px;height:34px;border-radius:10px;flex-shrink:0;display:grid;place-items:center;font-family:"Bricolage Grotesque";font-weight:700;font-size:13px;color:#fff}
+  .irow .ifrom{font-family:"Bricolage Grotesque";font-weight:600;font-size:14px;width:150px;flex-shrink:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .irow .imid{flex:1;min-width:0;overflow:hidden}
+  .irow .isubj{font-family:"Newsreader";font-size:15.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;color:var(--ink-soft)}
+  .irow .isubj .pv{color:var(--ink-faint)}
+  .irow .ilabels{display:flex;gap:5px;flex-shrink:0}
+  .irow .itime{font-family:"DM Mono";font-size:11px;color:var(--ink-faint);width:74px;text-align:right;flex-shrink:0}
+  @media(max-width:760px){.irow .ifrom{width:auto}.irow .ilabels{display:none}}
+
+  /* footer */
+  .foot{margin-top:40px;text-align:center;font-family:"DM Mono";font-size:11.5px;color:var(--ink-faint);line-height:1.7}
+  .foot b{color:var(--coral)}
+  .foot .pill{display:inline-block;background:var(--card);border:1.5px solid var(--line);border-radius:999px;padding:5px 13px;margin-top:8px}
+
+  .feed-only,.inbox-only{}
+</style>
+</head>
+<body>
+
+<!-- ===== TOPBAR ===== -->
+<div class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <div class="logo"></div>
+      <b>Lumen</b>
+      <span class="dirtag">04 · triage feed</span>
+    </div>
+    <div class="tabs">
+      <button class="tab active" id="tab-feed" onclick="setView('feed')"><span class="pip"></span>Triage</button>
+      <button class="tab" id="tab-inbox" onclick="setView('inbox')">Classic inbox</button>
+    </div>
+    <div class="accounts">
+      <div class="acct"><span class="av g">G</span>ahmed@gmail.com</div>
+      <div class="acct"><span class="av o">O</span>a.elhanafy@outlook.com</div>
+      <span class="dot-live" title="On-device AI · live"></span>
+    </div>
+  </div>
+</div>
+
+<div class="shell">
+
+  <!-- ===== NL ASK BAR ===== -->
+  <div class="askwrap">
+    <div class="ask">
+      <div class="ask-input">
+        <div class="ask-spark">✦</div>
+        <div class="ask-q">did the landlord ever reply about the deposit?<span class="caret"></span></div>
+        <div class="ask-kbd">⌘K to ask</div>
+      </div>
+      <div class="ask-ans">
+        <div class="badge">On-device answer</div>
+        <p><b>Yes.</b> Marcus Webb replied today at <b>9:14 AM</b> confirming the <b>$2,400 deposit</b> applies to your first month, pending your confirmation.
+          <a class="cite" href="#thread-1">↳ Lease renewal — deposit question</a>
+        </p>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== FEED VIEW ===== -->
+  <div id="view-feed">
+  <div class="grid">
+
+    <!-- MAIN COLUMN -->
+    <div class="main">
+
+      <!-- DIGEST HERO -->
+      <section class="digest">
+        <div class="topline">
+          <span class="label">✦ Catch me up</span>
+          <span class="date">Tue, Jun 3 · 9:21 AM</span>
+        </div>
+        <h1>Three things actually need you. <em>The rest can wait.</em></h1>
+        <p class="body">
+          Since yesterday 6:00pm — <span class="hl">14 new, 3 need action</span>. Marcus (landlord) replied about the
+          <span class="hl">$2,400 deposit</span>. Invoice #1042 is <span class="hl">3 days overdue ($4,820)</span>. Dana is waiting on your
+          <span class="hl">deck review before Thursday</span>.
+        </p>
+        <div class="stats">
+          <div class="stat"><b>14</b><span>new since 6pm</span></div>
+          <div class="stat hot"><b>3</b><span>need action</span></div>
+          <div class="stat"><b>1</b><span>awaiting reply</span></div>
+          <div class="stat"><b>9</b><span>auto-filed</span></div>
+        </div>
+        <div class="cta">
+          <button class="btn-light">⚡ Triage all 3 →</button>
+          <button class="btn-ghost-l">Read digest aloud</button>
+        </div>
+      </section>
+
+      <!-- ACTION NEEDED GROUP -->
+      <div class="group">
+        <div class="grouphead">
+          <div class="gicon" style="background:var(--coral-soft);color:var(--coral)">⚡</div>
+          <h2>Action needed <span class="ct">3 cards</span></h2>
+          <div class="rule"></div>
+          <div class="why">labeled by on-device AI</div>
+        </div>
+        <div class="cards">
+
+          <!-- Card: Landlord -->
+          <article class="card urgent" id="thread-1">
+            <div class="accent"></div>
+            <div class="head">
+              <div class="sender-av" style="background:linear-gradient(135deg,#ff7a4d,#e8431f)">MW<span class="src g">G</span></div>
+              <div class="meta">
+                <div class="row1">
+                  <span class="from">Marcus Webb</span>
+                  <span class="who">landlord</span>
+                  <span class="time">9:14 AM</span>
+                </div>
+                <div class="subj">Lease renewal — deposit question</div>
+                <div class="labels">
+                  <span class="chip action">Action needed</span>
+                  <span class="chip ai">AI summarized</span>
+                </div>
+              </div>
+            </div>
+            <div class="ai-summary">
+              <span class="tag">TL;DR</span>
+              <div>Marcus confirms the <b>$2,400 deposit</b> applies to your first month — he just needs your written confirmation to finalize the renewal.</div>
+            </div>
+            <div class="quick">
+              <button class="qa coral">↩ Reply “confirmed”</button>
+              <button class="qa">✦ Draft with AI</button>
+              <button class="qa">⏰ Remind me</button>
+            </div>
+          </article>
+
+          <!-- Card: Acme -->
+          <article class="card urgent">
+            <div class="accent"></div>
+            <div class="head">
+              <div class="sender-av" style="background:linear-gradient(135deg,#7b4bd6,#5a2fb0)">AL<span class="src o">O</span></div>
+              <div class="meta">
+                <div class="row1">
+                  <span class="from">legal@acme.com</span>
+                  <span class="who">Acme Legal</span>
+                  <span class="time">Sun</span>
+                </div>
+                <div class="subj">Contract signed — countersignature needed</div>
+                <div class="labels">
+                  <span class="chip action">Action needed</span>
+                  <span class="chip ai">AI summarized</span>
+                </div>
+              </div>
+            </div>
+            <div class="ai-summary">
+              <span class="tag">TL;DR</span>
+              <div>Acme already signed. The deal is blocked on <b>your countersignature</b> — once you sign, the contract is fully executed.</div>
+            </div>
+            <div class="quick">
+              <button class="qa prime">✍ Open to sign</button>
+              <button class="qa">✦ Draft reply</button>
+              <button class="qa">⏰ Remind me</button>
+            </div>
+          </article>
+
+          <!-- Card: Invoice -->
+          <article class="card urgent">
+            <div class="accent"></div>
+            <div class="head">
+              <div class="sender-av" style="background:linear-gradient(135deg,#138b7a,#0c6f60)">NW<span class="src o">O</span></div>
+              <div class="meta">
+                <div class="row1">
+                  <span class="from">billing@northwind.com</span>
+                  <span class="who">Northwind Billing</span>
+                  <span class="time">8:02 AM</span>
+                </div>
+                <div class="subj">Re: Q1 invoice #1042 overdue</div>
+                <div class="labels">
+                  <span class="chip action">Action needed</span>
+                  <span class="chip receipt">Receipt</span>
+                  <span class="chip ai">AI summarized</span>
+                </div>
+              </div>
+            </div>
+            <div class="ai-summary">
+              <span class="tag">TL;DR</span>
+              <div>Payment of <b>$4,820</b> on invoice #1042 is now <b>3 days past due</b>. Late fees may begin to accrue if unpaid this week.</div>
+            </div>
+            <div class="quick">
+              <button class="qa coral">💳 Pay $4,820</button>
+              <button class="qa">✦ Ask accounting</button>
+              <button class="qa">📎 View invoice</button>
+            </div>
+          </article>
+
+        </div>
+      </div>
+
+      <!-- AWAITING REPLY GROUP -->
+      <div class="group">
+        <div class="grouphead">
+          <div class="gicon" style="background:var(--amber-soft);color:#9a6500">⏳</div>
+          <h2>Awaiting your reply <span class="ct">1 card</span></h2>
+          <div class="rule"></div>
+          <div class="why">people waiting on you</div>
+        </div>
+        <div class="cards">
+          <article class="card wait">
+            <div class="accent"></div>
+            <div class="head">
+              <div class="sender-av" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">DC<span class="src g">G</span></div>
+              <div class="meta">
+                <div class="row1">
+                  <span class="from">Dana Cole</span>
+                  <span class="who">design lead</span>
+                  <span class="time">Yesterday</span>
+                </div>
+                <div class="subj">Can you review the deck before Thurs?</div>
+                <div class="labels">
+                  <span class="chip await">Awaiting reply</span>
+                  <span class="chip ai">AI summarized</span>
+                </div>
+              </div>
+            </div>
+            <div class="ai-summary">
+              <span class="tag">TL;DR</span>
+              <div>Dana needs your eyes on the pitch deck <b>before Thursday</b>. You haven’t replied yet — she’s blocked until you do.</div>
+            </div>
+            <div class="quick">
+              <button class="qa prime">📑 Open deck</button>
+              <button class="qa">✦ Reply “on it”</button>
+              <button class="qa">⏰ Snooze to tomorrow AM</button>
+            </div>
+          </article>
+        </div>
+      </div>
+
+      <!-- COLLAPSED GROUPS -->
+      <div class="group">
+        <div class="grouphead">
+          <div class="gicon" style="background:var(--sky-soft);color:#1b62b8">✓</div>
+          <h2>Already handled by Lumen <span class="ct">8 auto-filed</span></h2>
+          <div class="rule"></div>
+          <div class="why">nothing for you to do</div>
+        </div>
+        <div class="cards">
+
+          <!-- FYI -->
+          <details class="collapsed">
+            <summary>
+              <div class="gicon" style="background:var(--sky-soft);color:#1b62b8">ℹ</div>
+              <div>
+                <div class="ctitle">FYI · for your information</div>
+                <div class="csub">No action — sign-in alert, itinerary, welcome, CI</div>
+              </div>
+              <span class="cnt">4</span>
+              <span class="chev">▾</span>
+            </summary>
+            <div class="mini">
+              <div class="mini-row">
+                <div class="mini-av" style="background:#5b6470">G</div>
+                <div><div class="mfrom">no-reply@google.com</div><div class="msubj">Security alert: new sign-in</div></div>
+                <span class="chip fyi mchip">FYI</span><span class="mtime">Mon</span>
+              </div>
+              <div class="mini-row">
+                <div class="mini-av" style="background:#9a1d2e">DL</div>
+                <div><div class="mfrom">Delta</div><div class="msubj">Flight itinerary DL482 — SEA→JFK</div></div>
+                <span class="chip fyi mchip">FYI</span><span class="chip receipt mchip">Receipt</span><span class="mtime">Sun</span>
+              </div>
+              <div class="mini-row">
+                <div class="mini-av" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">PN</div>
+                <div><div class="mfrom">Priya Nair</div><div class="msubj">Welcome to the team 🎉</div></div>
+                <span class="chip fyi mchip">FYI</span><span class="mtime">Sat</span>
+              </div>
+              <div class="mini-row">
+                <div class="mini-av" style="background:#24292f">GH</div>
+                <div><div class="mfrom">GitHub</div><div class="msubj">[lumen] CI passed on #214</div></div>
+                <span class="chip fyi mchip">FYI</span><span class="mtime">Sat</span>
+              </div>
+            </div>
+          </details>
+
+          <!-- Receipts -->
+          <details class="collapsed">
+            <summary>
+              <div class="gicon" style="background:var(--teal-soft);color:#0c6f60">🧾</div>
+              <div>
+                <div class="ctitle">Receipts</div>
+                <div class="csub">Filed for expenses — Figma, Delta</div>
+              </div>
+              <span class="cnt">2</span>
+              <span class="chev">▾</span>
+            </summary>
+            <div class="mini">
+              <div class="mini-row">
+                <div class="mini-av" style="background:#1a1a1a">Fi</div>
+                <div><div class="mfrom">receipts@figma.com</div><div class="msubj">Your Figma receipt — $144.00</div></div>
+                <span class="chip receipt mchip">Receipt</span><span class="mtime">Yesterday</span>
+              </div>
+              <div class="mini-row">
+                <div class="mini-av" style="background:#9a1d2e">DL</div>
+                <div><div class="mfrom">Delta</div><div class="msubj">Flight itinerary DL482 — SEA→JFK</div></div>
+                <span class="chip receipt mchip">Receipt</span><span class="mtime">Sun</span>
+              </div>
+            </div>
+          </details>
+
+          <!-- Newsletters -->
+          <details class="collapsed">
+            <summary>
+              <div class="gicon" style="background:var(--grape-soft);color:#5c33b0">✉</div>
+              <div>
+                <div class="ctitle">Newsletters</div>
+                <div class="csub">Bundled — read when you have a minute</div>
+              </div>
+              <span class="cnt">1</span>
+              <span class="chev">▾</span>
+            </summary>
+            <div class="mini">
+              <div class="mini-row">
+                <div class="mini-av" style="background:linear-gradient(135deg,#7b4bd6,#5a2fb0)">LS</div>
+                <div><div class="mfrom">newsletter@latent.space</div><div class="msubj">Weekly digest: AI engineering</div></div>
+                <span class="chip news mchip">Newsletter</span><span class="mtime">Mon</span>
+              </div>
+            </div>
+          </details>
+
+          <!-- Meeting + Social -->
+          <details class="collapsed">
+            <summary>
+              <div class="gicon" style="background:var(--moss-soft);color:#566f0e">📅</div>
+              <div>
+                <div class="ctitle">Meetings &amp; Social</div>
+                <div class="csub">Standup moved, lunch invite</div>
+              </div>
+              <span class="cnt">2</span>
+              <span class="chev">▾</span>
+            </summary>
+            <div class="mini">
+              <div class="mini-row">
+                <div class="mini-av" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">PN</div>
+                <div><div class="mfrom">Priya Nair</div><div class="msubj">Standup moved to 11:00</div></div>
+                <span class="chip meeting mchip">Meeting</span><span class="mtime">Yesterday</span>
+              </div>
+              <div class="mini-row">
+                <div class="mini-av" style="background:linear-gradient(135deg,#2f7ae5,#1b62b8)">SO</div>
+                <div><div class="mfrom">Sam Ortiz</div><div class="msubj">Lunch Friday?</div></div>
+                <span class="chip social mchip">Social</span><span class="mtime">Mon</span>
+              </div>
+            </div>
+          </details>
+
+        </div>
+      </div>
+
+    </div><!-- /main -->
+
+    <!-- ASIDE -->
+    <aside class="aside">
+
+      <!-- NUDGES -->
+      <div class="panel">
+        <div class="ph">
+          <div class="pic" style="background:var(--coral-soft)">💓</div>
+          <div>
+            <h3>Heartbeat</h3>
+            <div class="sub">3 reminders &amp; nudges</div>
+          </div>
+          <div class="heart"><span class="pulse"></span>LIVE</div>
+        </div>
+        <div class="nudge">
+          <div class="nc"></div>
+          <div class="nbody">
+            <div class="nt">Follow up with Dana if no reply by Thu</div>
+            <div class="nmeta"><span class="due amber">due Thu</span><a class="snooze" href="#">snooze</a></div>
+          </div>
+        </div>
+        <div class="nudge">
+          <div class="nc"></div>
+          <div class="nbody">
+            <div class="nt">Countersign Acme contract</div>
+            <div class="nmeta"><span class="due gray">no date set</span><a class="snooze" href="#">set due</a></div>
+          </div>
+        </div>
+        <div class="nudge">
+          <div class="nc"></div>
+          <div class="nbody">
+            <div class="nt">Invoice #1042 overdue — 3 days</div>
+            <div class="nmeta"><span class="due red">overdue · $4,820</span><a class="snooze" href="#">pay now</a></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ACCOUNTS -->
+      <div class="panel">
+        <div class="ph">
+          <div class="pic" style="background:var(--sky-soft)">📥</div>
+          <div><h3>Accounts</h3><div class="sub">2 connected · unified</div></div>
+        </div>
+        <div class="acctpanel">
+          <div class="acctrow">
+            <span class="av g" style="width:30px;height:30px;font-size:13px">G</span>
+            <div><div class="ae">ahmed@gmail.com</div><div class="as">Gmail · synced 1m ago</div></div>
+            <span class="n">7</span>
+          </div>
+          <div class="acctrow">
+            <span class="av o" style="width:30px;height:30px;font-size:13px">O</span>
+            <div><div class="ae">a.elhanafy@outlook.com</div><div class="as">Outlook · synced 1m ago</div></div>
+            <span class="n">5</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- LABEL LEGEND -->
+      <div class="panel">
+        <div class="ph">
+          <div class="pic" style="background:var(--grape-soft)">⌁</div>
+          <div><h3>AI labels</h3><div class="sub">applied automatically, on every email</div></div>
+        </div>
+        <div class="legend">
+          <span class="ll chip action">Action needed</span>
+          <span class="ll chip await">Awaiting reply</span>
+          <span class="ll chip fyi">FYI</span>
+          <span class="ll chip news">Newsletter</span>
+          <span class="ll chip receipt">Receipt</span>
+          <span class="ll chip meeting">Meeting</span>
+          <span class="ll chip social">Social</span>
+        </div>
+      </div>
+
+      <!-- PRIVACY -->
+      <div class="privacy">
+        <div class="lock">🔒</div>
+        <div>
+          <div class="pt">100% on your Mac</div>
+          <div class="ps">Labels, digests &amp; answers all run on-device. Nothing leaves Lumen.</div>
+        </div>
+      </div>
+
+    </aside>
+  </div>
+  </div><!-- /view-feed -->
+
+  <!-- ===== CLASSIC INBOX VIEW ===== -->
+  <div class="inbox" id="view-inbox">
+    <div class="inbox-head">
+      <h3>Classic inbox</h3>
+      <span class="ih-sub">— unified · all mail, newest first (AI labels still shown)</span>
+    </div>
+    <div class="irow unread"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#ff7a4d,#e8431f)">MW</div><div class="ifrom">Marcus Webb</div><div class="imid"><div class="isubj">Lease renewal — deposit question <span class="pv">— ...the $2,400 deposit will be applied to the first month, but I need to confirm...</span></div></div><div class="ilabels"><span class="chip action">Action needed</span></div><div class="itime">9:14 AM</div></div>
+    <div class="irow unread"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#138b7a,#0c6f60)">NW</div><div class="ifrom">billing@northwind</div><div class="imid"><div class="isubj">Re: Q1 invoice #1042 overdue <span class="pv">— Payment of $4,820 is now 3 days past due.</span></div></div><div class="ilabels"><span class="chip action">Action needed</span><span class="chip receipt">Receipt</span></div><div class="itime">8:02 AM</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">PN</div><div class="ifrom">Priya Nair</div><div class="imid"><div class="isubj">Standup moved to 11:00</div></div><div class="ilabels"><span class="chip meeting">Meeting</span></div><div class="itime">Yesterday</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:#1a1a1a">Fi</div><div class="ifrom">receipts@figma.com</div><div class="imid"><div class="isubj">Your Figma receipt — $144.00</div></div><div class="ilabels"><span class="chip receipt">Receipt</span></div><div class="itime">Yesterday</div></div>
+    <div class="irow unread"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">DC</div><div class="ifrom">Dana Cole</div><div class="imid"><div class="isubj">Can you review the deck before Thurs?</div></div><div class="ilabels"><span class="chip await">Awaiting reply</span></div><div class="itime">Yesterday</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#7b4bd6,#5a2fb0)">LS</div><div class="ifrom">latent.space</div><div class="imid"><div class="isubj">Weekly digest: AI engineering</div></div><div class="ilabels"><span class="chip news">Newsletter</span></div><div class="itime">Mon</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#2f7ae5,#1b62b8)">SO</div><div class="ifrom">Sam Ortiz</div><div class="imid"><div class="isubj">Lunch Friday?</div></div><div class="ilabels"><span class="chip social">Social</span></div><div class="itime">Mon</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:#5b6470">G</div><div class="ifrom">no-reply@google</div><div class="imid"><div class="isubj">Security alert: new sign-in</div></div><div class="ilabels"><span class="chip fyi">FYI</span></div><div class="itime">Mon</div></div>
+    <div class="irow unread"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#7b4bd6,#5a2fb0)">AL</div><div class="ifrom">legal@acme.com</div><div class="imid"><div class="isubj">Contract signed — countersignature needed</div></div><div class="ilabels"><span class="chip action">Action needed</span></div><div class="itime">Sun</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:#9a1d2e">DL</div><div class="ifrom">Delta</div><div class="imid"><div class="isubj">Flight itinerary DL482 — SEA→JFK</div></div><div class="ilabels"><span class="chip fyi">FYI</span><span class="chip receipt">Receipt</span></div><div class="itime">Sun</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:linear-gradient(135deg,#e64a8e,#c2316f)">PN</div><div class="ifrom">Priya Nair</div><div class="imid"><div class="isubj">Welcome to the team 🎉</div></div><div class="ilabels"><span class="chip fyi">FYI</span></div><div class="itime">Sat</div></div>
+    <div class="irow"><span class="udot"></span><div class="iav" style="background:#24292f">GH</div><div class="ifrom">GitHub</div><div class="imid"><div class="isubj">[lumen] CI passed on #214</div></div><div class="ilabels"><span class="chip fyi">FYI</span></div><div class="itime">Sat</div></div>
+  </div>
+
+  <!-- FOOTER -->
+  <div class="foot">
+    <div><b>Lumen</b> — direction 04 “triage feed” · digest-first home where AI groups mail by <i>intent</i>, not folders.</div>
+    <div class="pill">Local-first · on-device AI · catch-me-up digest + intent cards + heartbeat nudges + cited NL ask</div>
+  </div>
+
+</div>
+
+<script>
+  function setView(v){
+    document.getElementById('view-feed').style.display  = v==='feed'  ? '' : 'none';
+    document.getElementById('view-inbox').style.display = v==='inbox' ? 'block' : 'none';
+    document.getElementById('tab-feed').classList.toggle('active', v==='feed');
+    document.getElementById('tab-inbox').classList.toggle('active', v==='inbox');
+    window.scrollTo({top:0,behavior:'smooth'});
+  }
+  // nudge check toggle
+  document.querySelectorAll('.nc').forEach(function(c){
+    c.addEventListener('click',function(){
+      const on = this.style.background === 'var(--coral)' || this.dataset.on==='1';
+      if(on){ this.dataset.on='0'; this.style.background=''; this.innerHTML=''; this.parentElement.parentElement.style.opacity=''; }
+      else { this.dataset.on='1'; this.style.background='var(--coral)'; this.style.borderColor='var(--coral)';
+             this.style.color='#fff'; this.style.display='grid'; this.style.placeItems='center'; this.style.fontSize='9px'; this.innerHTML='✓';
+             this.parentElement.parentElement.style.opacity='.5'; }
+    });
+  });
+  // ⌘K focuses the ask bar (visual only)
+  document.addEventListener('keydown',function(e){
+    if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){ e.preventDefault();
+      const a=document.querySelector('.ask'); a.scrollIntoView({behavior:'smooth',block:'center'});
+      a.style.boxShadow='0 0 0 3px var(--grape-soft), var(--shadow-lift)';
+      setTimeout(()=>a.style.boxShadow='',900);
+    }
+  });
+</script>
+</body>
+</html>

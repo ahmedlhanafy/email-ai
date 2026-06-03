@@ -1,0 +1,132 @@
+import type {
+  AccountId,
+  MessageId,
+  ThreadId,
+  LabelId,
+  ProviderMessageId
+} from './ids'
+
+export type ProviderKind = 'mock-google' | 'mock-microsoft' | 'google' | 'microsoft'
+export type ProviderFamily = 'google' | 'microsoft'
+
+export function familyOf(kind: ProviderKind): ProviderFamily {
+  return kind === 'google' || kind === 'mock-google' ? 'google' : 'microsoft'
+}
+
+export function isMock(kind: ProviderKind): boolean {
+  return kind === 'mock-google' || kind === 'mock-microsoft'
+}
+
+export interface EmailAddress {
+  name?: string
+  email: string
+}
+
+export interface Account {
+  id: AccountId
+  kind: ProviderKind
+  family: ProviderFamily
+  email: string
+  displayName: string
+  /** All addresses that count as "me" for this account (send-as / aliases). */
+  aliases: string[]
+  createdAt: number
+}
+
+export type LabelKind = 'system' | 'user' | 'folder' | 'category'
+export type LabelSource = 'provider' | 'ai' | 'manual'
+
+export type WellKnown =
+  | 'inbox'
+  | 'sent'
+  | 'drafts'
+  | 'archive'
+  | 'trash'
+  | 'spam'
+  | 'starred'
+  | 'important'
+
+export interface Label {
+  id: LabelId
+  /** null = app-global label (e.g. AI categories shared across accounts). */
+  accountId: AccountId | null
+  name: string
+  kind: LabelKind
+  color: string | null
+  wellKnown: WellKnown | null
+}
+
+export interface MessageLabel {
+  labelId: LabelId
+  name: string
+  source: LabelSource
+  /** AI confidence 0..1 when source = 'ai'. */
+  confidence: number | null
+  color: string | null
+}
+
+export interface Attachment {
+  id: string
+  filename: string
+  mimeType: string
+  size: number
+}
+
+export interface Message {
+  id: MessageId
+  accountId: AccountId
+  threadId: ThreadId
+  providerId: ProviderMessageId
+  internetMessageId: string | null
+  from: EmailAddress
+  to: EmailAddress[]
+  cc: EmailAddress[]
+  subject: string
+  snippet: string
+  bodyText: string
+  bodyHtml: string | null
+  /** epoch milliseconds */
+  date: number
+  isRead: boolean
+  isStarred: boolean
+  /** primary placement (well-known folder name or provider folder label) */
+  folder: string
+  labels: MessageLabel[]
+  attachments: Attachment[]
+  hasEmbedding: boolean
+}
+
+export interface Thread {
+  id: ThreadId
+  accountId: AccountId
+  subject: string
+  participants: EmailAddress[]
+  lastDate: number
+  messageCount: number
+  unreadCount: number
+  snippet: string
+  labels: MessageLabel[]
+}
+
+/** AI auto-label taxonomy (system categories). Each maps to a Label with kind='system'. */
+export const AI_LABELS = [
+  'Action needed',
+  'Awaiting reply',
+  'FYI',
+  'Newsletter',
+  'Receipt',
+  'Meeting',
+  'Social'
+] as const
+
+export type AiLabelName = (typeof AI_LABELS)[number]
+
+export const AI_LABEL_COLORS: Record<AiLabelName, string> = {
+  'Action needed': '#e5484d',
+  'Awaiting reply': '#f5a623',
+  FYI: '#6e7681',
+  Newsletter: '#a371f7',
+  Receipt: '#3fb950',
+  Meeting: '#4a9eff',
+  Social: '#db61a2'
+}

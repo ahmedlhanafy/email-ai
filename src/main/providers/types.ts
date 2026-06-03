@@ -1,0 +1,106 @@
+import type { AccountId, ProviderMessageId, ProviderThreadId } from '@shared/domain/ids'
+import type { Attachment, EmailAddress, ProviderKind } from '@shared/domain/model'
+
+/**
+ * Opaque, branded delta anchor. Gmail's historyId and Graph's deltaLink both serialize into this.
+ * Nobody outside a provider parses it.
+ */
+export type ProviderCursor = string & { readonly __brand: 'ProviderCursor' }
+export const asCursor = (s: string): ProviderCursor => s as ProviderCursor
+
+export interface ProviderAccountProfile {
+  email: string
+  displayName: string
+  /** all addresses that count as "me" (send-as / aliases) */
+  aliases: string[]
+}
+
+/**
+ * Provider-native message shape produced by an adapter. NOTE: ids here are provider-native
+ * (providerId / providerThreadId), never canonical. The sync engine maps these to canonical
+ * ULIDs at the storage boundary.
+ */
+export interface NormalizedMessage {
+  providerId: ProviderMessageId
+  providerThreadId: ProviderThreadId
+  internetMessageId: string | null
+  from: EmailAddress
+  to: EmailAddress[]
+  cc: EmailAddress[]
+  subject: string
+  snippet: string
+  bodyText: string
+  bodyHtml: string | null
+  date: number
+  isRead: boolean
+  isStarred: boolean
+  /** primary placement: a well-known folder name, or a provider folder/label name */
+  folder: string
+  /** provider-native label names (Gmail labels / Graph categories) */
+  labels: string[]
+  attachments: Attachment[]
+}
+
+export interface BackfillPage {
+  messages: NormalizedMessage[]
+  nextPageToken: string | null
+  /**
+   * Delta anchor captured at the START of backfill, returned on the final page so the sync engine
+   * can persist it once backfill completes and switch to incremental.
+   */
+  cursor: ProviderCursor | null
+}
+
+export type ChangeKind = 'upsert' | 'delete'
+
+export interface ProviderChange {
+  kind: ChangeKind
+  message?: NormalizedMessage
+  providerId?: ProviderMessageId
+}
+
+export interface ChangesResult {
+  changes: ProviderChange[]
+  cursor: ProviderCursor
+  /** cursor expired/invalid → caller must drop cursor and re-backfill */
+  resyncRequired?: boolean
+}
+
+export interface SendInput {
+  to: EmailAddress[]
+  cc?: EmailAddress[]
+  subject: string
+  bodyText: string
+  /** when replying, the provider thread to attach to */
+  inReplyToThreadId?: ProviderThreadId
+}
+
+/**
+ * The single interface mock + real adapters implement. The sync engine and write-back path touch
+ * ONLY this interface and the factory. Push is signal-only; changesSince() is always source of truth.
+ */
+export interface MailProvider {
+  readonly kind: ProviderKind
+  readonly accountId: AccountId
+
+  /** Resolve account identity (email, aliases). Cheap; called at connect time. */
+  connect(): Promise<ProviderAccountProfile>
+
+  /** Paginated initial backfill (newest-first). */
+  backfill(pageToken: string | null): Promise<BackfillPage>
+
+  /** Incremental changes since an opaque cursor. */
+  changesSince(cursor: ProviderCursor): Promise<ChangesResult>
+
+  /** Subscribe to push signals (signal-only). Returns an unsubscribe fn. */
+  watch(onSignal: () => void): () => void
+
+  // ---- write-back ----
+  setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void>
+  modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void>
+  move(providerId: ProviderMessageId, folder: string): Promise<void>
+  send(input: SendInput): Promise<void>
+
+  /** Release timers / connections. */
+  dispose(): void
+}

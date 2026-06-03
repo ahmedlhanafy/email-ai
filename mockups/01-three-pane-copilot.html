@@ -1,0 +1,791 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lumen — Three-Pane Copilot</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,300..700;1,9..144,400..600&family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=Archivo:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+  :root{
+    --paper:#f6f1e7;        /* warm cream background */
+    --paper-2:#fbf7ef;      /* lighter panel */
+    --paper-3:#efe8da;      /* sunken */
+    --ink:#221d18;          /* near-black ink */
+    --ink-2:#4a4339;        /* secondary */
+    --ink-3:#857c6e;        /* muted */
+    --line:#e2d9c8;         /* hairline */
+    --line-2:#d3c8b4;
+    --accent:#9a3b1f;       /* single restrained accent — burnt sienna */
+    --accent-soft:#f0e2d8;
+    --white:#fffdf9;
+
+    /* label colors */
+    --l-action:#b23a23;
+    --l-action-bg:#f6e0d6;
+    --l-await:#9a6b14;
+    --l-await-bg:#f3e6c8;
+    --l-fyi:#5a6b52;
+    --l-fyi-bg:#e6eadb;
+    --l-news:#5f5a86;
+    --l-news-bg:#e7e4f1;
+    --l-receipt:#3d6f72;
+    --l-receipt-bg:#dceaea;
+    --l-meeting:#2f5d8a;
+    --l-meeting-bg:#dde8f2;
+    --l-social:#9a3b6a;
+    --l-social-bg:#f3dfe8;
+
+    --shadow:0 1px 2px rgba(60,45,25,.05), 0 8px 28px rgba(60,45,25,.06);
+    --radius:14px;
+  }
+
+  *{box-sizing:border-box}
+  html,body{height:100%}
+  body{
+    margin:0;
+    background:
+      radial-gradient(1200px 600px at 80% -10%, #fbf6ec 0%, transparent 60%),
+      var(--paper);
+    color:var(--ink);
+    font-family:"Archivo", sans-serif;
+    -webkit-font-smoothing:antialiased;
+    font-feature-settings:"ss01" on;
+  }
+  ::selection{background:var(--accent-soft);color:var(--accent)}
+
+  /* ---------- top caption bar ---------- */
+  .caption{
+    display:flex;align-items:baseline;gap:14px;
+    padding:9px 22px;
+    border-bottom:1px solid var(--line);
+    background:rgba(251,247,239,.7);
+    backdrop-filter:blur(6px);
+    font-size:12px;color:var(--ink-3);
+    letter-spacing:.02em;
+  }
+  .caption b{
+    font-family:"Fraunces",serif;font-weight:600;color:var(--ink);
+    font-size:13px;letter-spacing:0;
+  }
+  .caption .dirtag{
+    font-family:"Archivo";font-weight:600;color:var(--accent);
+    text-transform:uppercase;letter-spacing:.12em;font-size:10px;
+    border:1px solid var(--line-2);padding:2px 8px;border-radius:20px;
+    background:var(--paper-2);
+  }
+  .caption .idea{margin-left:auto;font-style:italic;font-family:"Newsreader",serif;font-size:13px}
+
+  /* ---------- app grid ---------- */
+  .app{
+    display:grid;
+    grid-template-columns:248px minmax(380px,1.05fr) minmax(440px,1.25fr) 312px;
+    height:calc(100vh - 39px);
+    min-height:680px;
+  }
+  .pane{overflow:hidden;display:flex;flex-direction:column;min-height:0}
+  .pane.scroll{overflow-y:auto}
+  .pane::-webkit-scrollbar{width:9px}
+  .pane::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:20px;border:3px solid transparent;background-clip:padding-box}
+  .pane::-webkit-scrollbar-track{background:transparent}
+
+  /* ================= LEFT RAIL ================= */
+  .rail{
+    border-right:1px solid var(--line);
+    padding:20px 16px 24px;
+    background:linear-gradient(180deg,var(--paper-2),var(--paper));
+  }
+  .brand{display:flex;align-items:center;gap:11px;padding:0 6px 18px}
+  .brand .mark{
+    width:34px;height:34px;border-radius:10px;flex:none;
+    background:radial-gradient(circle at 32% 28%, #f7d9a3 0%, var(--accent) 70%);
+    display:grid;place-items:center;
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.4), 0 4px 10px rgba(154,59,31,.25);
+  }
+  .brand .mark::after{content:"";width:11px;height:11px;border-radius:50%;background:var(--white);opacity:.92;box-shadow:0 0 12px 3px rgba(255,250,240,.9)}
+  .brand .name{font-family:"Fraunces",serif;font-weight:600;font-size:21px;letter-spacing:.01em}
+  .brand .name span{color:var(--accent)}
+  .brand .sub{font-size:9.5px;color:var(--ink-3);letter-spacing:.16em;text-transform:uppercase;margin-top:1px}
+
+  .compose{
+    display:flex;align-items:center;justify-content:center;gap:8px;
+    width:100%;margin:2px 0 18px;padding:11px;
+    background:var(--ink);color:var(--paper);
+    border:none;border-radius:11px;cursor:pointer;
+    font-family:"Archivo";font-weight:600;font-size:13px;letter-spacing:.01em;
+    box-shadow:var(--shadow);transition:transform .12s ease, background .2s;
+  }
+  .compose:hover{transform:translateY(-1px);background:#332b22}
+  .compose svg{width:15px;height:15px}
+
+  .rail-label{
+    font-size:10px;letter-spacing:.16em;text-transform:uppercase;
+    color:var(--ink-3);font-weight:600;margin:18px 8px 8px;
+    display:flex;align-items:center;gap:8px;
+  }
+  .rail-label::after{content:"";height:1px;flex:1;background:var(--line)}
+
+  .acct{
+    display:flex;align-items:center;gap:10px;padding:8px 9px;border-radius:9px;cursor:pointer;
+    transition:background .15s;
+  }
+  .acct:hover{background:var(--paper-3)}
+  .acct .dot{width:9px;height:9px;border-radius:50%;flex:none}
+  .acct .dot.g{background:#c9512c}
+  .acct .dot.o{background:#2f5d8a}
+  .acct .who{font-size:12.5px;color:var(--ink-2);font-weight:500;flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .acct .ct{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+  .nav a{
+    display:flex;align-items:center;gap:10px;padding:7px 9px;border-radius:9px;
+    color:var(--ink-2);text-decoration:none;font-size:13px;font-weight:500;cursor:pointer;
+    transition:background .15s,color .15s;
+  }
+  .nav a .ct{margin-left:auto;font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+  .nav a.active{background:var(--accent-soft);color:var(--accent)}
+  .nav a.active .ct{color:var(--accent)}
+  .nav a:not(.active):hover{background:var(--paper-3)}
+  .nav a svg{width:15px;height:15px;opacity:.8}
+
+  .lblrow{
+    display:flex;align-items:center;gap:9px;padding:6px 9px;border-radius:9px;cursor:pointer;
+    transition:background .15s;
+  }
+  .lblrow:hover{background:var(--paper-3)}
+  .lblrow .sw{width:9px;height:9px;border-radius:3px;flex:none}
+  .lblrow .nm{font-size:12.5px;color:var(--ink-2);flex:1}
+  .lblrow .ct{font-size:11px;color:var(--ink-3);font-variant-numeric:tabular-nums}
+
+  /* reminders in rail */
+  .reminders{margin-top:6px;border:1px solid var(--line);border-radius:12px;background:var(--paper-2);overflow:hidden}
+  .reminders .rhead{
+    display:flex;align-items:center;gap:7px;padding:9px 12px;
+    font-size:10px;letter-spacing:.14em;text-transform:uppercase;color:var(--accent);font-weight:700;
+    border-bottom:1px solid var(--line);background:linear-gradient(180deg,var(--accent-soft),transparent);
+  }
+  .reminders .rhead .pulse{width:7px;height:7px;border-radius:50%;background:var(--accent);position:relative}
+  .reminders .rhead .pulse::after{content:"";position:absolute;inset:-4px;border-radius:50%;border:1px solid var(--accent);opacity:.5;animation:ping 2.4s ease-out infinite}
+  @keyframes ping{0%{transform:scale(.7);opacity:.6}100%{transform:scale(2);opacity:0}}
+  .reminders ul{list-style:none;margin:0;padding:4px}
+  .reminders li{display:flex;gap:8px;padding:7px 8px;border-radius:8px;cursor:pointer;transition:background .15s}
+  .reminders li:hover{background:var(--paper-3)}
+  .reminders li .tick{width:13px;height:13px;border:1.5px solid var(--line-2);border-radius:4px;flex:none;margin-top:2px}
+  .reminders li:hover .tick{border-color:var(--accent)}
+  .reminders li .txt{font-size:12px;line-height:1.35;color:var(--ink-2)}
+  .reminders li .due{display:block;font-size:10px;color:var(--accent);margin-top:2px;font-weight:600}
+
+  /* ================= CENTER LIST ================= */
+  .list{border-right:1px solid var(--line);background:var(--paper)}
+  .list-head{
+    padding:17px 22px 12px;border-bottom:1px solid var(--line);
+    background:var(--paper);position:sticky;top:0;z-index:5;
+  }
+  .list-head .h-top{display:flex;align-items:center;justify-content:space-between}
+  .list-head h1{font-family:"Fraunces",serif;font-weight:500;font-size:25px;margin:0;letter-spacing:.005em}
+  .list-head .h-meta{font-size:12px;color:var(--ink-3);margin-top:2px}
+  .seg{display:flex;gap:2px;background:var(--paper-3);border-radius:9px;padding:3px}
+  .seg button{
+    border:none;background:transparent;font-family:"Archivo";font-weight:600;font-size:11.5px;
+    color:var(--ink-3);padding:5px 11px;border-radius:7px;cursor:pointer;transition:all .15s;
+  }
+  .seg button.on{background:var(--white);color:var(--ink);box-shadow:0 1px 2px rgba(60,45,25,.1)}
+
+  /* catch me up banner */
+  .catchup{
+    margin:14px 18px 4px;border:1px solid var(--line-2);border-radius:var(--radius);
+    background:linear-gradient(150deg,#fff8ec, #f4ead7);
+    box-shadow:var(--shadow);overflow:hidden;position:relative;
+  }
+  .catchup::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3px;background:var(--accent)}
+  .catchup .cu-head{display:flex;align-items:center;gap:9px;padding:12px 14px 4px}
+  .catchup .cu-ico{
+    width:24px;height:24px;border-radius:7px;flex:none;display:grid;place-items:center;
+    background:var(--accent);color:#fff;
+  }
+  .catchup .cu-ico svg{width:14px;height:14px}
+  .catchup .cu-title{font-family:"Fraunces",serif;font-weight:600;font-size:15px}
+  .catchup .cu-title small{font-family:"Archivo";font-weight:500;font-size:10px;color:var(--ink-3);letter-spacing:.1em;text-transform:uppercase;margin-left:6px}
+  .catchup .cu-x{
+    margin-left:auto;border:none;background:transparent;color:var(--ink-3);cursor:pointer;
+    width:24px;height:24px;border-radius:6px;display:grid;place-items:center;font-size:15px;line-height:0;
+  }
+  .catchup .cu-x:hover{background:rgba(154,59,31,.12);color:var(--accent)}
+  .catchup .cu-body{font-family:"Newsreader",serif;font-size:14.5px;line-height:1.55;color:var(--ink-2);padding:2px 16px 12px 47px}
+  .catchup .cu-body b{color:var(--ink);font-weight:600}
+  .catchup .cu-body .num{color:var(--accent);font-weight:600;font-style:normal;font-family:"Archivo";font-size:13px}
+  .catchup .cu-foot{display:flex;gap:8px;padding:0 16px 13px 47px}
+  .cu-btn{font-family:"Archivo";font-weight:600;font-size:11.5px;border-radius:8px;padding:6px 12px;cursor:pointer;border:1px solid var(--line-2);background:var(--paper-2);color:var(--ink-2);transition:all .15s}
+  .cu-btn.prime{background:var(--ink);color:var(--paper);border-color:var(--ink)}
+  .cu-btn:hover{transform:translateY(-1px)}
+
+  /* message rows */
+  .rows{padding:6px 10px 24px}
+  .row{
+    display:grid;grid-template-columns:auto 1fr auto;gap:0 12px;
+    padding:13px 12px;border-radius:11px;cursor:pointer;position:relative;
+    transition:background .14s;
+  }
+  .row + .row{border-top:1px solid var(--line)}
+  .row:hover{background:var(--paper-2)}
+  .row.sel{background:var(--white);box-shadow:var(--shadow);border-top-color:transparent}
+  .row.sel + .row{border-top-color:transparent}
+  .row.sel::before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:3px;border-radius:3px;background:var(--accent)}
+  .row.unread .subj{font-weight:600;color:var(--ink)}
+  .row.unread::after{content:"";position:absolute;left:5px;top:50%;width:6px;height:6px;border-radius:50%;background:var(--accent);transform:translateY(-50%)}
+
+  .avatar{
+    grid-row:1/3;width:38px;height:38px;border-radius:10px;flex:none;
+    display:grid;place-items:center;font-family:"Fraunces",serif;font-weight:600;font-size:15px;color:var(--white);
+    position:relative;align-self:start;margin-top:1px;
+  }
+  .avatar .accdot{position:absolute;bottom:-2px;right:-2px;width:11px;height:11px;border-radius:50%;border:2px solid var(--paper)}
+  .row.sel .avatar .accdot{border-color:var(--white)}
+  .accdot.g{background:#c9512c}
+  .accdot.o{background:#2f5d8a}
+
+  .r-main{min-width:0}
+  .r-top{display:flex;align-items:baseline;gap:8px;margin-bottom:2px}
+  .sender{font-size:13.5px;font-weight:600;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .subj{font-size:13px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;display:block;margin-bottom:5px}
+  .preview{font-family:"Newsreader",serif;font-size:13px;color:var(--ink-3);line-height:1.4;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-style:italic}
+  .chips{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
+  .chip{
+    font-size:10px;font-weight:600;letter-spacing:.02em;padding:2.5px 8px;border-radius:20px;
+    display:inline-flex;align-items:center;gap:4px;white-space:nowrap;line-height:1.4;
+  }
+  .chip::before{content:"";width:5px;height:5px;border-radius:50%;background:currentColor;opacity:.85}
+  .chip.action{color:var(--l-action);background:var(--l-action-bg)}
+  .chip.await{color:var(--l-await);background:var(--l-await-bg)}
+  .chip.fyi{color:var(--l-fyi);background:var(--l-fyi-bg)}
+  .chip.news{color:var(--l-news);background:var(--l-news-bg)}
+  .chip.receipt{color:var(--l-receipt);background:var(--l-receipt-bg)}
+  .chip.meeting{color:var(--l-meeting);background:var(--l-meeting-bg)}
+  .chip.social{color:var(--l-social);background:var(--l-social-bg)}
+  .chip .ai{font-size:8px;opacity:.6;font-weight:700}
+
+  .r-side{display:flex;flex-direction:column;align-items:flex-end;gap:6px;grid-row:1/3}
+  .time{font-size:11px;color:var(--ink-3);white-space:nowrap;font-variant-numeric:tabular-nums}
+
+  /* ================= READING PANE ================= */
+  .read{background:var(--paper-2)}
+  .read-head{padding:20px 30px 16px;border-bottom:1px solid var(--line)}
+  .read-tools{display:flex;align-items:center;gap:6px;margin-bottom:16px}
+  .tool{
+    width:32px;height:32px;border-radius:9px;border:1px solid var(--line);background:var(--paper);
+    display:grid;place-items:center;cursor:pointer;color:var(--ink-2);transition:all .15s;
+  }
+  .tool:hover{background:var(--white);color:var(--accent);border-color:var(--line-2)}
+  .tool svg{width:16px;height:16px}
+  .read-tools .spacer{flex:1}
+  .read-tools .acct-tag{
+    font-size:11px;color:var(--ink-3);display:flex;align-items:center;gap:6px;
+    border:1px solid var(--line);border-radius:20px;padding:4px 11px;background:var(--paper);
+  }
+  .read-tools .acct-tag .dot{width:7px;height:7px;border-radius:50%;background:#c9512c}
+
+  .read-head h2{font-family:"Fraunces",serif;font-weight:500;font-size:27px;line-height:1.18;margin:0 0 12px;letter-spacing:.003em}
+  .read-chips{display:flex;gap:6px;flex-wrap:wrap}
+
+  .thread{padding:14px 30px 30px;overflow-y:auto}
+  .thread::-webkit-scrollbar{width:9px}
+  .thread::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:20px;border:3px solid transparent;background-clip:padding-box}
+
+  .msg{padding:16px 0;border-bottom:1px solid var(--line)}
+  .msg:last-child{border-bottom:none}
+  .msg-head{display:flex;align-items:center;gap:11px;margin-bottom:11px}
+  .msg-head .av{width:36px;height:36px;border-radius:50%;display:grid;place-items:center;font-family:"Fraunces",serif;font-weight:600;font-size:14px;color:#fff;flex:none}
+  .msg-head .mh-name{font-size:13.5px;font-weight:600;color:var(--ink)}
+  .msg-head .mh-mail{font-size:11.5px;color:var(--ink-3)}
+  .msg-head .mh-time{margin-left:auto;font-size:11px;color:var(--ink-3)}
+  .msg-body{font-family:"Newsreader",serif;font-size:15.5px;line-height:1.68;color:var(--ink-2)}
+  .msg-body p{margin:0 0 12px}
+  .msg-body .sig{color:var(--ink-3);font-style:italic}
+  .msg.reply{position:relative;padding-left:16px}
+  .msg.reply::before{content:"";position:absolute;left:0;top:18px;bottom:18px;width:2px;background:var(--accent-soft);border-radius:2px}
+  .replytag{display:inline-flex;align-items:center;gap:5px;font-family:"Archivo";font-size:10px;font-weight:600;letter-spacing:.08em;text-transform:uppercase;color:var(--accent);background:var(--accent-soft);padding:2px 8px;border-radius:20px;margin-bottom:8px}
+
+  .quote{border-left:2px solid var(--line-2);padding-left:14px;color:var(--ink-3);font-size:14px;font-style:italic;margin:4px 0 0}
+
+  /* ================= COPILOT ================= */
+  .copilot{
+    border-left:1px solid var(--line);
+    background:linear-gradient(180deg,#fbf7ef,#f3ecdd);
+    display:flex;flex-direction:column;
+  }
+  .co-head{padding:16px 18px 13px;border-bottom:1px solid var(--line)}
+  .co-brand{display:flex;align-items:center;gap:9px}
+  .co-brand .spark{
+    width:26px;height:26px;border-radius:8px;flex:none;display:grid;place-items:center;color:#fff;
+    background:radial-gradient(circle at 32% 28%, #f7d9a3 0%, var(--accent) 75%);
+    box-shadow:inset 0 0 0 1px rgba(255,255,255,.35);
+  }
+  .co-brand .spark svg{width:15px;height:15px}
+  .co-brand .ttl{font-family:"Fraunces",serif;font-weight:600;font-size:15px}
+  .co-brand .ttl small{display:block;font-family:"Archivo";font-weight:500;font-size:9px;letter-spacing:.14em;text-transform:uppercase;color:var(--ink-3);margin-top:1px}
+  .co-ondevice{
+    margin-left:auto;font-size:9px;font-weight:700;letter-spacing:.08em;text-transform:uppercase;
+    color:var(--l-fyi);background:var(--l-fyi-bg);padding:3px 8px;border-radius:20px;display:flex;align-items:center;gap:4px;
+  }
+  .co-ondevice .lk{width:9px;height:9px}
+
+  .co-scroll{flex:1;overflow-y:auto;padding:14px 16px 8px}
+  .co-scroll::-webkit-scrollbar{width:7px}
+  .co-scroll::-webkit-scrollbar-thumb{background:var(--line-2);border-radius:20px;border:2px solid transparent;background-clip:padding-box}
+
+  .co-sec{margin-bottom:16px}
+  .co-sec .lab{font-size:9.5px;letter-spacing:.15em;text-transform:uppercase;color:var(--ink-3);font-weight:700;margin-bottom:8px;display:flex;align-items:center;gap:6px}
+  .co-sec .lab svg{width:12px;height:12px;color:var(--accent)}
+
+  .co-card{background:var(--white);border:1px solid var(--line);border-radius:12px;padding:13px 14px;box-shadow:0 1px 2px rgba(60,45,25,.04)}
+  .co-summary{font-family:"Newsreader",serif;font-size:13.5px;line-height:1.6;color:var(--ink-2)}
+  .co-summary b{color:var(--ink);font-weight:600}
+  .co-summary .hl{background:linear-gradient(transparent 60%, var(--accent-soft) 60%);font-style:normal}
+
+  .sug-chip{
+    display:inline-flex;align-items:center;gap:5px;font-size:11px;font-weight:600;
+    border:1px dashed var(--line-2);background:var(--paper-2);color:var(--ink-2);
+    padding:4px 9px;border-radius:20px;cursor:pointer;transition:all .15s;
+  }
+  .sug-chip:hover{border-style:solid;border-color:var(--accent);color:var(--accent);background:var(--white)}
+  .sug-chip .plus{color:var(--accent);font-weight:700}
+  .sug-chip.added{border-style:solid;background:var(--l-action-bg);color:var(--l-action);border-color:transparent}
+  .sug-chip.added .plus{display:none}
+  .sug-row{display:flex;gap:6px;flex-wrap:wrap}
+
+  .reply-draft{font-family:"Newsreader",serif;font-size:13.5px;line-height:1.55;color:var(--ink-2);font-style:italic}
+  .reply-acts{display:flex;gap:7px;margin-top:11px}
+  .reply-btn{flex:1;font-family:"Archivo";font-weight:600;font-size:11.5px;border-radius:9px;padding:8px;cursor:pointer;border:1px solid var(--line-2);background:var(--paper-2);color:var(--ink-2);transition:all .15s}
+  .reply-btn.prime{background:var(--accent);color:#fff;border-color:var(--accent)}
+  .reply-btn.prime:hover{background:#82301a}
+  .reply-btn:not(.prime):hover{background:var(--white)}
+
+  /* ask box */
+  .ask{border-top:1px solid var(--line);padding:12px 16px 16px;background:var(--paper-2)}
+  .ask-result{
+    background:var(--white);border:1px solid var(--line);border-radius:12px;padding:12px 13px;margin-bottom:10px;
+    box-shadow:var(--shadow);position:relative;
+  }
+  .ask-q{display:flex;gap:8px;align-items:flex-start;margin-bottom:9px;padding-bottom:9px;border-bottom:1px dashed var(--line)}
+  .ask-q .qi{font-size:10px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--ink-3);flex:none;margin-top:2px}
+  .ask-q .qt{font-family:"Newsreader",serif;font-style:italic;font-size:13.5px;color:var(--ink);line-height:1.4}
+  .ask-a{display:flex;gap:8px;align-items:flex-start}
+  .ask-a .ai-badge{
+    width:20px;height:20px;border-radius:6px;flex:none;display:grid;place-items:center;color:#fff;margin-top:1px;
+    background:radial-gradient(circle at 32% 28%, #f7d9a3 0%, var(--accent) 75%);
+  }
+  .ask-a .ai-badge svg{width:12px;height:12px}
+  .ask-a .at{font-family:"Newsreader",serif;font-size:13.5px;line-height:1.55;color:var(--ink-2)}
+  .ask-a .at b{color:var(--ink);font-weight:600;font-style:normal;font-family:"Archivo";font-size:12.5px}
+  .cite{
+    display:inline-flex;align-items:center;gap:5px;margin-top:9px;
+    font-family:"Archivo";font-size:10.5px;font-weight:600;color:var(--accent);
+    background:var(--accent-soft);border:1px solid #e6c9bb;padding:3px 9px;border-radius:7px;cursor:pointer;
+    transition:all .15s;
+  }
+  .cite:hover{background:#e9d3c8}
+  .cite svg{width:11px;height:11px}
+
+  .ask-input{display:flex;align-items:center;gap:9px;background:var(--white);border:1px solid var(--line-2);border-radius:11px;padding:10px 12px;box-shadow:0 1px 2px rgba(60,45,25,.04);transition:border-color .15s, box-shadow .15s}
+  .ask-input:focus-within{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+  .ask-input svg{width:16px;height:16px;color:var(--accent);flex:none}
+  .ask-input input{border:none;background:transparent;outline:none;font-family:"Newsreader",serif;font-style:italic;font-size:13.5px;color:var(--ink);width:100%}
+  .ask-input input::placeholder{color:var(--ink-3)}
+  .ask-input .send{width:26px;height:26px;border-radius:7px;border:none;background:var(--ink);color:var(--paper);display:grid;place-items:center;cursor:pointer;flex:none}
+  .ask-input .send svg{width:13px;height:13px;color:var(--paper)}
+  .ask-hint{font-size:10px;color:var(--ink-3);margin-top:7px;text-align:center;letter-spacing:.02em}
+
+  /* footer caption */
+  .footnote{position:fixed;bottom:0;left:0;right:0;display:none}
+
+  @media(max-width:1180px){
+    .app{grid-template-columns:230px 1fr 360px}
+    .read{display:none}
+  }
+</style>
+</head>
+<body>
+
+  <div class="caption">
+    <b>Lumen</b>
+    <span class="dirtag">01 · Three-Pane Copilot</span>
+    <span>Local-first, on-device AI email · Gmail + Outlook</span>
+    <span class="idea">Core idea: a calm reading desk with an ever-present AI copilot that summarizes, labels, drafts &amp; answers — all on device.</span>
+  </div>
+
+  <div class="app">
+
+    <!-- ============ LEFT RAIL ============ -->
+    <aside class="rail pane scroll">
+      <div class="brand">
+        <div class="mark"></div>
+        <div>
+          <div class="name">Lume<span>n</span></div>
+          <div class="sub">On-device mail</div>
+        </div>
+      </div>
+
+      <button class="compose">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 5v14M5 12h14"/></svg>
+        Compose
+      </button>
+
+      <div class="nav">
+        <a class="active"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 7l9 6 9-6"/><rect x="3" y="5" width="18" height="14" rx="2"/></svg> Inbox <span class="ct">14</span></a>
+        <a><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z"/></svg> Sent</a>
+        <a><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3 6h18M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/></svg> Archive</a>
+      </div>
+
+      <div class="rail-label">Accounts</div>
+      <div class="acct"><span class="dot g"></span><span class="who">ahmed@gmail.com</span><span class="ct">9</span></div>
+      <div class="acct"><span class="dot o"></span><span class="who">a.elhanafy@outlook.com</span><span class="ct">5</span></div>
+
+      <div class="rail-label">AI Labels</div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-action)"></span><span class="nm">Action needed</span><span class="ct">3</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-await)"></span><span class="nm">Awaiting reply</span><span class="ct">1</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-meeting)"></span><span class="nm">Meeting</span><span class="ct">1</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-receipt)"></span><span class="nm">Receipt</span><span class="ct">3</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-news)"></span><span class="nm">Newsletter</span><span class="ct">1</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-social)"></span><span class="nm">Social</span><span class="ct">1</span></div>
+      <div class="lblrow"><span class="sw" style="background:var(--l-fyi)"></span><span class="nm">FYI</span><span class="ct">4</span></div>
+
+      <div class="rail-label">Heartbeat</div>
+      <div class="reminders">
+        <div class="rhead"><span class="pulse"></span> Reminders &amp; nudges</div>
+        <ul>
+          <li><span class="tick"></span><span class="txt">Follow up with Dana if no reply by Thu<span class="due">Due Thursday</span></span></li>
+          <li><span class="tick"></span><span class="txt">Countersign Acme contract<span class="due">Awaiting you</span></span></li>
+          <li><span class="tick"></span><span class="txt">Invoice #1042 overdue — 3 days<span class="due">$4,820 · Overdue</span></span></li>
+        </ul>
+      </div>
+    </aside>
+
+    <!-- ============ CENTER LIST ============ -->
+    <section class="list pane scroll">
+      <div class="list-head">
+        <div class="h-top">
+          <div>
+            <h1>Inbox</h1>
+            <div class="h-meta">All accounts · 14 conversations · 3 need action</div>
+          </div>
+          <div class="seg">
+            <button class="on">All</button>
+            <button>Unread</button>
+            <button>Action</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- catch me up -->
+      <div class="catchup" id="catchup">
+        <div class="cu-head">
+          <span class="cu-ico"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 8v4l3 2"/><circle cx="12" cy="12" r="9"/></svg></span>
+          <span class="cu-title">Catch me up <small>Generated on device</small></span>
+          <button class="cu-x" onclick="document.getElementById('catchup').style.display='none'" title="Dismiss">✕</button>
+        </div>
+        <div class="cu-body">
+          Since yesterday 6:00pm — <span class="num">14 new</span>, <span class="num">3 need action</span>. <b>Marcus (landlord)</b> replied about the $2,400 deposit. <b>Invoice #1042</b> is 3 days overdue ($4,820). <b>Dana</b> is waiting on your deck review before Thursday.
+        </div>
+        <div class="cu-foot">
+          <button class="cu-btn prime">Review 3 actions</button>
+          <button class="cu-btn">Snooze rest</button>
+        </div>
+      </div>
+
+      <div class="rows">
+        <!-- 1 selected -->
+        <div class="row sel unread" onclick="return false">
+          <div class="avatar" style="background:linear-gradient(135deg,#b6502f,#8c3318)">MW<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Marcus Webb</span></div>
+            <span class="subj">Lease renewal — deposit question</span>
+            <span class="preview">…the $2,400 deposit will be applied to the first month, but I need to confirm…</span>
+            <div class="chips"><span class="chip action"><span class="ai">AI</span>Action needed</span></div>
+          </div>
+          <div class="r-side"><span class="time">9:14 AM</span></div>
+        </div>
+
+        <!-- 2 -->
+        <div class="row unread">
+          <div class="avatar" style="background:linear-gradient(135deg,#3d6f72,#2a4f52)">N<span class="accdot o"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">billing@northwind.com</span></div>
+            <span class="subj">Re: Q1 invoice #1042 overdue</span>
+            <span class="preview">Payment of $4,820 is now 3 days past due.</span>
+            <div class="chips"><span class="chip action"><span class="ai">AI</span>Action needed</span><span class="chip receipt"><span class="ai">AI</span>Receipt</span></div>
+          </div>
+          <div class="r-side"><span class="time">8:02 AM</span></div>
+        </div>
+
+        <!-- 3 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#2f5d8a,#1f4060)">PN<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Priya Nair</span></div>
+            <span class="subj">Standup moved to 11:00</span>
+            <span class="preview">Heads up — pushing today's standup back an hour to 11:00 so we can…</span>
+            <div class="chips"><span class="chip meeting"><span class="ai">AI</span>Meeting</span></div>
+          </div>
+          <div class="r-side"><span class="time">Yesterday</span></div>
+        </div>
+
+        <!-- 4 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#3d6f72,#2a4f52)">F<span class="accdot o"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">receipts@figma.com</span></div>
+            <span class="subj">Your Figma receipt — $144.00</span>
+            <span class="preview">Thanks for your payment. Your annual Figma Professional plan renews…</span>
+            <div class="chips"><span class="chip receipt"><span class="ai">AI</span>Receipt</span></div>
+          </div>
+          <div class="r-side"><span class="time">Yesterday</span></div>
+        </div>
+
+        <!-- 5 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#9a6b14,#73500f)">DC<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Dana Cole</span></div>
+            <span class="subj">Can you review the deck before Thurs?</span>
+            <span class="preview">Would love your eyes on slides 4–9 before the Thursday board sync…</span>
+            <div class="chips"><span class="chip await"><span class="ai">AI</span>Awaiting reply</span></div>
+          </div>
+          <div class="r-side"><span class="time">Yesterday</span></div>
+        </div>
+
+        <!-- 6 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#5f5a86,#444065)">L<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">newsletter@latent.space</span></div>
+            <span class="subj">Weekly digest: AI engineering</span>
+            <span class="preview">This week: on-device inference, eval harnesses, and the new wave of…</span>
+            <div class="chips"><span class="chip news"><span class="ai">AI</span>Newsletter</span></div>
+          </div>
+          <div class="r-side"><span class="time">Mon</span></div>
+        </div>
+
+        <!-- 7 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#9a3b6a,#6f284c)">SO<span class="accdot o"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Sam Ortiz</span></div>
+            <span class="subj">Lunch Friday?</span>
+            <span class="preview">There's that new ramen spot by the office — free around 12:30 if you…</span>
+            <div class="chips"><span class="chip social"><span class="ai">AI</span>Social</span></div>
+          </div>
+          <div class="r-side"><span class="time">Mon</span></div>
+        </div>
+
+        <!-- 8 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#5a6b52,#3f4a39)">G<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">no-reply@google.com</span></div>
+            <span class="subj">Security alert: new sign-in</span>
+            <span class="preview">A new sign-in to your Google Account on a Mac was detected near…</span>
+            <div class="chips"><span class="chip fyi"><span class="ai">AI</span>FYI</span></div>
+          </div>
+          <div class="r-side"><span class="time">Mon</span></div>
+        </div>
+
+        <!-- 9 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#b6502f,#8c3318)">L<span class="accdot o"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">legal@acme.com</span></div>
+            <span class="subj">Contract signed — countersignature needed</span>
+            <span class="preview">The MSA is fully executed on our side; we just need your countersignature…</span>
+            <div class="chips"><span class="chip action"><span class="ai">AI</span>Action needed</span></div>
+          </div>
+          <div class="r-side"><span class="time">Sun</span></div>
+        </div>
+
+        <!-- 10 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#2f5d8a,#1f4060)">DL<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Delta</span></div>
+            <span class="subj">Flight itinerary DL482 — SEA→JFK</span>
+            <span class="preview">Your upcoming trip is confirmed. Departure SEA 7:40 AM, arrival JFK…</span>
+            <div class="chips"><span class="chip fyi"><span class="ai">AI</span>FYI</span><span class="chip receipt"><span class="ai">AI</span>Receipt</span></div>
+          </div>
+          <div class="r-side"><span class="time">Sun</span></div>
+        </div>
+
+        <!-- 11 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#2f5d8a,#1f4060)">PN<span class="accdot o"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">Priya Nair</span></div>
+            <span class="subj">Welcome to the team 🎉</span>
+            <span class="preview">So thrilled to have you onboard — here's everything you'll need for…</span>
+            <div class="chips"><span class="chip fyi"><span class="ai">AI</span>FYI</span></div>
+          </div>
+          <div class="r-side"><span class="time">Sat</span></div>
+        </div>
+
+        <!-- 12 -->
+        <div class="row">
+          <div class="avatar" style="background:linear-gradient(135deg,#221d18,#4a4339)">GH<span class="accdot g"></span></div>
+          <div class="r-main">
+            <div class="r-top"><span class="sender">GitHub</span></div>
+            <span class="subj">[lumen] CI passed on #214</span>
+            <span class="preview">All checks have passed for pull request #214 — ready to merge into main…</span>
+            <div class="chips"><span class="chip fyi"><span class="ai">AI</span>FYI</span></div>
+          </div>
+          <div class="r-side"><span class="time">Sat</span></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ READING PANE ============ -->
+    <section class="read pane">
+      <div class="read-head">
+        <div class="read-tools">
+          <button class="tool" title="Archive"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="4" width="18" height="5" rx="1"/><path d="M5 9v9a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V9M10 13h4"/></svg></button>
+          <button class="tool" title="Snooze"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2 2M5 3L2 6M22 6l-3-3"/></svg></button>
+          <button class="tool" title="Reminder"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9M13.7 21a2 2 0 0 1-3.4 0"/></svg></button>
+          <div class="spacer"></div>
+          <span class="acct-tag"><span class="dot"></span> ahmed@gmail.com</span>
+          <button class="tool" title="Reply"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M9 17l-6-5 6-5M3 12h12a5 5 0 0 1 5 5v1"/></svg></button>
+        </div>
+        <h2>Lease renewal — deposit question</h2>
+        <div class="read-chips">
+          <span class="chip action"><span class="ai">AI</span>Action needed</span>
+        </div>
+      </div>
+
+      <div class="thread">
+        <!-- original -->
+        <div class="msg">
+          <div class="msg-head">
+            <div class="av" style="background:linear-gradient(135deg,#b6502f,#8c3318)">MW</div>
+            <div>
+              <div class="mh-name">Marcus Webb</div>
+              <div class="mh-mail">marcus.webb@meridianproperties.com</div>
+            </div>
+            <div class="mh-time">Tue, May 27 · 4:11 PM</div>
+          </div>
+          <div class="msg-body">
+            <p>Hi Ahmed,</p>
+            <p>Hope you're well. As we get the lease renewal paperwork together for the unit, I wanted to clear up one item on the deposit before we finalize.</p>
+            <p>Let me know how you'd like to handle the $2,400 currently held — whether you'd prefer it rolled forward or refunded once the new term begins.</p>
+            <p class="sig">Best,<br>Marcus</p>
+          </div>
+        </div>
+
+        <!-- reply (the one referenced) -->
+        <div class="msg reply">
+          <span class="replytag">↩ Reply · today</span>
+          <div class="msg-head">
+            <div class="av" style="background:linear-gradient(135deg,#b6502f,#8c3318)">MW</div>
+            <div>
+              <div class="mh-name">Marcus Webb</div>
+              <div class="mh-mail">marcus.webb@meridianproperties.com</div>
+            </div>
+            <div class="mh-time">Today · 9:14 AM</div>
+          </div>
+          <div class="msg-body">
+            <p>Following up on this — I checked with the office.</p>
+            <p>Good news: the <b style="color:var(--ink)">$2,400 deposit will be applied to the first month</b> of the renewed term, but I need to confirm with you in writing before I submit the paperwork. Could you reply to confirm you're happy with that arrangement?</p>
+            <p>Once I hear back I'll send the updated lease for signature.</p>
+            <p class="sig">Thanks,<br>Marcus</p>
+            <p class="quote">…the $2,400 deposit will be applied to the first month, but I need to confirm…</p>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ============ COPILOT ============ -->
+    <aside class="copilot pane">
+      <div class="co-head">
+        <div class="co-brand">
+          <span class="spark"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg></span>
+          <div class="ttl">Copilot<small>This thread</small></div>
+          <span class="co-ondevice"><svg class="lk" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4"><rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/></svg>On-device</span>
+        </div>
+      </div>
+
+      <div class="co-scroll">
+
+        <!-- summary -->
+        <div class="co-sec">
+          <div class="lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 6h16M4 12h16M4 18h10"/></svg> Summary</div>
+          <div class="co-card">
+            <div class="co-summary">Marcus, your <b>landlord</b>, confirmed the <span class="hl">$2,400 deposit will apply to your first month</span> of the renewed lease. He's <b>waiting on a written confirmation</b> from you before sending the lease for signature.</div>
+          </div>
+        </div>
+
+        <!-- suggested labels -->
+        <div class="co-sec">
+          <div class="lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M20.6 13.4 13.4 20.6a2 2 0 0 1-2.8 0l-7.2-7.2A2 2 0 0 1 3 12V5a2 2 0 0 1 2-2h7a2 2 0 0 1 1.4.6l7.2 7.2a2 2 0 0 1 0 2.8z"/><circle cx="7.5" cy="7.5" r="1.2"/></svg> Suggested labels</div>
+          <div class="sug-row">
+            <span class="sug-chip added"><span class="chip action" style="padding:0;background:none">●</span> Action needed</span>
+            <span class="sug-chip" onclick="this.classList.add('added')"><span class="plus">+</span> Lease</span>
+            <span class="sug-chip" onclick="this.classList.add('added')"><span class="plus">+</span> Finance</span>
+          </div>
+        </div>
+
+        <!-- suggested reply -->
+        <div class="co-sec">
+          <div class="lab"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 17l-6-5 6-5M3 12h12a5 5 0 0 1 5 5v1"/></svg> Suggested reply</div>
+          <div class="co-card">
+            <div class="reply-draft">"Hi Marcus — confirmed, please apply the $2,400 deposit to the first month of the renewed term. Go ahead and send the updated lease whenever it's ready. Thanks!"</div>
+            <div class="reply-acts">
+              <button class="reply-btn prime">Use draft</button>
+              <button class="reply-btn">Edit</button>
+            </div>
+          </div>
+        </div>
+
+      </div>
+
+      <!-- ASK BOX with NL result -->
+      <div class="ask">
+        <div class="ask-result">
+          <div class="ask-q">
+            <span class="qi">You asked</span>
+            <span class="qt">did the landlord ever reply about the deposit?</span>
+          </div>
+          <div class="ask-a">
+            <span class="ai-badge"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg></span>
+            <div>
+              <div class="at"><b>Yes.</b> Marcus Webb replied today at 9:14 AM confirming the $2,400 deposit applies to your first month, pending your confirmation.</div>
+              <span class="cite" title="Jump to thread #1">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 13a5 5 0 0 0 7 0l3-3a5 5 0 0 0-7-7l-1 1"/><path d="M14 11a5 5 0 0 0-7 0l-3 3a5 5 0 0 0 7 7l1-1"/></svg>
+                Thread #1 · Marcus Webb
+              </span>
+            </div>
+          </div>
+        </div>
+
+        <div class="ask-input">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8L12 3z"/></svg>
+          <input type="text" placeholder="Ask anything about your mailbox…" />
+          <button class="send" title="Ask"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"><path d="M5 12h14M13 6l6 6-6 6"/></svg></button>
+        </div>
+        <div class="ask-hint">Answers cite your own mail · nothing leaves this device</div>
+      </div>
+    </aside>
+
+  </div>
+
+<script>
+  // light interaction: row selection moves the selected styling (static-safe)
+  document.querySelectorAll('.row').forEach(r=>{
+    r.addEventListener('click',()=>{
+      document.querySelectorAll('.row').forEach(x=>x.classList.remove('sel'));
+      r.classList.add('sel');
+    });
+  });
+  // segmented tabs
+  document.querySelectorAll('.seg button').forEach(b=>{
+    b.addEventListener('click',()=>{
+      document.querySelectorAll('.seg button').forEach(x=>x.classList.remove('on'));
+      b.classList.add('on');
+    });
+  });
+</script>
+</body>
+</html>

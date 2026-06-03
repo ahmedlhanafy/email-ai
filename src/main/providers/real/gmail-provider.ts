@@ -1,0 +1,698 @@
+import { createServer, type Server } from 'http'
+import { randomBytes } from 'crypto'
+import { google, type gmail_v1 } from 'googleapis'
+import { OAuth2Client, type Credentials } from 'google-auth-library'
+import {
+  asProviderMessageId,
+  asProviderThreadId,
+  type AccountId,
+  type ProviderMessageId
+} from '@shared/domain/ids'
+import type { Attachment, EmailAddress } from '@shared/domain/model'
+import {
+  asCursor,
+  type BackfillPage,
+  type ChangesResult,
+  type MailProvider,
+  type NormalizedMessage,
+  type ProviderAccountProfile,
+  type ProviderChange,
+  type ProviderCursor,
+  type SendInput
+} from '../types'
+import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
+import type { Logger } from '../../core/logger'
+
+/**
+ * Real Gmail adapter (Gmail API via googleapis). Implemented but INACTIVE until OAuth credentials
+ * are configured and the account is signed in.
+ *
+ * Auth: OAuth2 offline refresh token stored in SecretStore under `gmail:<accountId>:tokens`.
+ * Incremental: Gmail History API (profile.historyId serialized into ProviderCursor).
+ * Push: Gmail's real push uses watch() + Pub/Sub which is impractical on desktop; we fall back to
+ *       an interval poll that emits a signal — changesSince() remains the source of truth.
+ */
+
+const BACKFILL_PAGE_SIZE = 25
+const POLL_INTERVAL_MS = 30_000
+const USER_ID = 'me'
+
+const OAUTH_SCOPES = [
+  'https://www.googleapis.com/auth/gmail.modify',
+  'https://www.googleapis.com/auth/gmail.send',
+  'https://www.googleapis.com/auth/userinfo.email'
+]
+
+/** Gmail system label → well-known folder name. */
+const FOLDER_BY_LABEL: Record<string, string> = {
+  INBOX: 'inbox',
+  SENT: 'sent',
+  DRAFT: 'drafts',
+  TRASH: 'trash',
+  SPAM: 'spam',
+  IMPORTANT: 'important',
+  STARRED: 'starred'
+}
+
+/** Gmail labels we treat as folder placement / system flags rather than user labels. */
+const SYSTEM_LABELS = new Set([
+  'INBOX',
+  'SENT',
+  'DRAFT',
+  'TRASH',
+  'SPAM',
+  'UNREAD',
+  'STARRED',
+  'IMPORTANT',
+  'CHAT',
+  'CATEGORY_PERSONAL',
+  'CATEGORY_SOCIAL',
+  'CATEGORY_PROMOTIONS',
+  'CATEGORY_UPDATES',
+  'CATEGORY_FORUMS'
+])
+
+/** Opaque cursor payload. */
+interface GmailCursor {
+  historyId: string
+}
+
+/** Minimal shape we care about from an error thrown by gaxios. */
+interface HttpishError {
+  code?: number | string
+  status?: number
+  response?: { status?: number }
+}
+
+function httpStatusOf(err: unknown): number | undefined {
+  const e = err as HttpishError
+  const code = typeof e?.code === 'string' ? Number(e.code) : e?.code
+  return e?.response?.status ?? e?.status ?? (typeof code === 'number' ? code : undefined)
+}
+
+export class GmailProvider implements MailProvider {
+  readonly kind = 'google' as const
+  readonly accountId: AccountId
+
+  private readonly log: Logger
+  private readonly secretKey: string
+  private oauth: OAuth2Client | null = null
+  private gmail: gmail_v1.Gmail | null = null
+  private pollTimer: ReturnType<typeof setInterval> | null = null
+
+  constructor(
+    private cfg: MailAccountConfig,
+    private deps: ProviderDeps
+  ) {
+    this.accountId = cfg.id
+    this.log = deps.logger.child(`gmail:${cfg.id}`)
+    this.secretKey = `gmail:${this.accountId}:tokens`
+  }
+
+  // ---------------------------------------------------------------------------
+  // Auth
+  // ---------------------------------------------------------------------------
+
+  private notConfigured(): never {
+    throw new Error(
+      `Gmail account ${this.cfg.email} is not configured. Add OAuth credentials and sign in (Settings → Accounts).`
+    )
+  }
+
+  private oauthClient(): OAuth2Client {
+    if (this.oauth) return this.oauth
+    const clientId = process.env.GMAIL_CLIENT_ID
+    const clientSecret = process.env.GMAIL_CLIENT_SECRET
+    if (!clientId || !clientSecret) {
+      throw new Error(
+        'Gmail OAuth client not configured. Set GMAIL_CLIENT_ID and GMAIL_CLIENT_SECRET in the environment.'
+      )
+    }
+    this.oauth = new OAuth2Client({ clientId, clientSecret })
+    // Persist refreshed tokens back to the secret store.
+    this.oauth.on('tokens', (tokens: Credentials) => {
+      const current = this.loadStoredTokens()
+      const merged: Credentials = { ...current, ...tokens }
+      // Gmail only returns a refresh_token on first consent; never clobber a good one.
+      if (!merged.refresh_token && current?.refresh_token) {
+        merged.refresh_token = current.refresh_token
+      }
+      this.storeTokens(merged)
+    })
+    return this.oauth
+  }
+
+  private loadStoredTokens(): Credentials | null {
+    const raw = this.deps.secrets.get(this.secretKey)
+    if (!raw) return null
+    try {
+      return JSON.parse(raw) as Credentials
+    } catch (e) {
+      this.log.error('failed to parse stored gmail tokens', e)
+      return null
+    }
+  }
+
+  private storeTokens(tokens: Credentials): void {
+    this.deps.secrets.set(this.secretKey, JSON.stringify(tokens))
+  }
+
+  /** Returns an authorized gmail client, refreshing the access token via the stored refresh token. */
+  private async client(): Promise<gmail_v1.Gmail> {
+    if (this.gmail) return this.gmail
+    const tokens = this.loadStoredTokens()
+    if (!tokens || !tokens.refresh_token) this.notConfigured()
+    const auth = this.oauthClient()
+    auth.setCredentials(tokens)
+    this.gmail = google.gmail({ version: 'v1', auth })
+    return this.gmail
+  }
+
+  /**
+   * Interactive loopback OAuth flow. Opens the consent URL, captures the auth code on a localhost
+   * redirect, exchanges it for tokens (with a refresh_token), and persists them. This is the only
+   * method that requires live OAuth client creds and human interaction.
+   */
+  async signIn(): Promise<ProviderAccountProfile> {
+    const auth = this.oauthClient()
+    const { server, redirectUri, codePromise } = await this.startLoopbackServer()
+    try {
+      const state = randomBytes(16).toString('hex')
+      const authUrl = auth.generateAuthUrl({
+        access_type: 'offline',
+        prompt: 'consent',
+        scope: OAUTH_SCOPES,
+        redirect_uri: redirectUri,
+        state
+      })
+      this.log.info(`open this URL to authorize Gmail access:\n${authUrl}`)
+      // Best-effort: open in the default browser if Electron's shell is available.
+      try {
+        const { shell } = await import('electron')
+        await shell.openExternal(authUrl)
+      } catch {
+        // headless / non-electron context — the logged URL is the fallback.
+      }
+      const { code, state: returnedState } = await codePromise
+      if (returnedState !== state) throw new Error('OAuth state mismatch (possible CSRF)')
+      const { tokens } = await auth.getToken({ code, redirect_uri: redirectUri })
+      if (!tokens.refresh_token) {
+        throw new Error('Gmail did not return a refresh_token; revoke prior access and retry consent.')
+      }
+      auth.setCredentials(tokens)
+      this.storeTokens(tokens)
+      this.gmail = google.gmail({ version: 'v1', auth })
+    } finally {
+      server.close()
+    }
+    return this.connect()
+  }
+
+  private startLoopbackServer(): Promise<{
+    server: Server
+    redirectUri: string
+    codePromise: Promise<{ code: string; state: string | null }>
+  }> {
+    return new Promise((resolve, reject) => {
+      let resolveCode!: (v: { code: string; state: string | null }) => void
+      let rejectCode!: (e: Error) => void
+      const codePromise = new Promise<{ code: string; state: string | null }>((res, rej) => {
+        resolveCode = res
+        rejectCode = rej
+      })
+      const server = createServer((req, res) => {
+        try {
+          const url = new URL(req.url ?? '/', 'http://127.0.0.1')
+          const code = url.searchParams.get('code')
+          const error = url.searchParams.get('error')
+          const state = url.searchParams.get('state')
+          res.writeHead(200, { 'Content-Type': 'text/html' })
+          res.end('<html><body>Authentication complete. You can close this window.</body></html>')
+          if (error) rejectCode(new Error(`OAuth error: ${error}`))
+          else if (code) resolveCode({ code, state })
+          else rejectCode(new Error('OAuth redirect missing code'))
+        } catch (e) {
+          rejectCode(e instanceof Error ? e : new Error(String(e)))
+        }
+      })
+      server.on('error', reject)
+      server.listen(0, '127.0.0.1', () => {
+        const addr = server.address()
+        if (!addr || typeof addr === 'string') {
+          server.close()
+          reject(new Error('failed to bind loopback OAuth server'))
+          return
+        }
+        resolve({
+          server,
+          redirectUri: `http://127.0.0.1:${addr.port}`,
+          codePromise
+        })
+      })
+    })
+  }
+
+  // ---------------------------------------------------------------------------
+  // MailProvider
+  // ---------------------------------------------------------------------------
+
+  async connect(): Promise<ProviderAccountProfile> {
+    const gmail = await this.client()
+    const { data } = await gmail.users.getProfile({ userId: USER_ID })
+    const email = data.emailAddress ?? this.cfg.email
+    return {
+      email,
+      displayName: this.cfg.displayName,
+      aliases: this.dedupe([email, ...this.cfg.aliases])
+    }
+  }
+
+  async backfill(pageToken: string | null): Promise<BackfillPage> {
+    const gmail = await this.client()
+
+    // Capture the delta anchor at the START of backfill so changesSince picks up everything that
+    // happened during the (possibly long) backfill.
+    let anchorHistoryId: string | null = null
+    if (!pageToken) {
+      const profile = await gmail.users.getProfile({ userId: USER_ID })
+      anchorHistoryId = profile.data.historyId ?? null
+    }
+
+    const list = await gmail.users.messages.list({
+      userId: USER_ID,
+      maxResults: BACKFILL_PAGE_SIZE,
+      pageToken: pageToken ?? undefined
+    })
+    const refs = list.data.messages ?? []
+    const nextPageToken = list.data.nextPageToken ?? null
+
+    const messages: NormalizedMessage[] = []
+    for (const ref of refs) {
+      if (!ref.id) continue
+      const full = await gmail.users.messages.get({
+        userId: USER_ID,
+        id: ref.id,
+        format: 'full'
+      })
+      messages.push(this.normalize(full.data))
+    }
+
+    // The anchor is only meaningful (and only returned) on the final page. For page 2+ we re-read
+    // the profile so the final page still carries a valid anchor; we prefer the start anchor when
+    // available (first page also happened to be the last).
+    let cursor: ProviderCursor | null = null
+    if (nextPageToken === null) {
+      const historyId =
+        anchorHistoryId ?? (await gmail.users.getProfile({ userId: USER_ID })).data.historyId ?? null
+      if (historyId) cursor = this.encodeCursor({ historyId })
+    }
+
+    return { messages, nextPageToken, cursor }
+  }
+
+  async changesSince(cursor: ProviderCursor): Promise<ChangesResult> {
+    const gmail = await this.client()
+    const start = this.decodeCursor(cursor)
+
+    const upserts = new Map<string, ProviderChange>()
+    const deletes = new Map<string, ProviderChange>()
+    const touched = new Set<string>()
+    let latestHistoryId = start.historyId
+    let pageToken: string | undefined
+
+    try {
+      do {
+        const resp = await gmail.users.history.list({
+          userId: USER_ID,
+          startHistoryId: start.historyId,
+          pageToken,
+          historyTypes: ['messageAdded', 'messageDeleted', 'labelAdded', 'labelRemoved']
+        })
+        const data = resp.data
+        if (data.historyId) latestHistoryId = data.historyId
+
+        for (const h of data.history ?? []) {
+          for (const added of h.messagesAdded ?? []) {
+            const id = added.message?.id
+            if (id) touched.add(id)
+          }
+          for (const la of h.labelsAdded ?? []) {
+            const id = la.message?.id
+            if (id) touched.add(id)
+          }
+          for (const lr of h.labelsRemoved ?? []) {
+            const id = lr.message?.id
+            if (id) touched.add(id)
+          }
+          for (const del of h.messagesDeleted ?? []) {
+            const id = del.message?.id
+            if (id) {
+              deletes.set(id, { kind: 'delete', providerId: asProviderMessageId(id) })
+              touched.delete(id)
+            }
+          }
+        }
+
+        pageToken = data.nextPageToken ?? undefined
+      } while (pageToken)
+    } catch (err) {
+      const status = httpStatusOf(err)
+      // 404/410 → the startHistoryId is too old / invalid. Caller must drop cursor and re-backfill.
+      if (status === 404 || status === 410) {
+        this.log.warn('history token expired; resync required')
+        return { changes: [], cursor: this.encodeCursor({ historyId: start.historyId }), resyncRequired: true }
+      }
+      throw err
+    }
+
+    // Hydrate every touched (added or relabeled) message that wasn't deleted.
+    for (const id of touched) {
+      if (deletes.has(id)) continue
+      try {
+        const full = await gmail.users.messages.get({ userId: USER_ID, id, format: 'full' })
+        upserts.set(id, { kind: 'upsert', message: this.normalize(full.data) })
+      } catch (err) {
+        const status = httpStatusOf(err)
+        // Message vanished between history scan and fetch → treat as delete.
+        if (status === 404) {
+          deletes.set(id, { kind: 'delete', providerId: asProviderMessageId(id) })
+        } else {
+          throw err
+        }
+      }
+    }
+
+    const changes: ProviderChange[] = [...upserts.values(), ...deletes.values()]
+    return { changes, cursor: this.encodeCursor({ historyId: latestHistoryId }) }
+  }
+
+  watch(onSignal: () => void): () => void {
+    // Signal-only desktop poll. We never fetch here; the sync engine reacts by calling changesSince.
+    this.pollTimer = setInterval(() => {
+      try {
+        onSignal()
+      } catch (e) {
+        this.log.error('watch onSignal threw', e)
+      }
+    }, POLL_INTERVAL_MS)
+    return () => {
+      if (this.pollTimer) clearInterval(this.pollTimer)
+      this.pollTimer = null
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Write-back
+  // ---------------------------------------------------------------------------
+
+  async setFlags(
+    providerId: ProviderMessageId,
+    flags: { isRead?: boolean; isStarred?: boolean }
+  ): Promise<void> {
+    const addLabelIds: string[] = []
+    const removeLabelIds: string[] = []
+    if (flags.isRead !== undefined) {
+      // Gmail models "unread" via the UNREAD label.
+      if (flags.isRead) removeLabelIds.push('UNREAD')
+      else addLabelIds.push('UNREAD')
+    }
+    if (flags.isStarred !== undefined) {
+      if (flags.isStarred) addLabelIds.push('STARRED')
+      else removeLabelIds.push('STARRED')
+    }
+    if (addLabelIds.length === 0 && removeLabelIds.length === 0) return
+    await this.modify(providerId, addLabelIds, removeLabelIds)
+  }
+
+  async modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void> {
+    if (add.length === 0 && remove.length === 0) return
+    await this.modify(providerId, add, remove)
+  }
+
+  async move(providerId: ProviderMessageId, folder: string): Promise<void> {
+    const label = this.folderToLabel(folder)
+    // Moving in Gmail = swapping the placement label. Remove the other mutually-exclusive
+    // placements so the message lands in exactly one folder.
+    const placements = ['INBOX', 'SENT', 'TRASH', 'SPAM', 'DRAFT']
+    const remove = placements.filter((p) => p !== label)
+    await this.modify(providerId, [label], remove)
+  }
+
+  async send(input: SendInput): Promise<void> {
+    const gmail = await this.client()
+    const raw = this.buildRawMessage(input)
+    let threadId: string | undefined
+    if (input.inReplyToThreadId) threadId = input.inReplyToThreadId as string
+    await gmail.users.messages.send({
+      userId: USER_ID,
+      requestBody: { raw, threadId }
+    })
+  }
+
+  dispose(): void {
+    if (this.pollTimer) clearInterval(this.pollTimer)
+    this.pollTimer = null
+  }
+
+  // ---------------------------------------------------------------------------
+  // Internals
+  // ---------------------------------------------------------------------------
+
+  private async modify(
+    providerId: ProviderMessageId,
+    addLabelIds: string[],
+    removeLabelIds: string[]
+  ): Promise<void> {
+    const gmail = await this.client()
+    await gmail.users.messages.modify({
+      userId: USER_ID,
+      id: providerId as string,
+      requestBody: { addLabelIds, removeLabelIds }
+    })
+  }
+
+  private encodeCursor(c: GmailCursor): ProviderCursor {
+    return asCursor(JSON.stringify(c))
+  }
+
+  private decodeCursor(cursor: ProviderCursor): GmailCursor {
+    const parsed = JSON.parse(cursor as string) as GmailCursor
+    if (!parsed.historyId) throw new Error('invalid Gmail cursor: missing historyId')
+    return parsed
+  }
+
+  private folderToLabel(folder: string): string {
+    const lower = folder.toLowerCase()
+    const found = Object.entries(FOLDER_BY_LABEL).find(([, well]) => well === lower)
+    return found ? found[0] : folder
+  }
+
+  private dedupe(values: string[]): string[] {
+    return [...new Set(values.map((v) => v.toLowerCase()))]
+  }
+
+  // ---- normalization ----
+
+  private normalize(msg: gmail_v1.Schema$Message): NormalizedMessage {
+    const labelIds = msg.labelIds ?? []
+    const headers = msg.payload?.headers ?? []
+
+    const from = this.parseAddressList(this.header(headers, 'From'))[0] ?? {
+      email: '',
+      name: undefined
+    }
+    const to = this.parseAddressList(this.header(headers, 'To'))
+    const cc = this.parseAddressList(this.header(headers, 'Cc'))
+    const subject = this.header(headers, 'Subject') ?? ''
+    const internetMessageId = this.header(headers, 'Message-ID') ?? this.header(headers, 'Message-Id')
+
+    const { bodyText, bodyHtml } = this.extractBodies(msg.payload)
+    const attachments = this.extractAttachments(msg.payload)
+
+    const date = this.resolveDate(msg, headers)
+
+    return {
+      providerId: asProviderMessageId(msg.id ?? ''),
+      providerThreadId: asProviderThreadId(msg.threadId ?? msg.id ?? ''),
+      internetMessageId: internetMessageId ?? null,
+      from,
+      to,
+      cc,
+      subject,
+      snippet: this.decodeEntities(msg.snippet ?? ''),
+      bodyText,
+      bodyHtml,
+      date,
+      isRead: !labelIds.includes('UNREAD'),
+      isStarred: labelIds.includes('STARRED'),
+      folder: this.resolveFolder(labelIds),
+      labels: this.userLabels(labelIds),
+      attachments
+    }
+  }
+
+  private resolveDate(msg: gmail_v1.Schema$Message, headers: gmail_v1.Schema$MessagePartHeader[]): number {
+    if (msg.internalDate) {
+      const n = Number(msg.internalDate)
+      if (Number.isFinite(n)) return n
+    }
+    const dateHeader = this.header(headers, 'Date')
+    if (dateHeader) {
+      const t = Date.parse(dateHeader)
+      if (!Number.isNaN(t)) return t
+    }
+    return Date.now()
+  }
+
+  private resolveFolder(labelIds: string[]): string {
+    for (const id of labelIds) {
+      const folder = FOLDER_BY_LABEL[id]
+      if (folder) return folder
+    }
+    return 'inbox'
+  }
+
+  private userLabels(labelIds: string[]): string[] {
+    return labelIds.filter((id) => !SYSTEM_LABELS.has(id))
+  }
+
+  private header(headers: gmail_v1.Schema$MessagePartHeader[], name: string): string | null {
+    const lower = name.toLowerCase()
+    const h = headers.find((x) => (x.name ?? '').toLowerCase() === lower)
+    return h?.value ?? null
+  }
+
+  /** Recursively walk the MIME tree collecting the first text/plain and text/html bodies. */
+  private extractBodies(part: gmail_v1.Schema$MessagePart | undefined): {
+    bodyText: string
+    bodyHtml: string | null
+  } {
+    let bodyText = ''
+    let bodyHtml: string | null = null
+
+    const walk = (p: gmail_v1.Schema$MessagePart | undefined): void => {
+      if (!p) return
+      const mime = (p.mimeType ?? '').toLowerCase()
+      const isAttachment = Boolean(p.body?.attachmentId) || Boolean(p.filename)
+      if (!isAttachment && p.body?.data) {
+        const decoded = this.decodeBody(p.body.data)
+        if (mime === 'text/plain' && !bodyText) bodyText = decoded
+        else if (mime === 'text/html' && bodyHtml === null) bodyHtml = decoded
+      }
+      for (const child of p.parts ?? []) walk(child)
+    }
+
+    walk(part)
+
+    // If we only have HTML, derive a rough text fallback so bodyText is never empty for HTML mail.
+    if (!bodyText && bodyHtml) bodyText = this.htmlToText(bodyHtml)
+    return { bodyText, bodyHtml }
+  }
+
+  private extractAttachments(part: gmail_v1.Schema$MessagePart | undefined): Attachment[] {
+    const out: Attachment[] = []
+    const walk = (p: gmail_v1.Schema$MessagePart | undefined): void => {
+      if (!p) return
+      if (p.body?.attachmentId && p.filename) {
+        out.push({
+          id: p.body.attachmentId,
+          filename: p.filename,
+          mimeType: p.mimeType ?? 'application/octet-stream',
+          size: p.body.size ?? 0
+        })
+      }
+      for (const child of p.parts ?? []) walk(child)
+    }
+    walk(part)
+    return out
+  }
+
+  private decodeBody(data: string): string {
+    // Gmail returns base64url.
+    return Buffer.from(data, 'base64url').toString('utf8')
+  }
+
+  private htmlToText(html: string): string {
+    return html
+      .replace(/<style[\s\S]*?<\/style>/gi, '')
+      .replace(/<script[\s\S]*?<\/script>/gi, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  private decodeEntities(s: string): string {
+    return s
+      .replace(/&amp;/g, '&')
+      .replace(/&lt;/g, '<')
+      .replace(/&gt;/g, '>')
+      .replace(/&quot;/g, '"')
+      .replace(/&#39;/g, "'")
+  }
+
+  /** Parse an RFC 5322 address list header into EmailAddress[]. */
+  private parseAddressList(value: string | null): EmailAddress[] {
+    if (!value) return []
+    const out: EmailAddress[] = []
+    for (const part of this.splitAddresses(value)) {
+      const trimmed = part.trim()
+      if (!trimmed) continue
+      const angle = trimmed.match(/^(.*)<([^>]+)>\s*$/)
+      if (angle) {
+        const name = angle[1].trim().replace(/^"|"$/g, '').trim()
+        out.push({ name: name || undefined, email: angle[2].trim() })
+      } else {
+        out.push({ email: trimmed.replace(/^"|"$/g, '') })
+      }
+    }
+    return out
+  }
+
+  /** Split on commas that are not inside quotes. */
+  private splitAddresses(value: string): string[] {
+    const parts: string[] = []
+    let current = ''
+    let inQuotes = false
+    for (const ch of value) {
+      if (ch === '"') inQuotes = !inQuotes
+      if (ch === ',' && !inQuotes) {
+        parts.push(current)
+        current = ''
+      } else {
+        current += ch
+      }
+    }
+    if (current) parts.push(current)
+    return parts
+  }
+
+  private formatAddress(a: EmailAddress): string {
+    return a.name ? `${this.encodeHeaderWord(a.name)} <${a.email}>` : a.email
+  }
+
+  private encodeHeaderWord(text: string): string {
+    // Use RFC 2047 encoding for any non-ASCII display name; otherwise quote if needed.
+    if (/^[\x20-\x7E]*$/.test(text)) {
+      return /[",<>()]/.test(text) ? `"${text.replace(/"/g, '\\"')}"` : text
+    }
+    return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`
+  }
+
+  private buildRawMessage(input: SendInput): string {
+    const me = this.formatAddress({ name: this.cfg.displayName, email: this.cfg.email })
+    const lines: string[] = []
+    lines.push(`From: ${me}`)
+    lines.push(`To: ${input.to.map((a) => this.formatAddress(a)).join(', ')}`)
+    if (input.cc && input.cc.length > 0) {
+      lines.push(`Cc: ${input.cc.map((a) => this.formatAddress(a)).join(', ')}`)
+    }
+    lines.push(`Subject: ${this.encodeHeaderWord(input.subject)}`)
+    lines.push('MIME-Version: 1.0')
+    lines.push('Content-Type: text/plain; charset="UTF-8"')
+    lines.push('Content-Transfer-Encoding: 8bit')
+    lines.push('')
+    lines.push(input.bodyText)
+    const rfc822 = lines.join('\r\n')
+    return Buffer.from(rfc822, 'utf8').toString('base64url')
+  }
+}

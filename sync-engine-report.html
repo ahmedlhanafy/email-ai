@@ -1,0 +1,772 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Building a Self-Hosted Email Sync Engine: Gmail + Microsoft Graph Architecture</title>
+<style>
+  :root{
+    --bg:#0d1117; --bg-elev:#131a23; --bg-elev2:#1a232e; --panel:#161e28;
+    --ink:#e6edf3; --ink-dim:#aab6c2; --ink-faint:#7d8a98;
+    --line:#26313d; --line-soft:#1e2832;
+    --accent:#5ab0ff; --accent2:#7ee0c0; --gold:#f3c969;
+    --rec:#2ea36b; --rec-bg:#10261c; --rec-line:#2e6f50;
+    --risk:#e0625f; --risk-bg:#2a1414; --risk-line:#7a3330;
+    --warn:#e2a445; --warn-bg:#2a2010; --warn-line:#74591f;
+    --info:#5ab0ff; --info-bg:#0f1f2e; --info-line:#2a567c;
+    --g:#ea6a52; --g-bg:#251310;   /* google-ish */
+    --m:#4a9ee6; --m-bg:#0f1d2b;   /* microsoft-ish */
+    --mono:"SF Mono",ui-monospace,"JetBrains Mono",Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--ink);
+    font-family:var(--sans);font-size:15.5px;line-height:1.62;
+    -webkit-font-smoothing:antialiased;
+  }
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code,.mono{font-family:var(--mono);font-size:.86em}
+  code{background:var(--bg-elev2);border:1px solid var(--line-soft);padding:.06em .38em;border-radius:5px;color:#cfe6ff}
+
+  /* layout */
+  .wrap{display:grid;grid-template-columns:268px minmax(0,1fr);gap:0;max-width:1480px;margin:0 auto}
+  nav.toc{
+    position:sticky;top:0;align-self:start;height:100vh;overflow-y:auto;
+    padding:26px 18px 60px 26px;border-right:1px solid var(--line);
+    background:#0c1014;
+  }
+  nav.toc .brand{font-weight:700;font-size:14px;letter-spacing:.3px;color:var(--ink);margin-bottom:4px}
+  nav.toc .brandsub{font-size:11.5px;color:var(--ink-faint);margin-bottom:22px;line-height:1.45}
+  nav.toc ol{list-style:none;margin:0;padding:0;counter-reset:sec}
+  nav.toc li{margin:1px 0}
+  nav.toc a{display:block;color:var(--ink-dim);font-size:13px;padding:5px 9px;border-radius:6px;border-left:2px solid transparent}
+  nav.toc a:hover{background:var(--bg-elev);color:var(--ink);text-decoration:none}
+  nav.toc a.top{font-weight:600;color:var(--ink);margin-top:12px}
+  nav.toc a.sub{padding-left:20px;font-size:12.3px;color:var(--ink-faint)}
+  main{padding:40px 52px 120px;min-width:0}
+
+  header.hero{
+    border:1px solid var(--line);border-radius:16px;padding:34px 38px;
+    background:radial-gradient(120% 140% at 0% 0%,#16283a 0%,#101822 46%,#0e151d 100%);
+    margin-bottom:34px;position:relative;overflow:hidden;
+  }
+  header.hero:before{content:"";position:absolute;inset:0;background:
+    radial-gradient(60% 90% at 100% 0%,rgba(90,176,255,.10),transparent 60%);pointer-events:none}
+  header.hero h1{margin:0 0 10px;font-size:30px;line-height:1.18;letter-spacing:-.4px}
+  header.hero p.tag{margin:0;color:var(--ink-dim);font-size:15px;max-width:75ch}
+  .pill-row{margin-top:18px;display:flex;flex-wrap:wrap;gap:8px}
+  .pill{font-size:11.5px;font-family:var(--mono);letter-spacing:.3px;border:1px solid var(--line);
+    background:var(--bg-elev);color:var(--ink-dim);padding:4px 10px;border-radius:999px}
+  .pill.g{border-color:var(--g);color:#f5a892;background:var(--g-bg)}
+  .pill.m{border-color:var(--m);color:#a8d4f7;background:var(--m-bg)}
+
+  h2.sec{font-size:23px;margin:54px 0 4px;padding-top:14px;letter-spacing:-.3px;scroll-margin-top:18px}
+  h2.sec .num{color:var(--accent);font-family:var(--mono);font-size:17px;margin-right:10px}
+  .sec-rule{height:1px;background:linear-gradient(90deg,var(--accent),transparent 70%);border:0;margin:8px 0 20px}
+  h3.sub{font-size:18px;margin:34px 0 10px;color:var(--ink);scroll-margin-top:18px}
+  h4{font-size:14px;text-transform:uppercase;letter-spacing:.9px;color:var(--ink-faint);margin:22px 0 8px}
+  p{margin:11px 0}
+  ul,ol{margin:11px 0;padding-left:22px}
+  li{margin:5px 0}
+  strong{color:#fff}
+
+  /* callouts */
+  .callout{border:1px solid var(--line);border-left-width:4px;border-radius:9px;padding:14px 18px;margin:16px 0;background:var(--panel)}
+  .callout .h{font-weight:700;font-size:12.5px;text-transform:uppercase;letter-spacing:.7px;margin-bottom:5px;display:flex;align-items:center;gap:8px}
+  .callout.rec{border-left-color:var(--rec);background:var(--rec-bg)}
+  .callout.rec .h{color:var(--accent2)}
+  .callout.risk{border-left-color:var(--risk);background:var(--risk-bg)}
+  .callout.risk .h{color:#ff9a96}
+  .callout.warn{border-left-color:var(--warn);background:var(--warn-bg)}
+  .callout.warn .h{color:var(--gold)}
+  .callout.info{border-left-color:var(--info);background:var(--info-bg)}
+  .callout.info .h{color:var(--accent)}
+  .callout p:first-of-type{margin-top:0}
+  .callout p:last-child{margin-bottom:0}
+  .ico{width:16px;height:16px;display:inline-block;border-radius:4px;flex:none}
+  .ico.r{background:var(--rec)} .ico.x{background:var(--risk)} .ico.w{background:var(--warn)} .ico.i{background:var(--info)}
+
+  /* tables */
+  .tbl-wrap{overflow-x:auto;border:1px solid var(--line);border-radius:10px;margin:18px 0;background:var(--bg-elev)}
+  table{border-collapse:collapse;width:100%;font-size:13.6px;min-width:560px}
+  caption{caption-side:top;text-align:left;padding:11px 14px;font-size:12px;color:var(--ink-faint);font-style:italic;border-bottom:1px solid var(--line-soft)}
+  th,td{padding:9px 13px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line-soft)}
+  thead th{background:#101820;color:var(--ink);font-size:12px;text-transform:uppercase;letter-spacing:.5px;position:sticky;top:0;border-bottom:2px solid var(--line)}
+  tbody tr:hover{background:#121b24}
+  tbody tr:last-child td{border-bottom:0}
+  td.dim{color:var(--ink-dim)}
+  .col-g{color:#f3ad95} .col-m{color:#a8d4f7}
+  th.gcol{border-top:3px solid var(--g)} th.mcol{border-top:3px solid var(--m)}
+  .yes{color:var(--accent2);font-weight:600} .no{color:#ff9a96} .neu{color:var(--gold)}
+
+  /* diagram */
+  .diagram{border:1px solid var(--line);border-radius:12px;background:#0a0f15;padding:6px;margin:18px 0;overflow-x:auto}
+  pre.ascii{font-family:var(--mono);font-size:12.2px;line-height:1.5;color:#bcd2e6;margin:0;padding:16px 18px;white-space:pre;letter-spacing:0}
+  pre.ascii .b{color:var(--accent)} pre.ascii .g{color:#f3ad95} pre.ascii .m{color:#a8d4f7}
+  pre.ascii .y{color:var(--gold)} pre.ascii .c{color:var(--accent2)} pre.ascii .d{color:var(--ink-faint)}
+
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+  @media(max-width:1080px){.grid2{grid-template-columns:1fr}}
+
+  .kv{display:grid;grid-template-columns:max-content 1fr;gap:4px 16px;font-size:13.5px;margin:10px 0}
+  .kv dt{color:var(--ink-faint);font-family:var(--mono);font-size:12px}
+  .kv dd{margin:0}
+
+  .badge{font-family:var(--mono);font-size:10.5px;padding:2px 7px;border-radius:5px;border:1px solid var(--line);background:var(--bg-elev2);color:var(--ink-dim);white-space:nowrap}
+  .badge.t3{border-color:var(--risk);color:#ff9a96;background:var(--risk-bg)}
+  .badge.t2{border-color:var(--warn);color:var(--gold);background:var(--warn-bg)}
+  .badge.t1{border-color:var(--rec);color:var(--accent2);background:var(--rec-bg)}
+  .badge.eff{border-color:var(--m);color:#a8d4f7;background:var(--m-bg)}
+
+  .footer{margin-top:60px;padding-top:18px;border-top:1px solid var(--line);color:var(--ink-faint);font-size:12.5px}
+  .subsys-head{display:flex;align-items:baseline;gap:12px;flex-wrap:wrap}
+  .subsys-head .tag-mini{font-family:var(--mono);font-size:11px;color:var(--ink-faint);border:1px solid var(--line);padding:2px 8px;border-radius:5px}
+  hr.soft{border:0;border-top:1px solid var(--line-soft);margin:30px 0}
+  .toplink{font-size:11px;font-family:var(--mono);color:var(--ink-faint);float:right;margin-top:6px}
+  ol.roadmap-effort li{margin:3px 0}
+  @media(max-width:900px){
+    .wrap{grid-template-columns:1fr}
+    nav.toc{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line)}
+    main{padding:24px 18px 80px}
+  }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<nav class="toc">
+  <div class="brand">Self-Hosted Email Sync Engine</div>
+  <div class="brandsub">Gmail History API + Microsoft Graph delta &middot; architecture &amp; delivery plan</div>
+  <ol>
+    <li><a class="top" href="#exec">0 &middot; Executive Summary</a></li>
+    <li><a class="top" href="#arch">1 &middot; Architecture Overview</a></li>
+    <li><a class="top" href="#subsystems">2 &middot; Subsystems</a></li>
+    <li><a class="sub" href="#auth">2.1 Auth &amp; Tokens</a></li>
+    <li><a class="sub" href="#sync">2.2 Incremental Sync</a></li>
+    <li><a class="sub" href="#push">2.3 Push &amp; Notifications</a></li>
+    <li><a class="sub" href="#model">2.4 Unified Data Model</a></li>
+    <li><a class="sub" href="#storage">2.5 Storage</a></li>
+    <li><a class="sub" href="#workers">2.6 Workers &amp; Scaling</a></li>
+    <li><a class="sub" href="#writeback">2.7 Write-back &amp; Conflicts</a></li>
+    <li><a class="sub" href="#ratelimit">2.8 Rate Limits &amp; Reliability</a></li>
+    <li><a class="top" href="#crosscut">3 &middot; Cross-Cutting Concerns</a></li>
+    <li><a class="sub" href="#cc-sec">3.1 Security &amp; incident</a></li>
+    <li><a class="sub" href="#cc-casa">3.2 CASA / restricted scope</a></li>
+    <li><a class="sub" href="#cc-gdpr">3.3 GDPR / residency / erasure</a></li>
+    <li><a class="sub" href="#cc-cost">3.4 Cost-to-operate</a></li>
+    <li><a class="sub" href="#cc-obs">3.5 Observability &amp; SLOs</a></li>
+    <li><a class="sub" href="#cc-gaps">3.6 Unowned domains</a></li>
+    <li><a class="top" href="#roadmap">4 &middot; Delivery Roadmap</a></li>
+    <li><a class="top" href="#risks">5 &middot; Risks &amp; Open Questions</a></li>
+  </ol>
+</nav>
+
+<main>
+
+<header class="hero">
+  <h1>Building a Self-Hosted Email Sync Engine:<br>Gmail&nbsp;+&nbsp;Microsoft&nbsp;Graph Architecture</h1>
+  <p class="tag">A reference architecture and phased build plan for an AI-assisted email startup standing up its own dual-provider sync substrate &mdash; after ruling out Nylas and Mailspring forks. Concrete provider mechanics, resolved contradictions, and a roadmap that puts the launch-gating decisions first.</p>
+  <div class="pill-row">
+    <span class="pill g">Gmail: watch + Pub/Sub &middot; historyId</span>
+    <span class="pill m">Graph: /messages/delta &middot; deltaLink</span>
+    <span class="pill">Token Vault &middot; envelope + KMS</span>
+    <span class="pill">Canonical model &middot; UUID + RFC822</span>
+    <span class="pill">Outbox write-back &middot; draft-first send</span>
+    <span class="pill">CASA Tier&nbsp;3 &middot; restricted scope</span>
+  </div>
+</header>
+
+<!-- ============================ 0. EXEC ============================ -->
+<h2 class="sec" id="exec"><span class="num">0</span>Executive Summary</h2>
+<hr class="sec-rule">
+
+<p>Most products do <em>not</em> need a sync engine. If you only ever read or mutate a mailbox <strong>while the user is actively present</strong> in a session, call the provider APIs directly: acquire a token, run a query, render, discard. The moment you need any of the following, a sync engine becomes mandatory:</p>
+<ul>
+  <li><strong>Server-side freshness while the user is offline</strong> &mdash; AI features (summarization, triage, retrieval) that operate on the mailbox in the background, not on demand.</li>
+  <li><strong>A unified view across Gmail and Microsoft</strong> &mdash; one canonical thread/message model regardless of provider, which neither API gives you.</li>
+  <li><strong>Low-latency local reads &amp; search</strong> over a normalized store, decoupled from per-request provider quota.</li>
+  <li><strong>Reliable change capture</strong> via History/delta cursors + push, with at-least-once guarantees the raw APIs do not provide.</li>
+</ul>
+
+<div class="callout rec">
+  <div class="h"><span class="ico r"></span>Headline recommendation</div>
+  <p><strong>Build the canonical model and product; be deliberate about building the sync substrate underneath it.</strong> A from-scratch dual-provider engine &mdash; token vault, CASA, push, delta reconciliation, write-back conflict resolution, and PB-scale storage &mdash; is a multi-team, multi-quarter effort. The build is only justified if <em>self-hosting / full data control</em> and <em>dual-provider canonical unification</em> are core differentiators. We recommend a pragmatic hybrid for the first two phases: <strong>prototype against a managed sync API (Aurinko/Unipile/Graph-partner) to de-risk the product surface</strong> while you build the in-house engine behind a stable internal interface, and only cut over once Phase&nbsp;2 is proven. This keeps the option to <em>not</em> finish the engine if economics or differentiation don't pan out.</p>
+</div>
+
+<div class="callout warn">
+  <div class="h"><span class="ico w"></span>The real long-pole is not code &mdash; it's Google verification</div>
+  <p>If your product needs <code>gmail.readonly</code> (full body read), you trigger Google <strong>restricted-scope verification + an annual third-party CASA assessment</strong> (effectively Tier&nbsp;3 / penetration test; self-scan is no longer permitted; multi-week lead time; low-thousands to tens-of-thousands USD per year). <strong>Start that clock in Phase&nbsp;0, before writing scale code.</strong> Aggressively prefer <code>gmail.metadata</code> (headers) then <code>gmail.modify</code> (Tier&nbsp;2 SENSITIVE) and treat <code>gmail.readonly</code> as a separately-budgeted, deliberate escalation. Move the OAuth app to <strong>"In production"</strong> before onboarding any real user &mdash; "Testing" mode revokes refresh tokens after 7&nbsp;days and caps you at 100 users.</p>
+</div>
+
+<p>The five decisions that shape everything else, made up front:</p>
+<div class="kv">
+  <dt>Token vault</dt><dd>Envelope encryption (KMS/HSM CMK &rarr; per-account DEK &rarr; AES-256-GCM) brokered by a single Token Service. Foundational; cannot be retrofitted safely.</dd>
+  <dt>Identity keys</dt><dd>Internal <strong>UUID v7</strong> primary keys; provider IDs in a mapping table. Gmail message id is immutable; <strong>Graph message id mutates on folder move</strong> &rarr; fall back to <code>internetMessageId</code>.</dd>
+  <dt>Push posture</dt><dd>Push is a wake-up signal layered <em>on top of</em> a polling safety net &mdash; never a replacement. Reconcile via cursor every time.</dd>
+  <dt>Cursor model</dt><dd>Gmail = one mailbox-wide <code>historyId</code>; Graph = <strong>one <code>deltaLink</code> per folder</strong>. Capture cursor <em>before</em> backfill.</dd>
+  <dt>Observability</dt><dd>Freshness/sync-lag SLO per account from day one. The dominant failure mode is <em>silent staleness</em>, which throws no HTTP errors.</dd>
+</div>
+
+<!-- ============================ 1. ARCH ============================ -->
+<h2 class="sec" id="arch"><span class="num">1</span>High-Level Architecture Overview</h2>
+<hr class="sec-rule">
+
+<p>The engine normalizes two structurally different providers behind one internal contract: a <code>change-detected(account, cursor)</code> event drives an idempotent, cursor-reconciled pull into a provider-agnostic store. Reads serve the app/AI layer; writes flow back through a durable outbox. Every box below is owned by exactly one subsystem in &sect;2.</p>
+
+<div class="diagram" role="img" aria-label="Data flow from provider APIs through ingress, queue, workers, normalized store, to app and AI layer, plus the write-back path">
+<pre class="ascii">
+  <span class="g">GOOGLE</span>                               <span class="m">MICROSOFT</span>
+  <span class="g">Gmail API + Cloud Pub/Sub</span>           <span class="m">Microsoft Graph + Subscriptions</span>
+  <span class="g">users.watch / history.list</span>          <span class="m">/messages/delta / webhooks</span>
+        |   ^                                  |   ^
+   push |   | pull (history.list)         push |   | pull (delta)
+        v   |                                  v   |
+  +----------------------------------------------------------------------+
+  | <span class="b">INGRESS / WEBHOOKS</span>  (stateless, fast 2xx, validate, dedup, debounce)  |
+  |  /gmail/pubsub (OIDC)   /graph/notifications (clientState + validation)|
+  |  /graph/lifecycle  --  payload = WAKE SIGNAL ONLY, never the data     |
+  +-----------------------------------+----------------------------------+
+                                      | enqueue normalized "sync-account" job
+                                      v
+  +----------------------------------------------------------------------+
+  | <span class="y">DURABLE QUEUE / ORCHESTRATION</span>   per-tenant sharded priority lanes     |
+  |  [incremental] [backfill] [renewal]  - WRR/DRR fairness + concurrency  |
+  |  Temporal sagas  +  Redis/BullMQ fan-in   |   per-account single-flight |
+  +-----------------------------------+----------------------------------+
+            ^                          |  lease (SET NX PX)
+  token req |                          v
+  +---------+----------+   +----------------------------------------------+
+  | <span class="c">TOKEN SERVICE</span>      |   | <span class="b">SYNC WORKERS</span> (stateless, fungible, autoscaled) |
+  | envelope+KMS vault |<--| backfill / incremental / resync coordinator  |
+  | single-flight      |   | RATE LIMITER: Gmail quota-units, Graph rps+4  |
+  | refresh / rotate   |   | idempotent upsert; advance cursor AFTER commit|
+  +--------------------+   +----------------------+-----------------------+
+                                                  |
+                                                  v
+  +----------------------------------------------------------------------+
+  | <span class="b">NORMALIZED STORE</span>   accounts - threads - messages - placements        |
+  |  Postgres (hot metadata, RLS, account_id shard, time-partition)       |
+  |  sync_state(historyId | deltaLink/folder)   provider_id_map(UUID<->id) |
+  |  S3 object store (raw MIME + attachments, sha256 content-addressed)    |
+  |  Search: PG FTS  ->  OpenSearch/Typesense (rebuildable derived store)  |
+  +-----------------+--------------------------------+-------------------+
+                    | reads                          ^ index / blob fetch
+                    v                                |
+  +----------------------------------------------------------------------+
+  | <span class="c">APP / AI LAYER</span>   threads, search, triage, summarize, compose         |
+  +-----------------+----------------------------------------------------+
+                    |  user action (archive, read, send, label)
+                    v
+  +----------------------------------------------------------------------+
+  | <span class="y">WRITE-BACK / OUTBOX</span>  (durable, per-(account,target) ordered)         |
+  |  1. optimistic local apply (tag with opId for echo suppression)       |
+  |  2. provider adapter: unified op -> Gmail modify / Graph PATCH+move    |
+  |  3. draft-first idempotent SEND; undo-send window                     |
+  |  4. reconcile vs next delta; field-level LWW + label op-log merge      |
+  +----------------------------------------------------------------------+
+        |                                              ^
+        +------------ writes propagate to provider ----+--> back to INGRESS
+                         (their echo returns as a delta we suppress)
+</pre>
+</div>
+
+<div class="callout info">
+  <div class="h"><span class="ico i"></span>The load-bearing invariant</div>
+  <p>Notifications and deltas are <strong>at-least-once, unordered, and may repeat an item</strong>. The store is therefore the source of truth only after a <em>durable, idempotent commit</em>, and the persisted cursor is advanced <strong>only after</strong> that commit. A crash before commit simply replays the page. Every write is keyed by a stable provider id (Gmail message id; Graph <code>internetMessageId</code>) so replays and write-back echoes are harmless.</p>
+</div>
+
+<!-- ============================ 2. SUBSYSTEMS ============================ -->
+<h2 class="sec" id="subsystems"><span class="num">2</span>Subsystems</h2>
+<hr class="sec-rule">
+<p>Each subsystem below carries: a summary, a Gmail-vs-Graph comparison table of the underlying mechanics, the key decisions with a recommendation and rationale, and the risks. Cross-subsystem contradictions surfaced by review are resolved inline, flagged as <span class="badge t2">RESOLVED</span>.</p>
+
+<!-- ---- 2.1 AUTH ---- -->
+<h3 class="sub" id="auth">2.1 &middot; Auth &amp; Tokens</h3>
+<div class="subsys-head"><span class="tag-mini">OAuth2 &middot; Token Vault &middot; multi-tenant</span></div>
+<p>This subsystem owns per-account OAuth2 for two very different providers and is the system's crown-jewel blast radius. A provider-abstracted <strong>Token Vault</strong> (envelope-encrypted, per-account DEKs) sits behind a <strong>Token Service</strong> that brokers every mint/refresh/rotate/revoke so no sync worker ever touches a raw secret. Treat tokens as <strong>multi-account-per-user</strong> from day one (one human = N linked mailboxes), isolate credentials per account, and model refresh failures (<code>invalid_grant</code>, CAE claims challenges, revocation) as first-class state transitions, not errors.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Auth &amp; token mechanics &mdash; Google vs Microsoft</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail / Google Identity</th><th class="mcol">Microsoft Graph / Entra</th></tr></thead>
+  <tbody>
+    <tr><td>Flow</td><td class="col-g">Auth-code, <code>access_type=offline</code> + <code>prompt=consent</code> to guarantee a refresh token</td><td class="col-m">MSAL confidential client, auth-code + PKCE, <code>offline_access</code></td></tr>
+    <tr><td>Default model</td><td class="col-g">Delegated per-user only</td><td class="col-m">Delegated per-user <em>or</em> app-only (org-wide)</td></tr>
+    <tr><td>Refresh token life</td><td class="col-g">Long-lived; dies if unused 6 mo, on Gmail-scope password reset, after 7 days in "Testing", &gt;100 per account/client evicts oldest</td><td class="col-m">~90 day max, <strong>24h inactivity expiry</strong> by default; rotated on most redemptions</td></tr>
+    <tr><td>Rotation</td><td class="col-g">Rarely rotated; reuse existing</td><td class="col-m">Frequently rotated &rarr; needs single-flight to avoid mutual invalidation</td></tr>
+    <tr><td>Scopes for read</td><td class="col-g"><code>gmail.metadata</code> <span class="badge t1">headers</span>, <code>gmail.readonly</code> <span class="badge t3">RESTRICTED / CASA Tier&nbsp;3</span></td><td class="col-m"><code>Mail.Read</code> <span class="badge eff">delegated, often no admin</span></td></tr>
+    <tr><td>Scopes for write</td><td class="col-g"><code>gmail.modify</code> <span class="badge t2">SENSITIVE / Tier&nbsp;2, no permanent delete</span></td><td class="col-m"><code>Mail.ReadWrite</code>, <code>Mail.Send</code></td></tr>
+    <tr><td>Org-wide access</td><td class="col-g">n/a (per-user)</td><td class="col-m">App-only grants <strong>ALL</strong> mailboxes by default &rarr; MUST constrain with Application Access Policy / RBAC for Applications</td></tr>
+    <tr><td>Policy propagation</td><td class="col-g">Revoke on password reset surfaces as <code>invalid_grant</code></td><td class="col-m"><strong>CAE</strong> + Conditional Access: 401 + <code>WWW-Authenticate</code> claims challenge &rarr; re-acquire with claims</td></tr>
+    <tr><td>Terminal failure</td><td class="col-g"><code>invalid_grant</code> &rarr; <code>NEEDS_REAUTH</code></td><td class="col-m"><code>interaction_required</code> / claims challenge &rarr; <code>INTERACTION_REQUIRED</code></td></tr>
+    <tr><td>Offboarding</td><td class="col-g"><code>oauth2/revoke</code> + crypto-shred DEK</td><td class="col-m">Revoke app grant + crypto-shred DEK</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>Scope selection (Google)</div>
+<p>Request the <strong>minimal scope each feature needs</strong> and escalate incrementally with <code>include_granted_scopes=true</code>: <code>gmail.metadata</code> for list/index, <code>gmail.readonly</code> only when full-body read is required, <code>gmail.modify</code> for label/draft/send writes. <em>Rationale:</em> <code>readonly</code> is RESTRICTED (annual CASA, effectively pen-test); <code>modify</code> is SENSITIVE (Tier&nbsp;2) and notably <em>cannot permanently delete</em>, so it's cheaper to certify while still enabling writes. Budget CASA as a recurring line item from the start.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Microsoft access model</div>
+<p>Default to <strong>delegated auth-code + PKCE per mailbox</strong> (works for consumer MSA and any tenant with no admin onboarding); offer <strong>app-only as an enterprise opt-in, always constrained by Application Access Policy / RBAC</strong> and obtained via client-credentials with a <em>certificate</em> (not a secret). App-only's default tenant-wide reach is a data-exposure incident waiting to happen if left unscoped.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Vault encryption &amp; brokering</div>
+<p><strong>Envelope encryption</strong>: KMS/HSM CMK wraps a per-account DEK; store only the wrapped DEK + AEAD ciphertext (AES-256-GCM) with associated data binding <code>(accountId, provider, tenant)</code> to prevent cross-account token swapping. The <strong>Token Service is the only component that can decrypt</strong> and call provider token endpoints; workers request a short-lived access token per account. Per-account single-flight locking kills the rotation race where two workers refresh the same MS token and invalidate each other. Per-account DEKs enable crypto-shred on GDPR delete.</p></div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Refresh-token handling rule</div>
+<p>Persist any returned rotated <code>refresh_token</code> <strong>atomically before</strong> using the new access token; absence of a new token means "keep existing". On <code>invalid_grant</code>/revocation, transition to <code>NEEDS_REAUTH</code> and notify &mdash; <strong>never silently retry-loop</strong> the token endpoint. Run a <strong>guaranteed daily proactive-refresh job</strong> per account; any Microsoft account untouched for 24h silently dies.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li><strong>24h MS inactivity expiry</strong> &mdash; requires the daily refresh job; a missed sweep mass-breaks accounts.</li>
+  <li><strong>Rotation race</strong> without per-account single-flight &rarr; spurious mass <code>NEEDS_REAUTH</code>.</li>
+  <li><strong>OAuth app left in "Testing"</strong> revokes tokens after 7 days, caps 100 users &mdash; reach "In production" before real onboarding.</li>
+  <li><strong>KMS hard dependency</strong>: a KMS outage halts all refresh fleet-wide; needs its own SLO, regional failover, key-rotation runbook (re-wrap DEKs without exposing plaintext).</li>
+  <li><strong>Provider classification drift</strong>: Google re-tiers scopes; MS changes token/CAE defaults. Make limits configurable; re-verify periodically.</li>
+</ul></div>
+
+<!-- ---- 2.2 SYNC ---- -->
+<h3 class="sub" id="sync">2.2 &middot; Incremental Sync Core</h3>
+<div class="subsys-head"><span class="tag-mini">backfill &middot; cursors &middot; resync fallback</span></div>
+<p>The sync core normalizes two incremental models behind a per-account state machine <code>{BACKFILL, INCREMENTAL, FULL_RESYNC_REQUIRED}</code>. Gmail exposes a single mailbox-wide monotonic <code>historyId</code>; Graph exposes an opaque <code>deltaLink</code> <strong>per folder</strong>. Both can invalidate the cursor, so full-resync fallback is a first-class, idempotent path, not an error.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Incremental sync mechanics</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail History API</th><th class="mcol">Graph delta query</th></tr></thead>
+  <tbody>
+    <tr><td>Cursor</td><td class="col-g">Single mailbox-wide integer <code>historyId</code></td><td class="col-m">Opaque <code>@odata.deltaLink</code> URL, <strong>one per folder</strong></td></tr>
+    <tr><td>Endpoint</td><td class="col-g"><code>users.history.list?startHistoryId=</code></td><td class="col-m"><code>/mailFolders/{id}/messages/delta</code></td></tr>
+    <tr><td>Backfill</td><td class="col-g"><code>messages.list</code>/<code>threads.list</code> + batched <code>messages.get</code> (no history-from-zero)</td><td class="col-m">Initial delta run doubles as backfill AND yields first deltaLink</td></tr>
+    <tr><td>Backfill paging</td><td class="col-g"><code>pageToken</code></td><td class="col-m"><code>@odata.nextLink</code> (<code>$skiptoken</code>); <code>Prefer: odata.maxpagesize</code></td></tr>
+    <tr><td>Invalidation</td><td class="col-g"><strong>HTTP 404</strong> if <code>startHistoryId</code> out of range</td><td class="col-m"><strong>HTTP 410 <code>resyncRequired</code></strong> per folder</td></tr>
+    <tr><td>Horizon <span class="badge t2">RESOLVED</span></td><td class="col-g">"at least a week, in rare cases only a few hours" &mdash; <strong>no hard 7-day guarantee</strong></td><td class="col-m">Stateful; dropped by cache eviction/maintenance</td></tr>
+    <tr><td>Change types</td><td class="col-g"><code>messageAdded/Deleted</code>, <code>labelAdded/Removed</code></td><td class="col-m"><code>@removed</code>: <code>changed</code> (soft) vs <code>deleted</code> (hard)</td></tr>
+    <tr><td>Ordering</td><td class="col-g">Increasing historyId order per mailbox</td><td class="col-m"><strong>No global order; item may repeat</strong></td></tr>
+    <tr><td>New folders</td><td class="col-g">n/a (labels)</td><td class="col-m">Not covered by existing deltas &rarr; periodic folder reconciliation</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: historyId horizon</div>
+<p>Review found this stated three ways across subsystems ("a few hours&ndash;1 week", "~30 days", "~a week of inactivity"). <strong>The safe figure wins: assume as little as a few hours.</strong> The ~30-day claim is <em>dangerous</em> and must not be coded against. Poll on a cadence well under the horizon to keep cursors warm and minimize 404/410 storms.</p></div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>Cursor schema &amp; capture timing</div>
+<p><strong>Provider-specific schema:</strong> one <code>historyId</code> per Gmail account row; a child table <code>folder_sync_state(account_id, folder_id, delta_link, backfill_skiptoken, state)</code> for Graph, storing the <em>full</em> deltaLink URL and reusing it verbatim (Microsoft guidance). <strong>Capture the cursor BEFORE backfill</strong> (Gmail: <code>getProfile.historyId</code>; Graph: run initial delta to completion). Capturing after a multi-hour backfill silently drops every change in that window; the harmless overlap is deduped by stable message id.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Invalidation = expected control signal</div>
+<p>Gmail 404 &rarr; account <code>FULL_RESYNC</code> (re-backfill, re-anchor). Graph 410 <code>resyncRequired</code> &rarr; discard <strong>only that folder's</strong> deltaLink and restart that folder. <em>Never nuke all folder tokens on one folder's 410.</em> Persist the backfill pagination token separately from the incremental cursor so a crash resumes mid-stream rather than restarting from zero or skipping into incremental prematurely.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Ordering contract</div>
+<p>Promise only <strong>weak ordering</strong> and make all writes idempotent. Process Gmail history in increasing-historyId order; treat Graph delta as a <em>change-set of ids</em> and re-fetch/upsert current state. <strong>Advance the persisted cursor only after the page's effects are durably committed</strong> (at-least-once delivery).</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li>Lost-window bug (cursor after backfill); cursor advanced before commit loses a page permanently.</li>
+  <li>Graph 410 mishandling nuking all folder tokens &rarr; mailbox-wide re-backfill.</li>
+  <li>Treating delta as ordered/exactly-once corrupts local state.</li>
+  <li>New Graph folders missed until reconciliation runs &rarr; coverage holes; soft-vs-hard delete confusion resurrects messages.</li>
+  <li>429 throttling cascades during parallel per-folder backfill without per-mailbox <code>Retry-After</code> backpressure.</li>
+</ul></div>
+
+<!-- ---- 2.3 PUSH ---- -->
+<h3 class="sub" id="push">2.3 &middot; Push &amp; Notifications</h3>
+<div class="subsys-head"><span class="tag-mini">watch + Pub/Sub &middot; Graph subscriptions &middot; fallback poll</span></div>
+<p>The push layer normalizes two models behind one internal <code>change-detected(account, cursor)</code> event. A stateless webhook ingress validates, dedups, and debounces, then enqueues a normalized sync job; a renewal scheduler keeps subscriptions alive; and a polling fallback runs whenever push is broken, unconfirmed, or throttled.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Push / change-notification mechanics</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail watch + Pub/Sub</th><th class="mcol">Graph subscriptions</th></tr></thead>
+  <tbody>
+    <tr><td>Granularity</td><td class="col-g">Whole-mailbox <code>users.watch()</code> (optional labelIds filter)</td><td class="col-m">Per-mailbox / per-folder subscription</td></tr>
+    <tr><td>Delivery</td><td class="col-g">Single shared Pub/Sub topic, push (OIDC) or pull</td><td class="col-m">POST to <code>notificationUrl</code>; validation handshake</td></tr>
+    <tr><td>Payload</td><td class="col-g"><code>{emailAddress, historyId}</code> &mdash; no content</td><td class="col-m">Resource id only (or rich encrypted data, opt-in)</td></tr>
+    <tr><td>Validation</td><td class="col-g">Verify Pub/Sub OIDC token</td><td class="col-m">Echo <code>validationToken</code> in &le;10s as <code>text/plain</code>; verify <code>clientState</code></td></tr>
+    <tr><td>Max lifetime <span class="badge t2">RESOLVED</span></td><td class="col-g">7 days; renew daily (idempotent)</td><td class="col-m"><strong>~4230 min &asymp; 2.94 days</strong> for mail (not 7)</td></tr>
+    <tr><td>Renewal</td><td class="col-g">Re-call <code>watch()</code> daily</td><td class="col-m"><code>PATCH</code> new <code>expirationDateTime</code> every ~12&ndash;24h</td></tr>
+    <tr><td>Lifecycle signals</td><td class="col-g">none (monitor liveness)</td><td class="col-m"><code>reauthorizationRequired</code>, <code>subscriptionRemoved</code>, missed (separate lifecycle URL)</td></tr>
+    <tr><td>Delivery guarantee</td><td class="col-g">At-least-once, unordered, dupes</td><td class="col-m">Retries &rarr; dupes, possibly out of order</td></tr>
+    <tr><td>Throttling</td><td class="col-g">Gmail per-user/project quota units</td><td class="col-m">429 + <code>Retry-After</code></td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: Graph subscription lifetime</div>
+<p>One subsystem said "max ~7 days" for Graph mail subscriptions; the correct figure is <strong>~4230 min (~2.94 days)</strong>. A renewal cadence designed for 7 days silently drops every subscription at day&nbsp;3. PATCH on a ~12&ndash;24h timer, well under the cap, and react to <code>reauthorizationRequired</code> immediately.</p></div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>Notification = wake-up signal, never data</div>
+<p>Always reconcile via <code>history.list(startHistoryId)</code> (Gmail) or delta/GET (Graph). Gmail payloads carry no message data; Pub/Sub is at-least-once and unordered; a single historyId can appear in multiple history objects. Cursor-based reconciliation is the only correct, idempotent source of truth.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Lightweight over rich; dedup + debounce; proactive renewal</div>
+<p>Start with <strong>lightweight notifications + delta/GET</strong>; adopt rich encrypted notifications only if per-message GET volume hurts (they require asymmetric keys, cert rotation, validationToken JWT checks, decryption &mdash; extra attack surface). <strong>Dedup</strong> on <code>(provider, accountId, notificationId)</code> with short TTL and <strong>debounce/coalesce per account</strong> into one sync job over a 1&ndash;5s window. <strong>Renew proactively</strong> on a jittered schedule (Gmail daily, Graph &lt; cap) to avoid thundering-herd renewal storms; lazy renewal fails dormant mailboxes.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Adaptive polling fallback</div>
+<p>A low-frequency <strong>safety poll for all accounts</strong> plus <strong>aggressive polling</strong> for any account whose push is unconfirmed, whose subscription failed to renew, that hit <code>subscriptionRemoved</code>/<code>reauthorizationRequired</code>, or whose Pub/Sub looks silent. This bounds worst-case staleness without paying full polling cost for healthy accounts. <strong>Durably enqueue, then ack</strong> &mdash; acking before enqueue loses notifications on crash; acking late triggers redelivery storms.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li><strong>Silent push failure</strong> (expired watch, dropped subscription, Pub/Sub misconfig) throws no error &mdash; mitigated only by push-liveness monitoring + fallback.</li>
+  <li>Strict 10s/text/plain Graph handshake fails on cold starts; <code>reauthorizationRequired</code> loops if you reauthorize without setting a new expiry.</li>
+  <li>Rich-notification private-key compromise = anyone can decrypt intercepted mail &rarr; strict vault, cert rotation, TLS-only ingress.</li>
+  <li>Webhook spoofing &rarr; enforce <code>clientState</code> + JWT + Pub/Sub OIDC; reject unauthenticated POSTs.</li>
+</ul></div>
+
+<!-- ---- 2.4 MODEL ---- -->
+<h3 class="sub" id="model">2.4 &middot; Unified Canonical Data Model</h3>
+<div class="subsys-head"><span class="tag-mini">labels &harr; folders &middot; RFC822 threading &middot; idempotent upsert</span></div>
+<p>The canonical model treats the mailbox as a provider-agnostic graph of <code>accounts &rarr; threads &rarr; messages</code> with a single normalized <strong>placement</strong> abstraction reconciling Gmail's many-to-many labels against Graph's one-folder-per-message + many-categories. Every entity carries an internal UUID plus provider-native IDs in a mapping table.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Canonical model reconciliation</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail</th><th class="mcol">Graph</th></tr></thead>
+  <tbody>
+    <tr><td>Placement</td><td class="col-g">Labels (M:N): INBOX, SENT, TRASH, SPAM, UNREAD, STARRED, IMPORTANT, CATEGORY_*, user</td><td class="col-m"><strong>One</strong> <code>parentFolderId</code> (tree) + categories (M:N)</td></tr>
+    <tr><td>Canonical rep</td><td colspan="2" class="dim">Single <code>label</code> entity + <code>message_label</code> M:N join; Graph folder = label <code>is_folder=true</code> with single-cardinality invariant + derived <code>primary_folder_id</code></td></tr>
+    <tr><td>Message id <span class="badge t2">RESOLVED</span></td><td class="col-g"><strong>Immutable</strong> &mdash; clean upsert key</td><td class="col-m"><strong>CHANGES on folder move</strong> &rarr; fall back to <code>internetMessageId</code></td></tr>
+    <tr><td>Native threading</td><td class="col-g"><code>threadId</code></td><td class="col-m"><code>conversationId</code> + <code>conversationIndex</code> (reply tree/depth)</td></tr>
+    <tr><td>Cross-provider thread</td><td colspan="2" class="dim">Two-tier: native group id OR RFC822 <code>Message-ID</code>/<code>References</code>/<code>In-Reply-To</code> edges, union-find into one canonical <code>thread_id</code></td></tr>
+    <tr><td>Read flag</td><td class="col-g">UNREAD label &rarr; <code>is_read</code></td><td class="col-m"><code>isRead</code> boolean &rarr; <code>is_read</code></td></tr>
+    <tr><td>Star/flag</td><td class="col-g">STARRED (boolean)</td><td class="col-m"><code>followupFlag</code> (status + start/due dates) &rarr; <code>is_starred</code> + JSONB</td></tr>
+    <tr><td>Importance</td><td class="col-g">IMPORTANT (boolean)</td><td class="col-m"><code>importance</code> enum low/normal/high</td></tr>
+    <tr><td>Concurrency</td><td class="col-g"><code>historyId</code> monotonic guard</td><td class="col-m"><code>changeKey</code>/<code>@odata.etag</code></td></tr>
+    <tr><td>Delete</td><td class="col-g">TRASH = label (reversible)</td><td class="col-m">Deleted Items = folder; real delete = <code>@removed</code></td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: the Graph-id mutation contradiction</div>
+<p>Storage/Orchestration findings keyed upserts on <code>(account, provider_message_id)</code> for both providers; the canonical model is correct that <strong>Graph message id mutates on move</strong>. <strong>The canonical rule is authoritative fleet-wide:</strong> Gmail upserts on the immutable message id; <strong>Graph upserts on <code>internetMessageId</code></strong> with a row-level version/etag guard. Any code keying Graph on the volatile id produces duplicate rows on every move. <em>(See &sect;2.5 on the <code>immutableId</code> alternative &mdash; we pick one, below.)</em></p></div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>IDs, threading, flags</div>
+<p><strong>Internal UUID v7</strong> PKs everywhere; provider IDs indexed in <code>provider_id_map</code>; expose only UUIDs to the app. <strong>Two-tier threading</strong>: union-find over native group ids OR RFC822 edges maximizes recall (native catches header-stripped replies) and precision (RFC822 stitches one conversation across mailboxes), scoped strictly to tenant/account boundaries. <strong>Flags</strong> become typed indexed columns (<code>is_read</code>, <code>is_starred</code>, <code>is_important</code>, <code>is_draft</code>, <code>is_junk</code>) with a <code>provider_flags</code> JSONB sidecar to preserve lossy/asymmetric extras for round-trip fidelity.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Soft-delete semantics</div>
+<p><code>deleted_at</code> + <code>sync_state</code> enum (<code>active, trashed, purged_remote, tombstoned</code>). Moving to TRASH / Deleted Items is a <strong>placement change, NOT a soft-delete</strong>; tombstone is reserved for permanent removal so a delta <code>deleted</code> event doesn't resurrect on next sync. Conflating them causes data loss or resurrection loops.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li>RFC822 Message-ID missing/duplicated/forged &rarr; thread over/under-merging; needs confidence scoring + subject/time tiebreak.</li>
+  <li>Gmail multi-label &rarr; single Graph folder is lossy; placement can drift in unified mailboxes.</li>
+  <li>Flag asymmetry (3-valued importance, flag dates) can oscillate under bidirectional sync; JSONB mitigates.</li>
+  <li>Out-of-order delta replay without version guard clobbers newer state; cross-account thread merge can leak data without tenant scoping.</li>
+</ul></div>
+
+<!-- ---- 2.5 STORAGE ---- -->
+<h3 class="sub" id="storage">2.5 &middot; Storage &amp; Persistence</h3>
+<div class="subsys-head"><span class="tag-mini">Postgres RLS + shard &middot; S3 bodies &middot; search &middot; KMS</span></div>
+<p>Central Postgres holds hot metadata (row-level multi-tenancy via <code>tenant_id + account_id</code>, RLS), sharded by <code>account_id</code>, with cold MIME and attachments offloaded to an S3-compatible store keyed by content hash. <strong>SQLite-per-account (Mailspring) is rejected server-side</strong> &mdash; no central search, painful backups, weak concurrent writes &mdash; though it remains a fine pattern for the desktop/edge cache tier.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Storage layer mechanics</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail-specific persistence</th><th class="mcol">Graph-specific persistence</th></tr></thead>
+  <tbody>
+    <tr><td>Cursor row</td><td class="col-g">One <code>historyId</code> per account (mailbox-wide)</td><td class="col-m"><code>deltaLink</code> per (account, folder)</td></tr>
+    <tr><td>Placement model</td><td class="col-g"><code>message_labels</code> join (many labels/msg)</td><td class="col-m"><code>folders</code> table + hierarchy, <code>folder_id</code> ref</td></tr>
+    <tr><td>Durable thread key</td><td class="col-g"><code>threadId</code></td><td class="col-m"><code>conversationId</code></td></tr>
+    <tr><td>Stable id <span class="badge t2">RESOLVED</span></td><td class="col-g">message id immutable; store RFC822 Message-ID too</td><td class="col-m">store <code>internetMessageId</code>; <em>see immutableId resolution below</em></td></tr>
+    <tr><td>Body fetch</td><td class="col-g"><code>messages.get format=RAW</code> &rarr; stream to S3</td><td class="col-m"><code>/$value</code> &rarr; stream to S3</td></tr>
+    <tr><td>Watch/sub expiry</td><td class="col-g">7-day watch renewal cron</td><td class="col-m">~3-day subscription renewal cron</td></tr>
+    <tr><td>Concurrency</td><td class="col-g">per-user quota units</td><td class="col-m"><strong>~4 concurrent / mailbox</strong> limiter</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: immutableId vs internetMessageId fallback</div>
+<p>Storage suggested setting Graph's <code>immutableId</code> preference so ids survive moves; the canonical and write-back layers built <code>internetMessageId</code>-fallback machinery instead. <strong>The fleet must pick one.</strong> Recommendation: <strong>adopt Graph immutable IDs as the primary stable key</strong> (request the <code>IdType="ImmutableId"</code> preference at session start) <em>and</em> retain <code>internetMessageId</code> as a secondary identity for cross-provider threading and Sent-folder dedup. Immutable IDs eliminate most write-back remap logic (&sect;2.7); <code>internetMessageId</code> remains essential because it is the only provider-neutral key and is needed for send idempotency regardless. Do not assume <em>both</em> the volatile-id remap path and immutable-ids are simultaneously in effect.</p></div>
+
+<h4>Key decisions</h4>
+<div class="tbl-wrap"><table>
+  <caption>Storage decisions &amp; recommendations</caption>
+  <thead><tr><th>Decision</th><th>Recommendation</th><th>Why</th></tr></thead>
+  <tbody>
+    <tr><td>Tenant isolation</td><td class="dim"><strong>Row-level shared tables + RLS</strong> + account sharding; DB-per-tenant only for a few compliance/region-isolated enterprises</td><td class="dim">Schema/DB-per-tenant collapses under catalog bloat past a few thousand tenants; kills cross-account search &amp; migrations</td></tr>
+    <tr><td>Sharding</td><td class="dim"><strong>Hash-shard by <code>account_id</code></strong> (Citus); within a shard, <strong>range-partition messages by <code>received_at</code></strong> (monthly)</td><td class="dim"><code>account_id</code> co-locates ~all queries; tenant-shard risks hot 50k-seat tenants; time partitions enable cheap retention DROP</td></tr>
+    <tr><td>Hot vs cold</td><td class="dim">Metadata + snippet in Postgres; <strong>raw MIME + attachments in S3, sha256 content-addressed</strong></td><td class="dim">Bodies bloat TOAST/vacuum/replication; object store is 5&ndash;20&times; cheaper, tiers, dedups</td></tr>
+    <tr><td>Search</td><td class="dim"><strong>PG FTS (GIN)</strong> first; graduate to <strong>OpenSearch/Typesense</strong> (rebuildable derived store, per-account routing) past ~10&ndash;50M messages</td><td class="dim">PG FTS stays consistent &amp; avoids a second system early; GIN on bodies bloats, weak ranking at scale</td></tr>
+    <tr><td>Sync-state</td><td class="dim"><strong>Dedicated <code>sync_state</code> table</strong> keyed (account, folder/label); Redis hot cache, Postgres source of truth</td><td class="dim">Cursors are tiny, write-heavy, must never be lost; Redis-only is volatile; inline-on-accounts contends</td></tr>
+    <tr><td>Encryption</td><td class="dim"><strong>Per-tenant envelope</strong>: KMS KEK wraps per-account DEK; bodies via SSE-KMS (per-tenant key); OAuth tokens column-encrypted with a separate key</td><td class="dim">Volume encryption alone protects only stolen disks; envelope gives tenant isolation, rotation, crypto-shred for GDPR</td></tr>
+    <tr><td>Retention</td><td class="dim"><strong>Per-tenant policy</strong>: partition DROP + S3 lifecycle (Standard&rarr;IA&rarr;Glacier)&rarr;expire; crypto-shred + tombstone on delete</td><td class="dim">DROP beats DELETE (no vacuum churn); legal-hold exemptions; deletion guarantees</td></tr>
+  </tbody>
+</table></div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: encryption vs full-body search</div>
+<p>You cannot BM25-index client-side-encrypted bodies in an external engine without decrypting plaintext <em>into</em> that engine &mdash; reintroducing the blast radius the encryption removed. <strong>Resolution:</strong> tier the search surface. Index <strong>metadata + sender/recipient + subject + snippet</strong> (lower-sensitivity, derivable) in the search engine; keep <strong>full encrypted bodies retrievable only from S3 after KMS decrypt in the trusted compute path</strong>. For full-body relevance, run the search engine <strong>inside the same trust/region boundary as the data</strong> with its indices encrypted at rest under the tenant key and access-gated, accepting that the index node is part of the sensitive perimeter. Do not promise both "client-side-encrypted-so-we-can-never-see-it" and "full-body BM25" simultaneously &mdash; pick per tenant tier.</p></div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: attachment dedup scope</div>
+<p>Cross-tenant content-hash dedup leaks existence and breaks per-tenant crypto-shred. <strong>Scope dedup per tenant</strong> (key = <code>tenant_id + sha256</code>), accepting reduced savings as the correct trade for isolation. Dedup is only possible <em>after</em> the blob is materialized, which conflicts with lazy/metadata-only fetch &mdash; dedup runs as a post-materialization pass, not inline.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks &amp; scale</div>
+<ul>
+  <li><strong>Scale math:</strong> 1M accounts &times; ~50k msgs = ~50B rows &times; ~1.5KB &asymp; <strong>~75TB hot Postgres</strong> (indexes 1.5&ndash;3&times;); bodies+attachments avg ~150KB &rarr; <strong>~7.5PB object store</strong>. Mandates sharding + cold offload.</li>
+  <li>Schema/DB-per-tenant catalog bloat is hard to reverse if chosen early.</li>
+  <li>Cursor loss forces full re-sync &rarr; quota burn + thundering herd.</li>
+  <li>Search index drift (eventually consistent) needs reconciliation/rebuild tooling; PG+S3 stays source of truth.</li>
+  <li>Lost KEK = permanent tenant data loss; key rotation/crypto-shred must be airtight.</li>
+  <li>Hot-account skew (whales, shared mailboxes) overloads a shard &rarr; rebalancing / dedicated whale shards.</li>
+</ul></div>
+
+<!-- ---- 2.6 WORKERS ---- -->
+<h3 class="sub" id="workers">2.6 &middot; Workers &amp; Scaling</h3>
+<div class="subsys-head"><span class="tag-mini">stateless pool + lease &middot; Temporal &middot; WRR fairness</span></div>
+<p>A <strong>shared stateless worker pool</strong> consumes from per-tenant-sharded priority queues; the account (not the worker) owns durable cursor state in the DB. A short-TTL distributed lease enforces single-flight-per-account. Fairness is weighted round-robin across tenant shards; hot accounts are bulkheaded onto rate-limited lanes; autoscaling keys off queue depth + oldest-pending-age.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Orchestration mechanics</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail work unit</th><th class="mcol">Graph work unit</th></tr></thead>
+  <tbody>
+    <tr><td>Steady-state</td><td class="col-g"><code>history.list(startHistoryId)</code>; persist max historyId atomically with batch</td><td class="col-m"><code>delta</code> <strong>per folder</strong>; persist <code>deltaLink</code> after commit</td></tr>
+    <tr><td>Fan-out</td><td class="col-g">One cursor per account</td><td class="col-m">One sub-job + lease per folder per account</td></tr>
+    <tr><td>Cursor expiry</td><td class="col-g">404 &rarr; full re-list re-baseline</td><td class="col-m">410 &rarr; per-folder resync</td></tr>
+    <tr><td>Push intake</td><td class="col-g">Pub/Sub keyed by <code>emailAddress</code>; dedupe redelivery</td><td class="col-m">Webhook keyed by accountId; validation handshake</td></tr>
+    <tr><td>Rate ceiling</td><td class="col-g"><strong>250 quota-units/user/sec</strong>; method-weighted</td><td class="col-m">429 + <code>Retry-After</code>; <strong>~4 concurrent/mailbox</strong></td></tr>
+    <tr><td>Batching</td><td class="col-g">Gmail batch HTTP (still per-request quota)</td><td class="col-m"><code>$batch</code> (max 20 sub-requests, each counts)</td></tr>
+    <tr><td>Backfill chunk</td><td class="col-g">resumable <code>pageToken</code> sub-jobs</td><td class="col-m">resumable <code>nextLink</code> sub-jobs; final deltaLink = steady cursor</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>Hybrid: stateless pool + per-account lease</div>
+<p>Workers stay fungible and cheap to autoscale; a short-TTL lease (<code>SET NX PX</code> + heartbeat) guarantees single-flight and clean takeover on crash. A dedicated worker per account wastes memory across millions of idle mailboxes; a pure stateless pool double-processes and corrupts cursor ordering.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Temporal for sagas, light queue for fan-in</div>
+<p>Each mailbox sync is a long-lived multi-step saga (token &rarr; page &rarr; persist &rarr; advance cursor &rarr; schedule next poll) with durable timers, backoff, and idempotent activities &mdash; Temporal's strength. Use Kafka/Pub-Sub <strong>only</strong> as the inbound webhook bus (ordered per-account via partition key), and a Redis/BullMQ delayed queue for high-frequency poll fan-in. <strong>Don't make one tool do both.</strong> (BullMQ alone is acceptable if Temporal is operationally too heavy early.)</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Fairness, bulkheading, idempotency, autoscaling</div>
+<p><strong>Per-tenant queues drained by WRR/DRR</strong> + per-tenant concurrency cap (weight by plan tier) so one tenant onboarding 100k mailboxes can't starve everyone. <strong>Bulkhead</strong> steady-state incremental from heavy backfill; route hot/oversized accounts to a dedicated rate-limited lane; chunk backfills into resumable units. <strong>At-least-once + idempotent handlers</strong> keyed on <code>(accountId, providerMessageId)</code>; advance cursor in the <em>same DB transaction</em> as the page write. <strong>Commit cursor per page</strong>; on SIGTERM stop intake, checkpoint, release lease. <strong>Autoscale on backlog depth + oldest-pending-age</strong> (KEDA), CPU as guardrail only (I/O-bound), and <em>cap max workers</em> to avoid scaling into 429 storms.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li>Over-aggressive autoscaling scales into throttling &mdash; couple scaling with adaptive concurrency/backoff.</li>
+  <li>Lease TTL tuning: too short &rarr; double-processing; too long &rarr; slow failover.</li>
+  <li>Hot-tenant bulk onboarding saturates backfill lane / DB pools without caps.</li>
+  <li>Any non-idempotent side effect (outbound notification, counter) double-fires on redelivery.</li>
+  <li>Temporal/Redis themselves become scaling bottlenecks at very high account counts; thundering-herd on synchronized token-refresh/watch-renewal &rarr; jitter.</li>
+</ul></div>
+
+<!-- ---- 2.7 WRITEBACK ---- -->
+<h3 class="sub" id="writeback">2.7 &middot; Write-back &amp; Conflicts</h3>
+<div class="subsys-head"><span class="tag-mini">outbox &middot; draft-first send &middot; LWW + label op-log</span></div>
+<p>A durable, per-account ordered <strong>outbox</strong> of unified mutation ops, optimistically applied locally, translated by a provider adapter, then confirmed against the next sync delta. Each op carries a client-generated mutation UUID for idempotency. Conflict resolution splits by op type: flag/label/folder use field-level last-writer-wins over an op-log (concurrent independent edits both survive); content-bearing ops (send, draft body) are immutable-append, never merged.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Write-back mechanics</caption>
+  <thead><tr><th>Unified op</th><th class="gcol">Gmail call</th><th class="mcol">Graph call</th></tr></thead>
+  <tbody>
+    <tr><td>Send</td><td class="col-g"><code>drafts.create</code> &rarr; <code>drafts.send</code> (draft-first, idempotent)</td><td class="col-m"><code>POST /messages</code> (draft) &rarr; <code>/send</code></td></tr>
+    <tr><td>Send idempotency</td><td class="col-g">stamp stable <code>Message-ID</code>; on ambiguous fail <code>q: rfc822msgid:</code> Sent before retry</td><td class="col-m">set <code>internetMessageId</code>; search Sent before retry (202, no id returned)</td></tr>
+    <tr><td>Draft edit</td><td class="col-g"><code>drafts.update</code> = full MIME replace (no etag &rarr; last PUT wins)</td><td class="col-m"><code>PATCH</code> + <code>If-Match: etag</code> (412 &rarr; merge)</td></tr>
+    <tr><td>Mark read</td><td class="col-g"><code>messages.modify</code> remove UNREAD</td><td class="col-m"><code>PATCH {isRead:true}</code></td></tr>
+    <tr><td>Archive</td><td class="col-g">remove INBOX label</td><td class="col-m"><code>/move {destinationId: Archive}</code> &mdash; <strong>changes id</strong></td></tr>
+    <tr><td>Label / category</td><td class="col-g"><code>addLabelIds/removeLabelIds</code>; <code>batchModify</code></td><td class="col-m"><code>PATCH categories[]</code></td></tr>
+    <tr><td>Trash</td><td class="col-g"><code>messages.trash</code> (reversible) &gt; <code>delete</code></td><td class="col-m"><code>/move DeletedItems</code></td></tr>
+    <tr><td>Quota cost</td><td class="col-g">modify ~5u, send ~100u</td><td class="col-m">429 + per-mailbox concurrency 4; serialize per mailbox</td></tr>
+  </tbody>
+</table>
+</div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Conflict model: field-level LWW + label op-log</div>
+<p>Model the label/folder set as an <strong>add/remove op-log</strong> (OR-Set-like): concurrent add Label&nbsp;A locally + remote add Label&nbsp;B both survive; add-vs-remove resolved by causal/timestamp tiebreak. Read/star are LWW-registers with a monotonic stamp. We only need 2-replica merge (local vs remote) because the provider is the authoritative replica we always reconcile against &mdash; full CRDTs are overkill. <strong>Use server etag/historyId as the authoritative order where available</strong> to dodge wall-clock skew.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Exactly-once-ish send: draft-first + persisted intent</div>
+<p>Persist the client mutation UUID in the outbox <strong>before</strong> the call. <code>messages.send</code>/<code>sendMail</code> expose no native idempotency key, so a retried-after-timeout send would double-send to recipients (irreversible, user-visible). Draft-first converts send into a mutate-by-id op (re-sending a consumed draft fails cleanly), and the stamped Message-ID lets you detect a prior success by searching Sent before retry. <strong>Undo-send is purely client-side</strong>: hold the op in the outbox for the configurable window (5&ndash;30s), and on crash deterministically either fire or stay queued &mdash; never silently drop.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Optimistic apply + echo suppression</div>
+<p>Apply locally immediately (email UX needs instant feedback), dispatch via outbox, reconcile when the provider delta reflects the change. <strong>Suppress the echo of your own write</strong> by matching the incoming delta to the originating opId. <em>Coalesce</em> queued ops per (account,message): mark-read-then-unread = no-op; add-then-remove same label = drop &mdash; cutting quota and avoiding self-cancelling races.</p></div>
+
+<div class="callout warn"><div class="h"><span class="ico w"></span>Resolved: echo suppression under id mutation</div>
+<p>The naive scheme matches deltas to ops by <code>(id + changed property)</code>, but Graph move <em>changes the id</em> and delta may report an item more than once with no global order &mdash; so an op keyed on the pre-move id can't match the post-move delta. <strong>Resolution:</strong> adopting Graph <strong>immutable IDs</strong> (&sect;2.5) makes the id stable across moves, so echo matching by immutable-id + opId works directly. Where immutable IDs are unavailable, fall back to matching on <code>internetMessageId</code> + opId rather than the volatile id, and treat unmatched echoes idempotently (re-apply is a no-op). This dissolves the tension between write-back echo suppression and id-mutation reality.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li><strong>Double-send</strong> on ambiguous failure without the Sent-lookup guard &mdash; irreversible.</li>
+  <li>Graph move id remap missed &rarr; queued ops orphaned/misapplied (mitigated by immutable IDs).</li>
+  <li>Echo not suppressed &rarr; ping-pong re-apply / revert of the user's action.</li>
+  <li>Archive label-vs-folder asymmetry loses fidelity round-tripping in a unified mailbox.</li>
+  <li>Outbox poisoning: a permanently-failing 4xx op retried forever blocks the ordered per-target queue &rarr; dead-letter + terminal-failure classification.</li>
+  <li>Gmail drafts have no etag &rarr; concurrent webmail edit silently lost (last PUT wins).</li>
+</ul></div>
+
+<!-- ---- 2.8 RATELIMIT ---- -->
+<h3 class="sub" id="ratelimit">2.8 &middot; Rate Limits &amp; Reliability</h3>
+<div class="subsys-head"><span class="tag-mini">hierarchical token buckets &middot; breakers &middot; DLQ &middot; DR</span></div>
+<p>This subsystem keeps the engine inside each provider's limits and degrades gracefully rather than getting throttled or suspended. The core is per-account hierarchical token buckets sized below documented ceilings, provider-aware retry, per-account + per-provider circuit breakers, a DLQ for poison work, and freshness-based observability. DR is anchored on durable cursors so a full replay is always possible and idempotent.</p>
+
+<div class="tbl-wrap">
+<table>
+  <caption>Quota &amp; reliability mechanics</caption>
+  <thead><tr><th>Aspect</th><th class="gcol">Gmail</th><th class="mcol">Microsoft Graph (Outlook)</th></tr></thead>
+  <tbody>
+    <tr><td>Primary ceiling</td><td class="col-g"><strong>250 quota-units/user/sec</strong> (size bucket ~200)</td><td class="col-m"><strong>10,000 req / 10 min / mailbox / app</strong> (~16 rps); operate 4&ndash;10 rps</td></tr>
+    <tr><td>Other ceilings</td><td class="col-g">~6,000 u/user/min; <strong>1.2M u/project/min</strong>; ~1B/day</td><td class="col-m"><strong>~130,000 req / 10s / app</strong> globally</td></tr>
+    <tr><td>Metering unit</td><td class="col-g"><strong>Weighted units</strong>: send=100, threads.get=40, messages.get=20, modify=5, list=5, history.list=2</td><td class="col-m">Raw request count + <strong>~4 concurrent/mailbox</strong> semaphore</td></tr>
+    <tr><td>Throttle response</td><td class="col-g">429, or 403 <code>rateLimitExceeded</code>/<code>userRateLimitExceeded</code></td><td class="col-m">429/503/504 + <strong><code>Retry-After</code></strong> + <code>Rate-Limit-Reason</code></td></tr>
+    <tr><td>Retry policy</td><td class="col-g">Truncated exp backoff + <strong>full jitter</strong> (base ~1s, cap ~64s, ~5&ndash;6 tries); do NOT retry permission 403 / 400 / 404</td><td class="col-m"><strong>Honor <code>Retry-After</code> exactly</strong>; else exp backoff + full jitter</td></tr>
+    <tr><td>Batching</td><td class="col-g">Gmail batch (units unchanged); cap ~50&ndash;100</td><td class="col-m"><code>$batch</code> max 20; parse sub-statuses independently</td></tr>
+    <tr><td>DR signal</td><td class="col-g">404 historyId &rarr; full re-list</td><td class="col-m">410 Gone &rarr; full re-sync, fresh deltaLink</td></tr>
+  </tbody>
+</table>
+</div>
+
+<h4>Key decisions</h4>
+<div class="callout rec"><div class="h"><span class="ico r"></span>Hierarchical token buckets</div>
+<p>One bucket per <code>(account, provider)</code> at ~70&ndash;80% of the per-mailbox ceiling, <strong>nested under a per-project (Gmail 1.2M u/min) and per-app-id (Graph global) ceiling bucket</strong>. Gmail buckets debit <strong>method-weighted quota units</strong> (a request-count limiter over/undershoots wildly); Graph buckets debit <strong>requests</strong> + a concurrency semaphore of 4/mailbox. <strong>Coordinate buckets in Redis</strong> &mdash; in-process-only buckets let N workers each allow the full rate, multiplying real volume by N.</p></div>
+
+<div class="callout rec"><div class="h"><span class="ico r"></span>Provider-aware retry, two-level breakers, DLQ, cursor DR</div>
+<p><strong>Graph: always honor <code>Retry-After</code> exactly</strong> (retrying early escalates throttling and can flag the app); Gmail: distinguish retryable rate-limit 403s from non-retryable permission 403s by reason string. <strong>Full jitter everywhere</strong> to prevent synchronized retry storms. <strong>Per-account breaker</strong> (auth revoked, mailbox 429 storm) + a <strong>coarse per-provider breaker</strong> for systemic outages &mdash; different blast radii. <strong>DLQ</strong> after max retries / non-retryable errors, capturing <em>cursor position</em> so replay resumes without re-scanning; alert on DLQ depth/rate. <strong>Run DR/backfill through the SAME limiter at low priority</strong> so recovery doesn't self-throttle.</p></div>
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Risks</div>
+<ul>
+  <li><strong>Quota-unit miscosting</strong>: debiting request count instead of weighted units lets a burst of <code>send</code> (100u) silently blow past 250u/s.</li>
+  <li>Parsing <code>Retry-After</code> as ms vs seconds / clock skew &rarr; premature retries &rarr; escalation.</li>
+  <li><strong>Shared-ceiling contention</strong>: a few hot mailboxes exhaust the project/app ceiling and throttle ALL accounts (noisy neighbor) &rarr; fairness is mandatory.</li>
+  <li>Cursor-expiry storms after a multi-day outage trigger simultaneous full resyncs &rarr; must run through limiter at low priority.</li>
+  <li>DLQ-as-black-hole: transient items mis-classified as permanent &rarr; data loss without monitored replay.</li>
+  <li><strong>Error-budget blind spot</strong>: measuring only HTTP errors misses silent sync lag (stuck cursor, dead webhook) &rarr; need a freshness SLO (see &sect;3.5).</li>
+</ul></div>
+
+<!-- ============================ 3. CROSS-CUTTING ============================ -->
+<h2 class="sec" id="crosscut"><span class="num">3</span>Cross-Cutting Concerns</h2>
+<hr class="sec-rule">
+<p>These span every subsystem and are decision-critical for a startup. Several are gaps the per-subsystem designs left unowned; they are folded in here as real architecture, not commentary.</p>
+
+<h3 class="sub" id="cc-sec">3.1 &middot; Security &amp; incident response</h3>
+<div class="callout info"><div class="h"><span class="ico i"></span>Token vault is the crown-jewel blast radius</div>
+<p>A single compromise of the KMS CMK or the Token Service exposes <strong>every mailbox</strong>. The envelope + per-account DEK + AEAD-associated-data design is sound, but the Token Service is a hard single dependency needing its own SLO, regional failover, and a key-rotation runbook (re-wrap DEKs without exposing plaintext). KMS per-call billing (every refresh + every body encrypt/decrypt) is a real recurring cost (&sect;3.4).</p></div>
+<p><strong>Abuse / incident response (previously unowned):</strong> Design for the scenario where your OAuth client or a leaked token is used maliciously. Build (a) <strong>token-exfiltration &amp; anomalous-access detection</strong> from the <code>CredentialAuditLog</code> (unusual geo/IP, refresh velocity spikes, decrypt bursts); (b) <strong>per-account kill switch</strong> (revoke + crypto-shred + force re-auth); and (c) a documented <strong>Google/Microsoft app-suspension recovery playbook</strong> &mdash; a single app suspension takes down ALL accounts at once, so this is a business-continuity event, not a ticket. Storing full bodies puts you in scope for <strong>SOC&nbsp;2 / ISO&nbsp;27001</strong> for enterprise sales; align that work with the CASA assessment to avoid paying twice.</p>
+
+<h3 class="sub" id="cc-casa">3.2 &middot; Google restricted-scope CASA verification</h3>
+<div class="callout warn"><div class="h"><span class="ico w"></span>The true launch long-pole &mdash; recurring, not one-time</div>
+<p><code>gmail.readonly</code> forces <strong>restricted-scope verification + an annual third-party CASA assessment</strong> (self-scan no longer allowed; effectively Tier&nbsp;3 / pen-test; multi-week lead time; low-thousands&ndash;tens-of-thousands USD/year). Budget the <strong>assessor</strong>, the <strong>verified consent screen + privacy policy + branding</strong> work, and a hard rule: the OAuth app must be <strong>"In production" before any real onboarding</strong> ("Testing" revokes refresh tokens after 7 days, caps 100 users). Prefer <code>gmail.metadata</code> &rarr; <code>gmail.modify</code> (Tier&nbsp;2 SENSITIVE) and treat <code>gmail.readonly</code> as a deliberate, separately-budgeted escalation. Treat the <strong>annual re-assessment</strong> and periodic provider-classification re-verification as standing operational line items.</p></div>
+
+<h4>Onboarding as a sequenced product flow (previously unowned)</h4>
+<p>No subsystem sequenced onboarding end-to-end; it must be a single flow: <strong>OAuth consent (incremental scope) &rarr; Google verification/branding gate (precondition, done once) &rarr; link mailbox to existing user (multi-account-per-user) &rarr; cursor-BEFORE-backfill &rarr; resumable first backfill &rarr; create watch/subscription &rarr; arm renewal &rarr; account ACTIVE with a freshness heartbeat.</strong> Re-auth (<code>NEEDS_REAUTH</code>/<code>INTERACTION_REQUIRED</code>) re-enters this flow at the consent step without re-backfilling.</p>
+
+<h3 class="sub" id="cc-gdpr">3.3 &middot; GDPR / data residency / right-to-erasure</h3>
+<div class="callout warn"><div class="h"><span class="ico w"></span>One orchestrated erasure workflow across ALL stores (previously fragmented)</div>
+<p>Crypto-shred exists in three places independently (OAuth per-account DEK, Storage per-tenant KEK, canonical tombstones) but no single auditable delete workflow fans out across them. Build a <strong>GDPR/CCPA erasure orchestrator</strong> that, for an account/tenant delete, executes and <em>proves completion</em> across: Postgres rows (tombstone) &rarr; S3 blobs (crypto-shred DEK + lifecycle expire) &rarr; search index (delete by account routing) &rarr; DLQ items &rarr; Redis caches &rarr; audit-log redaction policy &rarr; <strong>provider token revocation</strong>. Crypto-shred (destroy the per-account DEK) makes bodies unrecoverable without rewriting petabytes; emit a tombstone so re-sync can't resurrect data. Honor legal-hold exemptions.</p></div>
+<div class="callout warn"><div class="h"><span class="ico w"></span>Multi-region residency (previously unaddressed) &mdash; structural, retrofit-expensive</div>
+<p>EU mailbox data must stay in EU. This forces <strong>regional pinning of the token vault, blob store, Postgres shards, search indices, and Pub/Sub topics</strong> &mdash; a structural decision that is expensive to retrofit. Decide the residency model (region-per-tenant routing key) <strong>before</strong> Phase&nbsp;3 sharding hardens. DB-per-tenant in a pinned region remains the escape hatch for the handful of customers demanding physical/region isolation.</p></div>
+
+<h3 class="sub" id="cc-cost">3.4 &middot; Cost-to-operate &amp; unit economics</h3>
+<p>Unquantified cost can sink the model. A <strong>$/mailbox/month estimate is required before committing to full-body storage and per-tenant envelope encryption.</strong> Material drivers, scaled from the storage math (1M accounts &asymp; ~75TB hot Postgres + ~7.5PB object store):</p>
+<div class="tbl-wrap"><table>
+  <caption>Cost drivers to model per mailbox/month (order-of-magnitude buckets, not quotes)</caption>
+  <thead><tr><th>Driver</th><th>Cost shape</th><th>Lever</th></tr></thead>
+  <tbody>
+    <tr><td>Object store (bodies+attachments)</td><td class="dim">~7.5PB &times; tiered $/GB; largest line</td><td class="dim">Lifecycle to IA/Glacier; per-tenant dedup; defer/skip full-body for metadata-only tiers</td></tr>
+    <tr><td>Hot Postgres + indexes</td><td class="dim">~75TB &times; 1.5&ndash;3&times; for indexes; node + IOPS</td><td class="dim">Time-partition retention DROP; snippet-not-body in rows</td></tr>
+    <tr><td><strong>KMS API calls</strong></td><td class="dim"><strong>Billed per op</strong>: every token refresh + every body encrypt/decrypt</td><td class="dim">DEK caching window; batch crypto; avoid decrypt-on-read for cold bodies</td></tr>
+    <tr><td>Pub/Sub + webhook ingress + egress</td><td class="dim">Per-message + egress on body fetch</td><td class="dim">Debounce/coalesce per account; keep compute co-region with provider</td></tr>
+    <tr><td>Search cluster</td><td class="dim">OpenSearch/Typesense nodes scale with corpus</td><td class="dim">Defer to Phase&nbsp;3; PG FTS until ~10&ndash;50M msgs</td></tr>
+    <tr><td>Temporal / Redis</td><td class="dim">History shards, Redis memory at high account counts</td><td class="dim">BullMQ-only early; capacity-plan before scale</td></tr>
+    <tr><td><strong>CASA assessment</strong></td><td class="dim">Low-thousands&ndash;tens-of-thousands USD/yr fixed</td><td class="dim">Amortize across mailboxes; align with SOC 2</td></tr>
+  </tbody>
+</table></div>
+
+<h3 class="sub" id="cc-obs">3.5 &middot; Observability &amp; SLOs</h3>
+<div class="callout info"><div class="h"><span class="ico i"></span>Freshness-based, not just error-based</div>
+<p>The most dangerous failure across every subsystem is <strong>silent staleness</strong>: expired Gmail watch, dropped Graph subscription, stuck cursor, dead Pub/Sub, missed renewal &mdash; <em>none throw an HTTP error</em>. Define a <strong>per-account sync-lag / freshness SLO</strong> (e.g. "p99 account advances within N minutes of a known change") and alert when an account simply <strong>stops advancing</strong>, independent of error rate. Pair it with error-rate, 429/<code>Retry-After</code>-seconds, quota-units-consumed-vs-ceiling, breaker state, DLQ depth, renewal-failure, and dedup-rate metrics, all tracked against an error budget.</p></div>
+
+<h3 class="sub" id="cc-gaps">3.6 &middot; Domains no subsystem owned (must be assigned)</h3>
+<div class="grid2">
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Outbound deliverability &amp; sender reputation</div><p>Write-back covers idempotent send mechanics but nothing owns <strong>SPF/DKIM/DMARC alignment, send-on-behalf, bounce/NDR + feedback-loop (complaint) handling, or provider abuse detection</strong>. When sends land in spam or are rejected, someone must process the bounce and pause/flag the account. Assign this to a <strong>Deliverability service</strong> adjacent to the outbox.</p></div>
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Shared / delegated mailboxes &amp; send-as</div><p>The "one human = N mailboxes" model breaks for <strong>shared mailboxes (N humans = 1 mailbox)</strong>, Graph delegated/send-as, and distribution lists. Auth, dedup, and write-back attribution all need a shared-mailbox principal model &mdash; deferred to Phase&nbsp;4 but must not be designed out.</p></div>
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Search write-path consistency</div><p>Nobody owned how indexing is triggered from the canonical upsert, reindex-on-schema-change, per-tenant index lifecycle. Make the search index a <strong>rebuildable derived store</strong> fed by a CDC/outbox off the canonical write, with reconciliation tooling; PG+S3 stays source of truth.</p></div>
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Backpressure contract between subsystems</div><p>When the rate limiter throttles or the DLQ fills, nothing specified how pressure propagates backward. Define it: <strong>ingress keeps acking fast (durability first) but the queue applies per-tenant admission control; optimistic writes are accepted but the outbox surfaces "pending/degraded" state to the app</strong> rather than each layer assuming the next absorbs the spike.</p></div>
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Online schema migration on sharded Citus</div><p>Row-level tenancy's "batch-migrate" advantage needs a real plan: <strong>online DDL / column-add + backfill across shards and time-partitions without downtime</strong> (e.g. additive columns, chunked backfill jobs through the same limiter, partition-aware rollout). Multi-billion-row blocking DDL is an outage.</p></div>
+  <div class="callout warn"><div class="h"><span class="ico w"></span>Provider test harness &amp; extensibility</div><p>The "provider-abstracted" framing is only validated against two providers; the RFC822 threading is the one genuinely neutral piece. Build a <strong>test/staging harness</strong>: sandbox Gmail/Graph tenants, replayable Pub/Sub, simulated 429/410/404/<code>invalid_grant</code>, and CASA-scope validation pre-submission &mdash; these failure modes are nearly impossible to unit-test otherwise. Treat Apple/iCloud &amp; IMAP/JMAP as future adapters, not assumptions.</p></div>
+</div>
+
+<!-- ============================ 4. ROADMAP ============================ -->
+<h2 class="sec" id="roadmap"><span class="num">4</span>Phased Delivery Roadmap</h2>
+<hr class="sec-rule">
+<p>Sequenced so the <strong>launch-gating, retrofit-expensive decisions come first</strong> (CASA clock, token vault, internal UUIDs, cursor-before-backfill) and the hard-to-reverse scaling work (sharding, per-tenant envelope keys, dedicated search) comes only when genuinely strained. Push is layered on top of polling; the second provider is what validates the abstraction.</p>
+
+<div class="tbl-wrap"><table>
+  <caption>Phased roadmap &mdash; subsystem mapping and rough effort</caption>
+  <thead><tr><th>Phase</th><th>Goal</th><th>Subsystems &amp; key work</th><th>Effort</th></tr></thead>
+  <tbody>
+    <tr>
+      <td><strong>Phase 0</strong><br><span class="badge">decisions</span></td>
+      <td>De-risk the launch gates, before scale code</td>
+      <td class="dim"><strong>CASA / Auth, build-vs-buy.</strong> Submit Google OAuth verification + start the CASA clock immediately if <code>gmail.readonly</code> is needed (long-pole). Pick minimal scope set (metadata/modify first). Move app to "In production". Prototype against a managed sync API (Aurinko/Unipile) to de-risk product while the engine is built.</td>
+      <td><span class="badge eff">~weeks</span></td>
+    </tr>
+    <tr>
+      <td><strong>Phase 1</strong><br><span class="badge">MVP</span></td>
+      <td>Single provider, read-only, polling-first</td>
+      <td class="dim"><strong>Auth, Sync, Model, Storage, Observability.</strong> Pick ONE provider (Graph: no CASA, delegated, per-folder delta; or Gmail: CASA gate, single cursor). Build Token Service + envelope vault (<em>foundational, cannot retrofit</em>), canonical model (UUID + provider-id map, <strong>Graph internetMessageId/immutable-id rule</strong>), resumable backfill, cursor-incremental sync with <strong>cursor-BEFORE-backfill</strong>, idempotent upserts, <strong>freshness/sync-lag metric</strong>. <em>Skip push</em> &mdash; poll under the horizon. PG FTS only. No sharding (single Postgres). Bodies in S3 with SSE; defer per-tenant envelope keys.</td>
+      <td><span class="badge eff">~1&ndash;2 quarters</span></td>
+    </tr>
+    <tr>
+      <td><strong>Phase 2</strong><br><span class="badge">2nd provider</span></td>
+      <td>Second provider + push + write-back</td>
+      <td class="dim"><strong>Push, Write-back, Rate-limit, Workers.</strong> Introduce the provider abstraction for real (now validated against two providers, exposing leaky assumptions). Gmail watch+Pub/Sub and Graph subscriptions as <strong>wake-up signals ON TOP of the polling net</strong>. Renewal schedulers with jitter. Outbox write-back: <strong>draft-first idempotent send</strong>, field-level LWW + label op-log. Rate-limit layer: hierarchical Redis token buckets (Gmail units, Graph requests + concurrency 4), per-account circuit breakers, DLQ with monitored replay.</td>
+      <td><span class="badge eff">~1&ndash;2 quarters</span></td>
+    </tr>
+    <tr>
+      <td><strong>Phase 3</strong><br><span class="badge">scale</span></td>
+      <td>Scale + reliability hardening</td>
+      <td class="dim"><strong>Storage, Workers, GDPR.</strong> <code>account_id</code> sharding (Citus) + time-partitioning <em>only when single Postgres is genuinely strained</em> (sharding early is hard to reverse). Dedicated search engine (OpenSearch/Typesense) as rebuildable derived store, per-account routing. Temporal orchestration sagas, WRR/DRR fairness, hot-account bulkheading, KEDA autoscaling on backlog + oldest-pending-age. Per-tenant envelope encryption + the <strong>unified crypto-shred/GDPR-erasure workflow</strong> across all stores. Online-DDL strategy; deliverability service; backpressure contract.</td>
+      <td><span class="badge eff">~2+ quarters</span></td>
+    </tr>
+    <tr>
+      <td><strong>Phase 4</strong><br><span class="badge">enterprise</span></td>
+      <td>Enterprise + compliance</td>
+      <td class="dim"><strong>Auth, Residency, Compliance.</strong> Graph app-only opt-in (Application Access Policy/RBAC), CAE claims-challenge handling, <strong>shared/delegated mailboxes &amp; send-as</strong>, data-residency regional sharding, SOC 2/ISO alignment folded into the recurring CASA assessment, DB-per-tenant isolation for the few requiring physical/region isolation. Annual CASA re-assessment + provider-limit/classification drift re-verification become <strong>standing operational line items, not projects</strong>.</td>
+      <td><span class="badge eff">ongoing</span></td>
+    </tr>
+  </tbody>
+</table></div>
+
+<!-- ============================ 5. RISKS ============================ -->
+<h2 class="sec" id="risks"><span class="num">5</span>Key Risks &amp; Open Questions</h2>
+<hr class="sec-rule">
+
+<div class="callout risk"><div class="h"><span class="ico x"></span>Top risks (carry into every phase review)</div>
+<ol>
+  <li><strong>CASA / restricted-scope</strong> is a multi-week, annually recurring, paid gate that can suspend production access if the re-assessment lapses &mdash; the single biggest launch dependency.</li>
+  <li><strong>Token vault single dependency</strong>: KMS outage halts all refresh fleet-wide; a CMK/Token-Service compromise exposes every mailbox.</li>
+  <li><strong>Silent staleness</strong> (expired watch, dropped subscription, stuck cursor, dead Pub/Sub) throws no error &mdash; only a freshness SLO catches it.</li>
+  <li><strong>Microsoft 24h refresh-token inactivity expiry</strong> + frequent rotation: any missed daily refresh or rotation race mass-breaks accounts.</li>
+  <li><strong>Cursor invalidation storms</strong> after an outage trigger simultaneous full resyncs that self-throttle unless run through the same limiter at low priority.</li>
+  <li><strong>Shared-ceiling noisy neighbor</strong>: one hot tenant exhausts Gmail's 1.2M u/min project or Graph's 130k/10s app ceiling and throttles everyone &mdash; fairness is not optional.</li>
+  <li><strong>Double-send</strong> on ambiguous failure is irreversible and user-visible without the draft-first + Sent-lookup guard.</li>
+  <li><strong>Graph id mutation</strong> on move duplicates rows / orphans queued ops unless immutable-ids (or internetMessageId fallback) is enforced fleet-wide.</li>
+  <li><strong>Unit economics</strong>: ~7.5PB object store + KMS-per-call billing may make full-body storage + per-tenant envelope encryption uneconomical at the target price point.</li>
+  <li><strong>Provider drift</strong>: quota numbers, scope tiers, token/CAE defaults, and subscription lifetimes change &mdash; hardcoded assumptions become wrong (and the report itself flagged inconsistent horizon/lifetime figures).</li>
+</ol></div>
+
+<div class="callout info"><div class="h"><span class="ico i"></span>Open questions to resolve before committing</div>
+<ol>
+  <li><strong>Build vs buy:</strong> Are self-hosting/data-control and dual-provider unification genuinely core differentiators? If not, buy the sync substrate and build only the canonical model + product on top.</li>
+  <li><strong>Scope reality:</strong> Does the product truly need <code>gmail.readonly</code> (full body), or can it ship on <code>metadata</code>+<code>modify</code> and avoid Tier&nbsp;3 CASA entirely?</li>
+  <li><strong>Full-body storage:</strong> Do we store bodies at all, or fetch-on-demand for some tiers, given the ~7.5PB / KMS / search-encryption trade-offs?</li>
+  <li><strong>Residency model:</strong> Which regions must we pin, and is region-per-tenant routing decided before Phase&nbsp;3 sharding hardens?</li>
+  <li><strong>Immutable IDs:</strong> Confirm Graph immutable-id preference is adopted fleet-wide so the write-back remap path can be retired (vs maintaining the internetMessageId fallback indefinitely).</li>
+  <li><strong>Encryption vs search posture per tenant tier:</strong> which tenants get true client-side-encrypted (no full-body BM25) vs in-perimeter indexed bodies?</li>
+  <li><strong>Shared-mailbox model:</strong> when do we commit to the N-humans-1-mailbox principal model, and does Phase 1's identity schema leave room for it?</li>
+  <li><strong>SOC 2 timing:</strong> can we sequence the SOC 2 / ISO work to share artifacts with the annual CASA assessment and avoid paying twice?</li>
+</ol></div>
+
+<div class="footer">
+  Reference architecture synthesized from per-subsystem design findings and an integrated critic review. Provider mechanics (Gmail History API / <code>historyId</code> / watch + Pub/Sub; Microsoft Graph <code>/messages/delta</code> / <code>deltaLink</code> / change notifications; quota and lifetime figures) reflect documented behavior as of the source findings and must be re-verified against live provider documentation before implementation &mdash; classification, quota, and lifetime defaults drift over time.
+</div>
+
+</main>
+</div>
+</body>
+</html>

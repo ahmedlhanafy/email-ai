@@ -1,0 +1,137 @@
+import { z } from 'zod'
+import type { LabelId, MessageId } from '@shared/domain/ids'
+import type { ChangeSet } from '@shared/domain/events'
+import {
+  AI_LABELS,
+  AI_LABEL_COLORS,
+  type AiLabelName,
+  type Message
+} from '@shared/domain/model'
+import type { Repositories } from '../storage/repositories'
+import type { AIService } from '../ai/types'
+import { NoChatBackendError } from '../ai/types'
+import type { EventBus } from '../core/event-bus'
+import type { Logger } from '../core/logger'
+import { heuristicLabel, type LabelGuess } from './heuristics'
+
+const BATCH = 8
+
+const labelSchema = z.object({
+  label: z.enum(AI_LABELS),
+  confidence: z.number().min(0).max(1).optional()
+})
+
+export interface LabelerOptions {
+  /** allow LLM classification via Ollama; falls back to heuristics on any failure */
+  useLLM?: boolean
+}
+
+/**
+ * Classifies every incoming message into the AI taxonomy. LLM-first (Ollama, JSON output, zod-
+ * validated) with a deterministic heuristic fallback that always works offline. Manual labels win
+ * over AI (handled at the message_labels source level).
+ */
+export class Labeler {
+  private labelIds = new Map<string, LabelId>()
+  private queue: MessageId[] = []
+  private running = false
+  private useLLM: boolean
+
+  constructor(
+    private repos: Repositories,
+    private ai: AIService,
+    private bus: EventBus,
+    private log: Logger,
+    opts?: LabelerOptions
+  ) {
+    this.useLLM = opts?.useLLM ?? true
+  }
+
+  onChangeSet(cs: ChangeSet): void {
+    for (const it of cs.items) if (!it.deleted && it.isNew) this.queue.push(it.messageId)
+    void this.drain()
+  }
+
+  async backfillUnlabeled(): Promise<void> {
+    for (const id of this.repos.messages.listUnlabeled(2000)) this.queue.push(id)
+    await this.drain()
+  }
+
+  private labelId(name: AiLabelName): LabelId {
+    let id = this.labelIds.get(name)
+    if (!id) {
+      id = this.repos.labels.ensureLabel({
+        accountId: null,
+        name,
+        kind: 'system',
+        color: AI_LABEL_COLORS[name]
+      })
+      this.labelIds.set(name, id)
+    }
+    return id
+  }
+
+  private async classify(m: Message): Promise<LabelGuess> {
+    if (this.useLLM) {
+      try {
+        const out = await this.ai.chat(
+          [
+            {
+              role: 'system',
+              content:
+                'You classify emails into exactly one category. Respond ONLY with JSON ' +
+                '{"label": <one of the categories>, "confidence": <0..1>}. Categories: ' +
+                AI_LABELS.join(', ') +
+                '. "Action needed" = the recipient must do/decide/reply something. ' +
+                '"Awaiting reply" = recipient already replied and waits on the other party. ' +
+                '"FYI" = informational, no action. Be strict.'
+            },
+            {
+              role: 'user',
+              content: `From: ${m.from.name ?? ''} <${m.from.email}>\nSubject: ${m.subject}\n\n${m.bodyText.slice(0, 1200)}`
+            }
+          ],
+          { json: true, temperature: 0 }
+        )
+        const parsed = labelSchema.safeParse(JSON.parse(out))
+        if (parsed.success) {
+          return { label: parsed.data.label, confidence: parsed.data.confidence ?? 0.75 }
+        }
+        this.log.warn('LLM label failed validation; using heuristic')
+      } catch (e) {
+        if (e instanceof NoChatBackendError) this.useLLM = false
+        else this.log.warn('LLM label error; using heuristic', e)
+      }
+    }
+    return heuristicLabel(m)
+  }
+
+  private async drain(): Promise<void> {
+    if (this.running) return
+    this.running = true
+    try {
+      while (this.queue.length > 0) {
+        const batch = this.queue.splice(0, BATCH)
+        for (const id of batch) {
+          const m = this.repos.messages.get(id)
+          if (!m) continue
+          // don't relabel if a manual label already exists
+          if (m.labels.some((l) => l.source === 'manual')) continue
+          const guess = await this.classify(m)
+          const labelId = this.labelId(guess.label)
+          this.repos.labels.assign(id, labelId, 'ai', guess.confidence)
+          this.bus.emit('labels:assigned', {
+            messageId: id,
+            threadId: m.threadId,
+            label: guess.label,
+            confidence: guess.confidence
+          })
+        }
+      }
+    } catch (e) {
+      this.log.error('labeler failed', e)
+    } finally {
+      this.running = false
+    }
+  }
+}

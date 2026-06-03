@@ -1,0 +1,154 @@
+import { app, BrowserWindow, shell } from 'electron'
+import { join } from 'path'
+import { resolvePaths } from './core/paths'
+import { ConfigStore } from './core/config'
+import { createLogger } from './core/logger'
+import { IpcRegistry } from './ipc/registry'
+import { EventBus } from './core/event-bus'
+import { Scheduler } from './core/scheduler'
+import type { ServiceContainer } from './core/service-container'
+import { registerAll } from './ipc/register-all'
+import { initStorage } from './storage'
+import { runSelfTests } from './selftest'
+import { SecretStore } from './core/secret-store'
+import { ProviderRegistry } from './providers/provider-registry'
+import { SyncManager } from './sync/sync-manager'
+import { OnDeviceAI } from './ai/ai-service'
+import { SearchService } from './search/search-service'
+import { EmbeddingIndexer } from './search/embedding-indexer'
+import { Labeler } from './labeling/labeler'
+import { QueryService } from './nlquery/query-service'
+import { CatchMeUpService } from './catchup/catchup-service'
+import { HeartbeatService } from './heartbeat/heartbeat-service'
+
+function initServices(c: ServiceContainer): void {
+  const secrets = new SecretStore(c.paths, c.logger.child('secrets'))
+  c.secrets = secrets
+  const mode = c.config.get().providerMode
+  const providers = new ProviderRegistry(
+    c.repos!,
+    { secrets, logger: c.logger.child('provider'), tickMs: 0 },
+    mode
+  )
+  providers.ensureAccountRows()
+  c.providers = providers
+  const sync = new SyncManager(c.repos!, providers, c.bus, c.logger.child('sync'))
+  c.sync = sync
+
+  const ai = new OnDeviceAI(c.config.get(), c.paths, c.logger.child('ai'), { embedBackend: 'auto' })
+  c.ai = ai
+  c.search = new SearchService(c.repos!, ai, c.logger.child('search'))
+
+  // ChangeSet fan-out: new mail is auto-embedded and auto-labeled post-commit.
+  const indexer = new EmbeddingIndexer(c.repos!, ai, c.bus, c.logger.child('embed'))
+  const labeler = new Labeler(c.repos!, ai, c.bus, c.logger.child('label'))
+  c.indexer = indexer
+  c.labeler = labeler
+  sync.onChangeSet((cs) => indexer.onChangeSet(cs))
+  sync.onChangeSet((cs) => labeler.onChangeSet(cs))
+
+  c.nlQuery = new QueryService(c.repos!, ai, c.search, c.logger.child('ask'))
+  c.catchUp = new CatchMeUpService(c.repos!, ai, c.logger.child('catchup'))
+  c.heartbeat = new HeartbeatService(c.repos!, ai, c.bus, c.scheduler, c.config, c.logger.child('heartbeat'))
+}
+
+let mainWindow: BrowserWindow | null = null
+
+function buildContainer(): ServiceContainer {
+  const logger = createLogger('main')
+  const paths = resolvePaths()
+  const config = new ConfigStore()
+  const registry = new IpcRegistry(logger.child('ipc'))
+  const bus = new EventBus(registry)
+  const scheduler = new Scheduler(logger.child('scheduler'))
+  return { paths, config, logger, registry, bus, scheduler }
+}
+
+function createWindow(container: ServiceContainer): BrowserWindow {
+  const win = new BrowserWindow({
+    width: 1480,
+    height: 940,
+    minWidth: 920,
+    show: false,
+    title: 'email-ai',
+    backgroundColor: '#ffffff',
+    // Frameless with native macOS traffic lights inset over the content.
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 16, y: 17 },
+    webPreferences: {
+      preload: join(__dirname, '../preload/index.js'),
+      sandbox: true,
+      contextIsolation: true,
+      nodeIntegration: false
+    }
+  })
+
+  win.on('ready-to-show', () => win.show())
+  win.webContents.on('did-finish-load', () => {
+    container.bus.emit('app:ready', { version: app.getVersion() })
+  })
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    void shell.openExternal(url)
+    return { action: 'deny' }
+  })
+
+  if (!app.isPackaged && process.env['ELECTRON_RENDERER_URL']) {
+    void win.loadURL(process.env['ELECTRON_RENDERER_URL'])
+  } else {
+    void win.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+  return win
+}
+
+// Self-test runs headless with ephemeral DBs and must not contend for the single-instance lock
+// (so it can run while a dev instance is open).
+const isSelfTest = process.argv.includes('--selftest')
+const gotLock = isSelfTest ? true : app.requestSingleInstanceLock()
+if (!gotLock) {
+  app.quit()
+} else {
+  app.on('second-instance', () => {
+    if (mainWindow) {
+      if (mainWindow.isMinimized()) mainWindow.restore()
+      mainWindow.focus()
+    }
+  })
+
+  app.whenReady().then(async () => {
+    const container = buildContainer()
+    container.logger.info('app ready', `v${app.getVersion()} · provider=${container.config.get().providerMode}`)
+    initStorage(container)
+    initServices(container)
+
+    const selftestIdx = process.argv.indexOf('--selftest')
+    if (selftestIdx !== -1) {
+      const only = process.argv.slice(selftestIdx + 1).filter((a) => !a.startsWith('-'))
+      const ok = await runSelfTests(container, only)
+      app.exit(ok ? 0 : 1)
+      return
+    }
+
+    registerAll(container)
+    mainWindow = createWindow(container)
+
+    // initial sync, then embed + label backfill, then live push simulation
+    void container.ai!.refreshChatAvailability()
+    void container.sync!
+      .syncAll()
+      .then(async () => {
+        await container.indexer!.backfillPending()
+        await container.labeler!.backfillUnlabeled()
+        container.sync!.startWatching()
+        container.heartbeat!.start()
+      })
+      .catch((e) => container.logger.error('startup sync/index failed', e))
+
+    app.on('activate', () => {
+      if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow(container)
+    })
+  })
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') app.quit()
+  })
+}
