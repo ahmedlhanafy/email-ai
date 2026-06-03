@@ -1,4 +1,4 @@
-import type { AccountId, ProviderMessageId, ProviderThreadId } from '@shared/domain/ids'
+import type { AccountId, MessageId, ProviderMessageId, ProviderThreadId } from '@shared/domain/ids'
 import type { Attachment, EmailAddress, ProviderKind } from '@shared/domain/model'
 
 /**
@@ -66,13 +66,39 @@ export interface ChangesResult {
   resyncRequired?: boolean
 }
 
+export interface SendAttachment {
+  filename: string
+  mimeType: string
+  /** base64-encoded bytes */
+  data: string
+}
+
 export interface SendInput {
+  /** send-as alias to put in the From header; defaults to the account's primary address */
+  from?: string
   to: EmailAddress[]
   cc?: EmailAddress[]
+  bcc?: EmailAddress[]
   subject: string
   bodyText: string
+  bodyHtml?: string
+  attachments?: SendAttachment[]
   /** when replying, the provider thread to attach to */
   inReplyToThreadId?: ProviderThreadId
+  /** canonical message id of the reply target — used to resolve In-Reply-To/References headers */
+  inReplyToMessageId?: MessageId
+  /**
+   * Resolved internetMessageId (the RFC822 Message-ID header value, incl. angle brackets) of the
+   * reply target. The handler resolves this from inReplyToMessageId before sending; providers put
+   * it in the In-Reply-To header and append it to References.
+   */
+  inReplyToInternetMessageId?: string
+  /**
+   * Resolved References chain (ordered RFC822 Message-ID header values) for the reply target's
+   * thread. The handler builds this from the parent's References + its Message-ID; providers emit
+   * it verbatim as the References header.
+   */
+  referencesInternetMessageIds?: string[]
 }
 
 /**
@@ -114,6 +140,16 @@ export interface MailProvider {
   modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void>
   move(providerId: ProviderMessageId, folder: string): Promise<void>
   send(input: SendInput): Promise<void>
+
+  // ---- drafts (synced to the provider) ----
+  /** Create a provider-side draft from the compose payload. Returns its provider-native id. */
+  createDraft(input: SendInput): Promise<{ providerDraftId: string }>
+  /** Overwrite an existing provider draft with the latest compose payload. */
+  updateDraft(providerDraftId: string, input: SendInput): Promise<void>
+  /** Delete a provider draft (e.g. on discard). */
+  deleteDraft(providerDraftId: string): Promise<void>
+  /** Send a previously-created provider draft (used when sending a saved draft). */
+  sendDraft(providerDraftId: string): Promise<void>
 
   /** Release timers / connections. */
   dispose(): void

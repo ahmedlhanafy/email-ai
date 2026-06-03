@@ -13,6 +13,7 @@ import { runSelfTests } from './selftest'
 import { SecretStore } from './core/secret-store'
 import { ProviderRegistry } from './providers/provider-registry'
 import { SyncManager } from './sync/sync-manager'
+import { OutboxEngine } from './sync/outbox-engine'
 import { OnDeviceAI } from './ai/ai-service'
 import { SearchService } from './search/search-service'
 import { EmbeddingIndexer } from './search/embedding-indexer'
@@ -35,6 +36,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   )
   providers.ensureAccountRows()
   const sync = new SyncManager(repos, providers, core.bus, core.logger.child('sync'))
+  const outbox = new OutboxEngine(repos, providers, sync, core.bus, core.logger.child('outbox'))
 
   const ai = new OnDeviceAI(core.config.get(), core.paths, core.logger.child('ai'), { embedBackend: 'auto' })
   const search = new SearchService(repos, ai, core.logger.child('search'))
@@ -55,6 +57,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     repos,
     providers,
     sync,
+    outbox,
     ai,
     search,
     indexer,
@@ -154,6 +157,10 @@ if (!gotLock) {
         await container.labeler.backfillUnlabeled()
         container.sync.startWatching()
         container.heartbeat.start()
+        // Retry due outbox rows (backoff/restart recovery) + TTL-sweep stale echo fingerprints.
+        container.scheduler.every('outbox-drain', 30_000, () => container.outbox.drain())
+        container.scheduler.every('echo-sweep', 5 * 60_000, () => container.sync.echo.sweep())
+        void container.outbox.drain()
       })
       .catch((e) => container.logger.error('startup sync/index failed', e))
 

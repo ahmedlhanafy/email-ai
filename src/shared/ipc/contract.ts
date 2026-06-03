@@ -8,6 +8,9 @@ import type {
   Thread,
   Message,
   Label,
+  Draft,
+  DraftMode,
+  EmailAddress,
   ProviderFamily,
   WellKnownFolder
 } from '../domain/model'
@@ -93,6 +96,64 @@ export interface IpcRequestMap {
   'mail:removeLabel': { req: { messageId: MessageId; labelId: LabelId }; res: { ok: true } }
   /** create a custom user filter (label). */
   'labels:create': { req: { name: string; color?: string | null }; res: Label }
+
+  // ---- compose / send / drafts (Phase 2/WS3) ----
+  /**
+   * Queue an outgoing message to the durable outbox and return fast (the send happens async via the
+   * outbox engine). If `draftId` is given the originating draft is deleted on successful send.
+   * For a reply/forward, pass `inReplyToMessageId` — the handler resolves In-Reply-To/References +
+   * the provider thread id from that message before sending.
+   */
+  'mail:send': {
+    req: {
+      accountId: AccountId
+      to: EmailAddress[]
+      cc?: EmailAddress[]
+      bcc?: EmailAddress[]
+      subject: string
+      bodyText: string
+      bodyHtml?: string | null
+      attachments?: ComposeAttachment[]
+      from?: string
+      draftId?: string
+      inReplyToMessageId?: MessageId
+    }
+    res: { ok: true }
+  }
+  /**
+   * Local-first autosave of a compose draft, then a best-effort sync to the provider draft API
+   * (create/update) persisting provider_draft_id. Idempotent: pass the returned draft id back on
+   * subsequent saves. Cheap enough to call on a debounce.
+   */
+  'mail:saveDraft': {
+    req: {
+      draftId?: string
+      accountId: AccountId
+      to: EmailAddress[]
+      cc?: EmailAddress[]
+      bcc?: EmailAddress[]
+      subject: string
+      bodyText: string
+      bodyHtml?: string | null
+      attachments?: ComposeAttachment[]
+      mode: DraftMode
+      threadId?: ThreadId | null
+      inReplyToMessageId?: MessageId | null
+    }
+    res: Draft
+  }
+  'mail:listDrafts': { req: { accountIds?: AccountId[] }; res: Draft[] }
+  'mail:getDraft': { req: { id: string }; res: Draft }
+  /** Delete a draft locally and, if it was synced, from the provider. */
+  'mail:deleteDraft': { req: { id: string }; res: { ok: true } }
+}
+
+/** Attachment payload the renderer sends with a compose/send request (base64 bytes inline). */
+export interface ComposeAttachment {
+  filename: string
+  mimeType: string
+  /** base64-encoded bytes */
+  data: string
 }
 
 // Event channels (main -> renderer, fire-and-forget broadcast).
@@ -105,6 +166,10 @@ export interface IpcEventMap {
   'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>
+  /** A queued send was delivered (Sent copy will arrive via the subsequent sync). */
+  'mail:sent': { accountId: AccountId; draftId: string | null }
+  /** A compose draft was created/updated/deleted; the renderer refreshes its drafts list. */
+  'mail:draftsChanged': { accountId: AccountId }
 }
 
 export type IpcChannel = keyof IpcRequestMap

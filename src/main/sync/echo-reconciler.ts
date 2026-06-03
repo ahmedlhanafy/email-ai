@@ -1,12 +1,21 @@
+import { createHash } from 'crypto'
 import type { AccountId, ProviderMessageId } from '@shared/domain/ids'
+import type { EmailAddress } from '@shared/domain/model'
+import type { PendingWritesRepo } from '../storage/repositories'
 
 /**
  * Suppresses the provider "echo" of our own write-backs so a local mutation doesn't bounce back
  * as an external change. The SAME fingerprint() must be used on the write path and the ingest path.
- * v1: in-memory with TTL (durable pending_local_writes table is a Phase 7 hardening).
+ *
+ * Durable: backed by the pending_local_writes table (PendingWritesRepo) so suppression survives a
+ * restart. A TTL sweep (sweep()) is run periodically off the scheduler to evict stale fingerprints.
  */
-const TTL_MS = 60_000
+const TTL_MS = 5 * 60_000
 
+/**
+ * Fingerprint for a flag write-back (isRead / isStarred). Deterministically recomputable from the
+ * echoed provider message at ingest time, so commitBatch can match-and-suppress it.
+ */
 export function fingerprint(
   accountId: AccountId,
   providerId: ProviderMessageId,
@@ -16,23 +25,45 @@ export function fingerprint(
   return `${accountId}|${providerId}|${kind}|${value}`
 }
 
+/**
+ * Content fingerprint for an outgoing send. We don't know the provider-native id of our own sent
+ * message ahead of time (providers mint the Message-ID / id server-side), so we key on a stable
+ * content signature (recipient + subject + body) that the ingest path can recompute from the echoed
+ * message. Used to suppress a duplicate *inbound* delivery of our own send (NOT the Sent copy, which
+ * we deliberately let through — see commitBatch).
+ */
+export function sendFingerprint(
+  accountId: AccountId,
+  to: EmailAddress[],
+  subject: string,
+  bodyText: string
+): string {
+  const recipients = to
+    .map((a) => a.email.trim().toLowerCase())
+    .sort()
+    .join(',')
+  const sig = createHash('sha1')
+    .update(`${recipients}\n${subject.trim()}\n${bodyText.trim()}`)
+    .digest('hex')
+  return `${accountId}|send|${sig}`
+}
+
 export class EchoReconciler {
-  private pending = new Map<string, number>()
+  constructor(private pending: PendingWritesRepo) {}
 
   recordLocalWrite(fp: string): void {
-    this.pending.set(fp, Date.now() + TTL_MS)
+    this.pending.add(fp)
   }
 
   /** Returns true if this incoming change matches a recent local write (and consumes it). */
   shouldSuppress(fp: string): boolean {
-    const exp = this.pending.get(fp)
-    if (exp === undefined) return false
+    if (!this.pending.has(fp)) return false
     this.pending.delete(fp)
-    return exp > Date.now()
+    return true
   }
 
-  sweep(): void {
-    const now = Date.now()
-    for (const [k, exp] of this.pending) if (exp <= now) this.pending.delete(k)
+  /** TTL eviction of fingerprints whose echo never arrived (run off the scheduler). */
+  sweep(now: number = Date.now()): void {
+    this.pending.sweepOlderThan(now - TTL_MS)
   }
 }

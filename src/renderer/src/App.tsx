@@ -9,6 +9,7 @@ import { CompanionPane } from './components/CompanionPane'
 import { SidebarDrawer } from './components/SidebarDrawer'
 import { CommandPalette } from './components/CommandPalette'
 import { SettingsOverlay, NudgesOverlay } from './components/Overlays'
+import { ComposeOverlay } from './components/ComposeOverlay'
 import { Onboarding } from './components/Onboarding'
 
 export function App(): JSX.Element {
@@ -21,6 +22,7 @@ export function App(): JSX.Element {
   const onChangeset = useStore((s) => s.onChangeset)
   const onNudge = useStore((s) => s.onNudge)
   const onSyncStatus = useStore((s) => s.onSyncStatus)
+  const loadDrafts = useStore((s) => s.loadDrafts)
 
   useEffect(() => {
     void init()
@@ -30,6 +32,12 @@ export function App(): JSX.Element {
   useIpcEvent('labels:assigned', () => onChangeset())
   useIpcEvent('nudge:new', (n) => onNudge(n))
   useIpcEvent('sync:status', (s) => onSyncStatus(s))
+  useIpcEvent('mail:sent', () => {
+    if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
+  })
+  useIpcEvent('mail:draftsChanged', () => {
+    if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
+  })
 
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
@@ -38,7 +46,8 @@ export function App(): JSX.Element {
         e.preventDefault()
         s.setCmdk(!s.cmdkOpen)
       } else if (e.key === 'Escape') {
-        if (s.cmdkOpen) s.setCmdk(false)
+        if (s.compose) s.closeCompose()
+        else if (s.cmdkOpen) s.setCmdk(false)
         else if (s.sidebarOpen) s.setSidebar(false)
         else if (s.companionFull) s.setCompanionFull(false)
         else if (s.detail) s.closeDetail()
@@ -91,6 +100,7 @@ export function App(): JSX.Element {
       <CommandPalette />
       <SettingsOverlay />
       <NudgesOverlay />
+      <ComposeOverlay />
     </div>
   )
 }

@@ -31,6 +31,7 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     email: 'ahmed@gmail.com',
     displayName: 'Ahmed',
     aliases: ['ahmed@gmail.com'],
+    signature: null,
     createdAt: Date.now()
   }
 
@@ -122,6 +123,62 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     const st = repos.syncState.get(accountId)
     assertEqual(st!.cursor, 'cursor-2', 'cursor persisted')
     assertEqual(st!.phase, 'incremental', 'phase persisted across partial save')
+  })
+
+  await s.check('draft upsert/get round-trips (cc/bcc/attachments preserved)', () => {
+    const d = repos.drafts.upsert({
+      accountId,
+      mode: 'reply',
+      to: [{ email: 'a@x.com' }],
+      cc: [{ email: 'c@x.com' }],
+      bcc: [{ email: 'b@x.com' }],
+      subject: 'hi',
+      bodyText: 'body',
+      bodyHtml: '<p>body</p>',
+      attachments: [{ id: 'att-0', filename: 'f.pdf', mimeType: 'application/pdf', size: 0 }]
+    })
+    const got = repos.drafts.get(d.id)
+    assert(got, 'draft not found')
+    assertEqual(got!.cc[0]?.email, 'c@x.com', 'cc roundtrip')
+    assertEqual(got!.bcc[0]?.email, 'b@x.com', 'bcc roundtrip')
+    assertEqual(got!.attachments.length, 1, 'attachments roundtrip')
+    // setProviderDraftId must NOT clobber cc/bcc/html/attachments.
+    repos.drafts.setProviderDraftId(d.id, 'prov-draft-1')
+    const after = repos.drafts.get(d.id)
+    assertEqual(after!.providerDraftId, 'prov-draft-1', 'provider id persisted')
+    assertEqual(after!.cc[0]?.email, 'c@x.com', 'cc survives setProviderDraftId')
+    assertEqual(after!.bcc[0]?.email, 'b@x.com', 'bcc survives setProviderDraftId')
+    assertEqual(after!.bodyHtml, '<p>body</p>', 'html survives setProviderDraftId')
+    assertEqual(after!.attachments.length, 1, 'attachments survive setProviderDraftId')
+  })
+
+  await s.check('outbox enqueue persists + claimNext is atomic', () => {
+    const id = repos.outbox.enqueue({
+      accountId,
+      draftId: null,
+      payload: { to: [{ email: 'a@x.com' }], subject: 'q', bodyText: 'b' }
+    })
+    assert(repos.outbox.list('queued').some((o) => o.id === id), 'queued row not persisted')
+    const claimed = repos.outbox.claimNext()
+    assert(claimed && claimed.id === id, 'claimNext did not return the queued row')
+    assertEqual(claimed!.status, 'sending', 'claimed row flipped to sending')
+    assertEqual(claimed!.payload.subject, 'q', 'payload roundtrip')
+    assert(repos.outbox.claimNext() === null, 'claimNext should not re-claim a sending row')
+    repos.outbox.markSent(id)
+    assert(repos.outbox.list('sent').some((o) => o.id === id), 'markSent not persisted')
+  })
+
+  await s.check('pending_local_writes suppression round-trips + TTL sweep', () => {
+    const fp = 'fp-test-1'
+    repos.pendingWrites.add(fp, Date.now() - 10 * 60_000)
+    assert(repos.pendingWrites.has(fp), 'fingerprint not persisted')
+    repos.pendingWrites.delete(fp)
+    assert(!repos.pendingWrites.has(fp), 'fingerprint not consumed')
+    repos.pendingWrites.add('fp-old', Date.now() - 10 * 60_000)
+    repos.pendingWrites.add('fp-new', Date.now())
+    repos.pendingWrites.sweepOlderThan(Date.now() - 5 * 60_000)
+    assert(!repos.pendingWrites.has('fp-old'), 'stale fingerprint not swept')
+    assert(repos.pendingWrites.has('fp-new'), 'fresh fingerprint wrongly swept')
   })
 
   db.close()

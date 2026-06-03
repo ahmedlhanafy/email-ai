@@ -30,6 +30,7 @@ export function registerAccountsHandlers(c: AppContainer): void {
       email: profile.email,
       displayName: profile.displayName,
       aliases: profile.aliases,
+      signature: null,
       createdAt: Date.now()
     })
 

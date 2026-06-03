@@ -23,6 +23,7 @@ import {
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import type { Logger } from '../../core/logger'
 import { htmlToText } from './html-to-text'
+import { buildMimeMessage, generateMessageId } from './mime-builder'
 
 /**
  * Real Gmail adapter (Gmail API via googleapis). Implemented but INACTIVE until OAuth credentials
@@ -450,6 +451,45 @@ export class GmailProvider implements MailProvider {
     })
   }
 
+  // ---- drafts (synced to the provider) ----
+
+  async createDraft(input: SendInput): Promise<{ providerDraftId: string }> {
+    const gmail = await this.client()
+    const raw = this.buildRawMessage(input)
+    const threadId = input.inReplyToThreadId ? (input.inReplyToThreadId as string) : undefined
+    const resp = await gmail.users.drafts.create({
+      userId: USER_ID,
+      requestBody: { message: { raw, threadId } }
+    })
+    const id = resp.data.id
+    if (!id) throw new Error('Gmail drafts.create did not return a draft id')
+    return { providerDraftId: id }
+  }
+
+  async updateDraft(providerDraftId: string, input: SendInput): Promise<void> {
+    const gmail = await this.client()
+    const raw = this.buildRawMessage(input)
+    const threadId = input.inReplyToThreadId ? (input.inReplyToThreadId as string) : undefined
+    await gmail.users.drafts.update({
+      userId: USER_ID,
+      id: providerDraftId,
+      requestBody: { message: { raw, threadId } }
+    })
+  }
+
+  async deleteDraft(providerDraftId: string): Promise<void> {
+    const gmail = await this.client()
+    await gmail.users.drafts.delete({ userId: USER_ID, id: providerDraftId })
+  }
+
+  async sendDraft(providerDraftId: string): Promise<void> {
+    const gmail = await this.client()
+    await gmail.users.drafts.send({
+      userId: USER_ID,
+      requestBody: { id: providerDraftId }
+    })
+  }
+
   async getAttachment(
     providerId: ProviderMessageId,
     attachmentId: string
@@ -683,33 +723,18 @@ export class GmailProvider implements MailProvider {
     return parts
   }
 
-  private formatAddress(a: EmailAddress): string {
-    return a.name ? `${this.encodeHeaderWord(a.name)} <${a.email}>` : a.email
-  }
-
-  private encodeHeaderWord(text: string): string {
-    // Use RFC 2047 encoding for any non-ASCII display name; otherwise quote if needed.
-    if (/^[\x20-\x7E]*$/.test(text)) {
-      return /[",<>()]/.test(text) ? `"${text.replace(/"/g, '\\"')}"` : text
-    }
-    return `=?UTF-8?B?${Buffer.from(text, 'utf8').toString('base64')}?=`
-  }
-
+  /** Build the RFC822 message and base64url-encode it for users.messages/drafts. */
   private buildRawMessage(input: SendInput): string {
-    const me = this.formatAddress({ name: this.cfg.displayName, email: this.cfg.email })
-    const lines: string[] = []
-    lines.push(`From: ${me}`)
-    lines.push(`To: ${input.to.map((a) => this.formatAddress(a)).join(', ')}`)
-    if (input.cc && input.cc.length > 0) {
-      lines.push(`Cc: ${input.cc.map((a) => this.formatAddress(a)).join(', ')}`)
-    }
-    lines.push(`Subject: ${this.encodeHeaderWord(input.subject)}`)
-    lines.push('MIME-Version: 1.0')
-    lines.push('Content-Type: text/plain; charset="UTF-8"')
-    lines.push('Content-Transfer-Encoding: 8bit')
-    lines.push('')
-    lines.push(input.bodyText)
-    const rfc822 = lines.join('\r\n')
+    const fromEmail = input.from ?? this.cfg.email
+    const from: EmailAddress =
+      fromEmail === this.cfg.email
+        ? { name: this.cfg.displayName, email: fromEmail }
+        : { email: fromEmail }
+    const domain = fromEmail.split('@')[1] || 'localhost'
+    const rfc822 = buildMimeMessage(input, {
+      from,
+      messageId: generateMessageId(domain)
+    })
     return Buffer.from(rfc822, 'utf8').toString('base64url')
   }
 }

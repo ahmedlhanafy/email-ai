@@ -146,6 +146,52 @@ const migrations: Migration[] = [
         CREATE INDEX idx_nudges_active ON nudges(dismissed, created_at DESC);
       `)
     }
+  },
+  {
+    version: 3,
+    name: 'compose-spine',
+    up: (db) => {
+      db.exec(`
+        ALTER TABLE accounts ADD COLUMN signature TEXT;
+
+        CREATE TABLE drafts (
+          id                      TEXT PRIMARY KEY,
+          account_id              TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          provider_draft_id       TEXT,
+          mode                    TEXT NOT NULL DEFAULT 'new',
+          thread_id               TEXT,
+          in_reply_to_message_id  TEXT,
+          to_json                 TEXT NOT NULL DEFAULT '[]',
+          cc_json                 TEXT NOT NULL DEFAULT '[]',
+          bcc_json                TEXT NOT NULL DEFAULT '[]',
+          subject                 TEXT NOT NULL DEFAULT '',
+          body_text               TEXT NOT NULL DEFAULT '',
+          body_html               TEXT,
+          attachments_json        TEXT NOT NULL DEFAULT '[]',
+          updated_at              INTEGER NOT NULL,
+          created_at              INTEGER NOT NULL
+        );
+        CREATE INDEX idx_drafts_account ON drafts(account_id, updated_at DESC);
+
+        CREATE TABLE outbox (
+          id              TEXT PRIMARY KEY,
+          account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+          draft_id        TEXT,
+          payload_json    TEXT NOT NULL,
+          status          TEXT NOT NULL DEFAULT 'queued',
+          attempts        INTEGER NOT NULL DEFAULT 0,
+          last_error      TEXT,
+          next_attempt_at INTEGER NOT NULL,
+          created_at      INTEGER NOT NULL
+        );
+        CREATE INDEX idx_outbox_claim ON outbox(status, next_attempt_at);
+
+        CREATE TABLE pending_local_writes (
+          fingerprint TEXT PRIMARY KEY,
+          created_at  INTEGER NOT NULL
+        );
+      `)
+    }
   }
 ]
 

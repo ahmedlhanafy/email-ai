@@ -524,19 +524,83 @@ export class GraphProvider implements MailProvider {
   }
 
   async send(input: SendInput): Promise<void> {
-    const toRecipients = input.to.map((a) => this.toRecipient(a))
-    const ccRecipients = (input.cc ?? []).map((a) => this.toRecipient(a))
     await this.getClient()
       .api('/me/sendMail')
       .post({
-        message: {
-          subject: input.subject,
-          body: { contentType: 'text', content: input.bodyText },
-          toRecipients,
-          ccRecipients
-        },
+        message: this.buildGraphMessage(input),
         saveToSentItems: true
       })
+  }
+
+  // ---- drafts (synced to the provider) ----
+
+  /** Create a draft message resource (POST /me/messages creates it in Drafts). */
+  async createDraft(input: SendInput): Promise<{ providerDraftId: string }> {
+    const created = (await this.getClient()
+      .api('/me/messages')
+      .post(this.buildGraphMessage(input))) as GraphMessage
+    if (!created.id) throw new Error('Graph POST /me/messages did not return a draft id')
+    return { providerDraftId: created.id }
+  }
+
+  /** Overwrite a draft's fields. PATCH replaces recipients/body wholesale. */
+  async updateDraft(providerDraftId: string, input: SendInput): Promise<void> {
+    await this.getClient().api(`/me/messages/${providerDraftId}`).patch(this.buildGraphMessage(input))
+  }
+
+  async deleteDraft(providerDraftId: string): Promise<void> {
+    await this.getClient().api(`/me/messages/${providerDraftId}`).delete()
+  }
+
+  /** Send a draft created via POST /me/messages. */
+  async sendDraft(providerDraftId: string): Promise<void> {
+    await this.getClient().api(`/me/messages/${providerDraftId}/send`).post({})
+  }
+
+  /**
+   * Build the Graph message resource shared by sendMail / draft create / draft patch. Sets HTML or
+   * text body, recipients, base64 file attachments, and In-Reply-To/References via
+   * internetMessageHeaders when the (handler-resolved) reply headers are present.
+   */
+  private buildGraphMessage(input: SendInput): Record<string, unknown> {
+    const hasHtml = typeof input.bodyHtml === 'string' && input.bodyHtml.length > 0
+    const message: Record<string, unknown> = {
+      subject: input.subject,
+      body: hasHtml
+        ? { contentType: 'html', content: input.bodyHtml }
+        : { contentType: 'text', content: input.bodyText },
+      toRecipients: input.to.map((a) => this.toRecipient(a)),
+      ccRecipients: (input.cc ?? []).map((a) => this.toRecipient(a)),
+      bccRecipients: (input.bcc ?? []).map((a) => this.toRecipient(a))
+    }
+
+    if (input.from) {
+      message.from = this.toRecipient({ email: input.from })
+    }
+
+    if (input.attachments && input.attachments.length > 0) {
+      message.attachments = input.attachments.map((att) => ({
+        '@odata.type': '#microsoft.graph.fileAttachment',
+        name: att.filename,
+        contentType: att.mimeType,
+        contentBytes: att.data
+      }))
+    }
+
+    // Custom internet headers must each be <= 5 and names must start with "X-" OR be standard
+    // threading headers, which Graph allows on draft/create. In-Reply-To/References are accepted.
+    const headers: Array<{ name: string; value: string }> = []
+    if (input.inReplyToInternetMessageId) {
+      headers.push({ name: 'In-Reply-To', value: input.inReplyToInternetMessageId })
+      const refs =
+        input.referencesInternetMessageIds && input.referencesInternetMessageIds.length > 0
+          ? input.referencesInternetMessageIds
+          : [input.inReplyToInternetMessageId]
+      headers.push({ name: 'References', value: refs.join(' ') })
+    }
+    if (headers.length > 0) message.internetMessageHeaders = headers
+
+    return message
   }
 
   async getAttachment(

@@ -97,6 +97,7 @@ export class ProviderRegistry {
           email: cfg.email,
           displayName: cfg.displayName,
           aliases: cfg.aliases,
+          signature: null,
           createdAt: Date.now()
         })
       }

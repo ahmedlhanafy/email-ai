@@ -9,6 +9,7 @@ import type { Repositories } from '../storage/repositories'
 import type { SecretStore } from './secret-store'
 import type { ProviderRegistry } from '../providers/provider-registry'
 import type { SyncManager } from '../sync/sync-manager'
+import type { OutboxEngine } from '../sync/outbox-engine'
 import type { AIService } from '../ai/types'
 import type { SearchService } from '../search/search-service'
 import type { EmbeddingIndexer } from '../search/embedding-indexer'
@@ -42,6 +43,7 @@ export interface AppContainer extends CoreContainer {
   repos: Repositories
   providers: ProviderRegistry
   sync: SyncManager
+  outbox: OutboxEngine
   ai: AIService
   search: SearchService
   indexer: EmbeddingIndexer

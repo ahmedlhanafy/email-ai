@@ -37,6 +37,7 @@ export function SidebarDrawer(): JSX.Element {
   const createFilter = useStore((s) => s.createFilter)
   const setNudges = useStore((s) => s.setNudges)
   const setSettings = useStore((s) => s.setSettings)
+  const openCompose = useStore((s) => s.openCompose)
 
   const account = accounts[0]
 
@@ -137,6 +138,15 @@ export function SidebarDrawer(): JSX.Element {
         </nav>
 
         <div className="sb-foot">
+          <div
+            className="sb-item"
+            onClick={() => {
+              openCompose('new')
+              setSidebar(false)
+            }}
+          >
+            <span>Compose</span>
+          </div>
           <div className="sb-item" onClick={() => setNudges(true)}>
             <span>Nudges</span>
             {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}

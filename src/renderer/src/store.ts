@@ -5,9 +5,13 @@ import type {
   Thread,
   Message,
   Label,
+  Draft,
+  DraftMode,
+  EmailAddress,
   ProviderFamily,
   WellKnownFolder
 } from '@shared/domain/model'
+import type { ComposeAttachment } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus } from '@shared/domain/events'
 import type { AICapabilities } from '@shared/domain/ai'
@@ -30,6 +34,67 @@ export interface ChatTurn {
 interface ThreadDetail {
   thread: Thread
   messages: Message[]
+}
+
+/**
+ * In-memory compose form. Attachment bytes (base64) live here because a saved draft only
+ * round-trips attachment metadata (DraftsRepo persists size=0/no bytes) — the UI must keep the
+ * bytes and re-supply them on mail:send.
+ */
+export interface ComposeState {
+  /** persisted draft id once an autosave has happened (else null for a brand-new compose) */
+  draftId: string | null
+  accountId: AccountId
+  mode: DraftMode
+  /** reply/forward target thread, else null */
+  threadId: ThreadId | null
+  /** canonical message id being replied to, else null */
+  inReplyToMessageId: MessageId | null
+  to: string
+  cc: string
+  bcc: string
+  showCcBcc: boolean
+  subject: string
+  bodyText: string
+  attachments: ComposeAttachment[]
+}
+
+/** Prefill payload accepted by openCompose for reply/forward/draft entry points. */
+export interface ComposePrefill {
+  draftId?: string | null
+  accountId?: AccountId
+  threadId?: ThreadId | null
+  inReplyToMessageId?: MessageId | null
+  to?: EmailAddress[]
+  cc?: EmailAddress[]
+  bcc?: EmailAddress[]
+  subject?: string
+  bodyText?: string
+  attachments?: ComposeAttachment[]
+}
+
+function fmtAddr(a: EmailAddress): string {
+  return a.name ? `${a.name} <${a.email}>` : a.email
+}
+
+function fmtAddrList(list: EmailAddress[] | undefined): string {
+  return (list ?? []).map(fmtAddr).join(', ')
+}
+
+/** Parse a comma/semicolon-separated address field into EmailAddress[]. Tolerant of `Name <a@b>`. */
+export function parseAddrList(raw: string): EmailAddress[] {
+  return raw
+    .split(/[,;]+/)
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((token) => {
+      const m = token.match(/^(.*?)<([^>]+)>$/)
+      if (m) {
+        const name = m[1].trim()
+        return name ? { name, email: m[2].trim() } : { email: m[2].trim() }
+      }
+      return { email: token }
+    })
 }
 
 interface AppState {
@@ -74,6 +139,16 @@ interface AppState {
   /** width of the inbox list column in px (resizable + persisted) */
   inboxWidth: number
 
+  // ---- compose ----
+  /** active compose form, or null when the composer is closed */
+  compose: ComposeState | null
+  /** true while a send/saveDraft round-trip is in flight */
+  composeBusy: boolean
+  /** last compose error surfaced in the composer, else null */
+  composeError: string | null
+  /** drafts list for the Drafts folder view (mail:listDrafts) */
+  drafts: Draft[]
+
   init: () => Promise<void>
   setCompanion: (on: boolean) => void
   setCompanionFull: (on: boolean) => void
@@ -108,6 +183,23 @@ interface AppState {
   loadReminders: () => Promise<void>
   createReminder: (title: string, dueAt: number) => Promise<void>
   refreshAiStatus: () => Promise<void>
+  // ---- compose ----
+  /** Open the composer for a new message (mode='new') or with a reply/forward/draft prefill. */
+  openCompose: (mode: DraftMode, prefill?: ComposePrefill) => void
+  /** Open an existing draft by id (loads via mail:getDraft) into the composer. */
+  openDraft: (id: string) => Promise<void>
+  /** Patch the active compose form (no-op when the composer is closed). */
+  updateCompose: (patch: Partial<ComposeState>) => void
+  /** Close the composer without saving/deleting. */
+  closeCompose: () => void
+  /** Persist the current compose form via mail:saveDraft; returns the saved draft id. */
+  saveDraft: () => Promise<string | null>
+  /** Queue the current compose form via mail:send, then close + refresh. */
+  send: () => Promise<void>
+  /** Delete the active (or given) draft and close the composer if it was open. */
+  discardDraft: (id?: string) => Promise<void>
+  /** Reload the drafts list for the Drafts folder view. */
+  loadDrafts: () => Promise<void>
   onChangeset: () => void
   onNudge: (n: Nudge) => void
   onSyncStatus: (s: SyncStatus) => void
@@ -158,6 +250,10 @@ export const useStore = create<AppState>((set, get) => ({
   accountError: null,
   surfaced: [],
   inboxWidth: loadInboxWidth(),
+  compose: null,
+  composeBusy: false,
+  composeError: null,
+  drafts: [],
 
   async init() {
     const [accounts, labels] = await Promise.all([
@@ -267,6 +363,12 @@ export const useStore = create<AppState>((set, get) => ({
 
   async setFolder(folder) {
     set({ activeFolder: folder, activeLabel: null })
+    if (folder === 'drafts') {
+      // Drafts folder shows compose drafts (mail:listDrafts), not synced threads.
+      await get().loadDrafts()
+      set({ detail: null, selectedThreadId: null })
+      return
+    }
     await get().refreshThreads()
     // Preview the first thread of the newly-selected folder without marking it read.
     const first = get().threads[0]
@@ -429,6 +531,141 @@ export const useStore = create<AppState>((set, get) => ({
   async refreshAiStatus() {
     const aiStatus = await invoke('ai:status', {})
     set({ aiStatus })
+  },
+
+  openCompose(mode, prefill) {
+    const accounts = get().accounts
+    const accountId =
+      prefill?.accountId ?? get().compose?.accountId ?? accounts[0]?.id
+    if (!accountId) return
+    const signature = accounts.find((a) => a.id === accountId)?.signature ?? null
+    // For a brand-new compose, seed the body with the account signature (editable). For
+    // reply/forward the quoted original already carries the body — append the signature above it.
+    let bodyText = prefill?.bodyText ?? ''
+    if (signature) {
+      bodyText = bodyText ? `${signature}\n\n${bodyText}` : `\n\n${signature}`
+    }
+    const cc = fmtAddrList(prefill?.cc)
+    const bcc = fmtAddrList(prefill?.bcc)
+    set({
+      compose: {
+        draftId: prefill?.draftId ?? null,
+        accountId,
+        mode,
+        threadId: prefill?.threadId ?? null,
+        inReplyToMessageId: prefill?.inReplyToMessageId ?? null,
+        to: fmtAddrList(prefill?.to),
+        cc,
+        bcc,
+        showCcBcc: cc.length > 0 || bcc.length > 0,
+        subject: prefill?.subject ?? '',
+        bodyText,
+        attachments: prefill?.attachments ?? []
+      },
+      composeBusy: false,
+      composeError: null
+    })
+  },
+
+  async openDraft(id) {
+    const draft = await invoke('mail:getDraft', { id })
+    const cc = fmtAddrList(draft.cc)
+    const bcc = fmtAddrList(draft.bcc)
+    set({
+      compose: {
+        draftId: draft.id,
+        accountId: draft.accountId,
+        mode: draft.mode,
+        threadId: draft.threadId,
+        inReplyToMessageId: draft.inReplyToMessageId,
+        to: fmtAddrList(draft.to),
+        cc,
+        bcc,
+        showCcBcc: cc.length > 0 || bcc.length > 0,
+        subject: draft.subject,
+        bodyText: draft.bodyText,
+        // Attachment bytes are NOT round-tripped through a saved draft (metadata only); start empty.
+        attachments: []
+      },
+      composeBusy: false,
+      composeError: null
+    })
+  },
+
+  updateCompose(patch) {
+    set((s) => (s.compose ? { compose: { ...s.compose, ...patch } } : {}))
+  },
+
+  closeCompose() {
+    set({ compose: null, composeBusy: false, composeError: null })
+  },
+
+  async saveDraft() {
+    const c = get().compose
+    if (!c) return null
+    const saved = await invoke('mail:saveDraft', {
+      ...(c.draftId ? { draftId: c.draftId } : {}),
+      accountId: c.accountId,
+      to: parseAddrList(c.to),
+      cc: parseAddrList(c.cc),
+      bcc: parseAddrList(c.bcc),
+      subject: c.subject,
+      bodyText: c.bodyText,
+      attachments: c.attachments,
+      mode: c.mode,
+      threadId: c.threadId,
+      inReplyToMessageId: c.inReplyToMessageId
+    })
+    // Persist the returned id so subsequent (debounced) saves update the same draft.
+    set((s) => (s.compose ? { compose: { ...s.compose, draftId: saved.id } } : {}))
+    return saved.id
+  },
+
+  async send() {
+    const c = get().compose
+    if (!c || get().composeBusy) return
+    const to = parseAddrList(c.to)
+    if (to.length === 0) {
+      set({ composeError: 'Add at least one recipient.' })
+      return
+    }
+    set({ composeBusy: true, composeError: null })
+    try {
+      await invoke('mail:send', {
+        accountId: c.accountId,
+        to,
+        cc: parseAddrList(c.cc),
+        bcc: parseAddrList(c.bcc),
+        subject: c.subject,
+        bodyText: c.bodyText,
+        attachments: c.attachments,
+        ...(c.draftId ? { draftId: c.draftId } : {}),
+        ...(c.inReplyToMessageId ? { inReplyToMessageId: c.inReplyToMessageId } : {})
+      })
+      set({ compose: null, composeBusy: false, composeError: null })
+      await get().refreshThreads()
+      if (get().activeFolder === 'drafts') await get().loadDrafts()
+    } catch (e) {
+      set({
+        composeBusy: false,
+        composeError: e instanceof Error ? e.message : String(e)
+      })
+    }
+  },
+
+  async discardDraft(id) {
+    const targetId = id ?? get().compose?.draftId ?? null
+    const composeOpen = get().compose !== null
+    if (targetId) await invoke('mail:deleteDraft', { id: targetId })
+    if (composeOpen && (!id || id === get().compose?.draftId)) {
+      set({ compose: null, composeBusy: false, composeError: null })
+    }
+    if (get().activeFolder === 'drafts') await get().loadDrafts()
+  },
+
+  async loadDrafts() {
+    const drafts = await invoke('mail:listDrafts', {})
+    set({ drafts })
   },
 
   onChangeset() {

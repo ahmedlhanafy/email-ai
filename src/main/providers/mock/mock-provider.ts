@@ -124,6 +124,9 @@ export class MockProvider implements MailProvider {
   private family: ProviderFamily
   private timer: ReturnType<typeof setInterval> | null = null
   private tickMs: number
+  /** In-memory provider-side drafts (fake ids). Mocks never round-trip to a backend. */
+  private drafts = new Map<string, SendInput>()
+  private draftSeq = 0
 
   constructor(opts: MockProviderOptions) {
     this.kind = opts.kind
@@ -179,6 +182,28 @@ export class MockProvider implements MailProvider {
   }
 
   send(_input: SendInput): Promise<void> {
+    return Promise.resolve()
+  }
+
+  createDraft(input: SendInput): Promise<{ providerDraftId: string }> {
+    const providerDraftId = `mock-draft-${++this.draftSeq}`
+    this.drafts.set(providerDraftId, input)
+    return Promise.resolve({ providerDraftId })
+  }
+
+  updateDraft(providerDraftId: string, input: SendInput): Promise<void> {
+    this.drafts.set(providerDraftId, input)
+    return Promise.resolve()
+  }
+
+  deleteDraft(providerDraftId: string): Promise<void> {
+    this.drafts.delete(providerDraftId)
+    return Promise.resolve()
+  }
+
+  sendDraft(providerDraftId: string): Promise<void> {
+    // Sending a mock draft just consumes it (no synthetic Sent message is injected).
+    this.drafts.delete(providerDraftId)
     return Promise.resolve()
   }
 

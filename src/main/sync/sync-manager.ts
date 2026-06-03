@@ -5,13 +5,13 @@ import type { ProviderRegistry } from '../providers/provider-registry'
 import type { Repositories } from '../storage/repositories'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
-import { EchoReconciler } from './echo-reconciler'
+import { EchoReconciler, fingerprint, sendFingerprint } from './echo-reconciler'
 import { toUpsertInput } from './normalize'
 
 export type ChangeSetListener = (cs: ChangeSet) => void
 
 export class SyncManager {
-  readonly echo = new EchoReconciler()
+  readonly echo: EchoReconciler
   private unwatchers: Array<() => void> = []
   private syncing = new Set<string>()
   private listeners: ChangeSetListener[] = []
@@ -21,7 +21,9 @@ export class SyncManager {
     private providers: ProviderRegistry,
     private bus: EventBus,
     private log: Logger
-  ) {}
+  ) {
+    this.echo = new EchoReconciler(repos.pendingWrites)
+  }
 
   /** Downstream consumers (embed/label/catch-up) subscribe to committed ChangeSets. */
   onChangeSet(fn: ChangeSetListener): void {
@@ -133,7 +135,25 @@ export class SyncManager {
       const items: ChangeSetItem[] = []
       for (const op of ops) {
         if ('upsert' in op) {
+          const m = op.upsert
+          // Echo suppression: a send we just performed re-appears as an inbound delivery (a copy
+          // landing in OUR inbox, e.g. when we mail ourselves). Drop that duplicate, but NEVER drop
+          // the Sent copy itself (folder='sent') — that's the wanted result of the send.
+          if (m.folder.trim().toLowerCase() !== 'sent') {
+            const sendFp = sendFingerprint(accountId, m.to, m.subject, m.bodyText)
+            if (this.echo.shouldSuppress(sendFp)) continue
+          }
+          // Flag echo: our own setFlags write bounces back as a full-message upsert. Consume the
+          // matching fingerprint so the change isn't re-broadcast (which would flicker the UI). The
+          // message is still persisted to keep storage authoritative.
+          const readEcho = this.echo.shouldSuppress(
+            fingerprint(accountId, m.providerId, 'isRead', String(m.isRead))
+          )
+          const starEcho = this.echo.shouldSuppress(
+            fingerprint(accountId, m.providerId, 'isStarred', String(m.isStarred))
+          )
           const r = this.repos.messages.upsert(toUpsertInput(accountId, op.upsert))
+          if ((readEcho || starEcho) && !r.isNew) continue
           items.push({ messageId: r.id, threadId: r.threadId, isNew: r.isNew, deleted: false })
         } else {
           const id = this.repos.messages.findIdByProvider(accountId, op.delete)

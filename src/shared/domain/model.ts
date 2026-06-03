@@ -30,6 +30,8 @@ export interface Account {
   displayName: string
   /** All addresses that count as "me" for this account (send-as / aliases). */
   aliases: string[]
+  /** Per-account signature, auto-inserted into compose. null = none. */
+  signature: string | null
   createdAt: number
 }
 
@@ -115,6 +117,31 @@ export interface Thread {
   unreadCount: number
   snippet: string
   labels: MessageLabel[]
+}
+
+/** How a draft was started; drives reply/forward header behavior on send. */
+export type DraftMode = 'new' | 'reply' | 'forward'
+
+/** Canonical compose draft shape returned to the renderer. */
+export interface Draft {
+  id: string
+  accountId: AccountId
+  /** set once the draft has been synced to the provider, else null */
+  providerDraftId: string | null
+  mode: DraftMode
+  /** reply/forward target thread, else null */
+  threadId: ThreadId | null
+  /** canonical message id being replied to, else null */
+  inReplyToMessageId: MessageId | null
+  to: EmailAddress[]
+  cc: EmailAddress[]
+  bcc: EmailAddress[]
+  subject: string
+  bodyText: string
+  bodyHtml: string | null
+  attachments: Attachment[]
+  updatedAt: number
+  createdAt: number
 }
 
 /** AI auto-label taxonomy (system categories). Each maps to a Label with kind='system'. */

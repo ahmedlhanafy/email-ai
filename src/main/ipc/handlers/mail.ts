@@ -37,6 +37,11 @@ export function registerMailHandlers(c: AppContainer): void {
         if (isRead !== undefined) {
           c.sync.echo.recordLocalWrite(fingerprint(msg.accountId, msg.providerId, 'isRead', String(isRead)))
         }
+        if (isStarred !== undefined) {
+          c.sync.echo.recordLocalWrite(
+            fingerprint(msg.accountId, msg.providerId, 'isStarred', String(isStarred))
+          )
+        }
         void provider.setFlags(msg.providerId, { isRead, isStarred }).catch((e) =>
           c.logger.warn('write-back setFlags failed', e)
         )

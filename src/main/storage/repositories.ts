@@ -29,6 +29,8 @@ import {
   familyOf,
   type Account,
   type Attachment,
+  type Draft,
+  type DraftMode,
   type EmailAddress,
   type Label,
   type LabelKind,
@@ -40,6 +42,7 @@ import {
   type WellKnown,
   type WellKnownFolder
 } from '@shared/domain/model'
+import type { SendInput } from '../providers/types'
 
 export interface SyncStateDTO {
   accountId: AccountId
@@ -111,6 +114,9 @@ export class Repositories {
   readonly search: SearchRepo
   readonly reminders: RemindersRepo
   readonly nudges: NudgesRepo
+  readonly drafts: DraftsRepo
+  readonly outbox: OutboxRepo
+  readonly pendingWrites: PendingWritesRepo
 
   constructor(readonly db: DB) {
     this.accounts = new AccountsRepo(db)
@@ -121,6 +127,9 @@ export class Repositories {
     this.syncState = new SyncStateRepo(db)
     this.reminders = new RemindersRepo(db)
     this.nudges = new NudgesRepo(db)
+    this.drafts = new DraftsRepo(db)
+    this.outbox = new OutboxRepo(db)
+    this.pendingWrites = new PendingWritesRepo(db)
   }
 
   /** Run a function inside a single write transaction (enforces single-writer atomicity). */
@@ -135,11 +144,11 @@ class AccountsRepo {
   upsert(a: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, kind, family, email, display_name, aliases, created_at)
-         VALUES (@id, @kind, @family, @email, @displayName, @aliases, @createdAt)
+        `INSERT INTO accounts (id, kind, family, email, display_name, aliases, signature, created_at)
+         VALUES (@id, @kind, @family, @email, @displayName, @aliases, @signature, @createdAt)
          ON CONFLICT(id) DO UPDATE SET
            kind=excluded.kind, family=excluded.family, email=excluded.email,
-           display_name=excluded.display_name, aliases=excluded.aliases`
+           display_name=excluded.display_name, aliases=excluded.aliases, signature=excluded.signature`
       )
       .run({
         id: a.id,
@@ -148,8 +157,14 @@ class AccountsRepo {
         email: a.email,
         displayName: a.displayName,
         aliases: j(a.aliases),
+        signature: a.signature,
         createdAt: a.createdAt
       })
+  }
+
+  /** Update just the per-account signature (null clears it). */
+  setSignature(id: AccountId, signature: string | null): void {
+    this.db.prepare(`UPDATE accounts SET signature = ? WHERE id = ?`).run(signature, id)
   }
 
   list(): Account[] {
@@ -172,6 +187,7 @@ class AccountsRepo {
       email: r.email,
       displayName: r.display_name,
       aliases: p<string[]>(r.aliases, []),
+      signature: r.signature,
       createdAt: r.created_at
     }
   }
@@ -229,6 +245,14 @@ class ThreadsRepo {
   get(threadId: ThreadId): Thread | null {
     const r = this.db.prepare(`SELECT * FROM threads WHERE id = ?`).get(threadId) as ThreadRow | undefined
     return r ? this.map(r) : null
+  }
+
+  /** Resolve the provider-native thread id for a canonical thread (for reply threading on send). */
+  providerThreadId(threadId: ThreadId): ProviderThreadId | null {
+    const r = this.db
+      .prepare(`SELECT provider_thread_id FROM threads WHERE id = ?`)
+      .get(threadId) as { provider_thread_id: string } | undefined
+    return r ? (r.provider_thread_id as ProviderThreadId) : null
   }
 
   list(opts: {
@@ -796,6 +820,241 @@ class NudgesRepo {
   }
 }
 
+export interface UpsertDraftInput {
+  /** omit to create a new draft (id is generated); pass to update in place */
+  id?: string
+  accountId: AccountId
+  providerDraftId?: string | null
+  mode?: DraftMode
+  threadId?: ThreadId | null
+  inReplyToMessageId?: MessageId | null
+  to: EmailAddress[]
+  cc?: EmailAddress[]
+  bcc?: EmailAddress[]
+  subject: string
+  bodyText: string
+  bodyHtml?: string | null
+  attachments?: Attachment[]
+}
+
+class DraftsRepo {
+  constructor(private db: DB) {}
+
+  /** Create or update a draft. Returns the persisted canonical Draft. */
+  upsert(input: UpsertDraftInput): Draft {
+    const now = Date.now()
+    const existing = input.id
+      ? (this.db.prepare(`SELECT * FROM drafts WHERE id = ?`).get(input.id) as DraftRow | undefined)
+      : undefined
+    const id = input.id ?? ulid()
+    const row = {
+      id,
+      accountId: input.accountId,
+      providerDraftId: input.providerDraftId ?? existing?.provider_draft_id ?? null,
+      mode: input.mode ?? (existing?.mode as DraftMode | undefined) ?? 'new',
+      threadId: input.threadId ?? existing?.thread_id ?? null,
+      inReplyToMessageId: input.inReplyToMessageId ?? existing?.in_reply_to_message_id ?? null,
+      toJson: j(input.to),
+      ccJson: j(input.cc ?? []),
+      bccJson: j(input.bcc ?? []),
+      subject: input.subject,
+      bodyText: input.bodyText,
+      bodyHtml: input.bodyHtml ?? null,
+      attachments: j(input.attachments ?? []),
+      updatedAt: now,
+      createdAt: existing?.created_at ?? now
+    }
+    this.db
+      .prepare(
+        `INSERT INTO drafts (id, account_id, provider_draft_id, mode, thread_id, in_reply_to_message_id,
+           to_json, cc_json, bcc_json, subject, body_text, body_html, attachments_json, updated_at, created_at)
+         VALUES (@id, @accountId, @providerDraftId, @mode, @threadId, @inReplyToMessageId,
+           @toJson, @ccJson, @bccJson, @subject, @bodyText, @bodyHtml, @attachments, @updatedAt, @createdAt)
+         ON CONFLICT(id) DO UPDATE SET
+           provider_draft_id=excluded.provider_draft_id, mode=excluded.mode, thread_id=excluded.thread_id,
+           in_reply_to_message_id=excluded.in_reply_to_message_id, to_json=excluded.to_json,
+           cc_json=excluded.cc_json, bcc_json=excluded.bcc_json, subject=excluded.subject,
+           body_text=excluded.body_text, body_html=excluded.body_html, attachments_json=excluded.attachments_json,
+           updated_at=excluded.updated_at`
+      )
+      .run(row)
+    return this.hydrate(this.db.prepare(`SELECT * FROM drafts WHERE id = ?`).get(id) as DraftRow)
+  }
+
+  /** Persist only the provider draft id, leaving every other field untouched. */
+  setProviderDraftId(id: string, providerDraftId: string): void {
+    this.db
+      .prepare(`UPDATE drafts SET provider_draft_id = ?, updated_at = ? WHERE id = ?`)
+      .run(providerDraftId, Date.now(), id)
+  }
+
+  get(id: string): Draft | null {
+    const r = this.db.prepare(`SELECT * FROM drafts WHERE id = ?`).get(id) as DraftRow | undefined
+    return r ? this.hydrate(r) : null
+  }
+
+  listByAccount(accountId: AccountId): Draft[] {
+    const rows = this.db
+      .prepare(`SELECT * FROM drafts WHERE account_id = ? ORDER BY updated_at DESC`)
+      .all(accountId) as DraftRow[]
+    return rows.map((r) => this.hydrate(r))
+  }
+
+  delete(id: string): void {
+    this.db.prepare(`DELETE FROM drafts WHERE id = ?`).run(id)
+  }
+
+  private hydrate(r: DraftRow): Draft {
+    return {
+      id: r.id,
+      accountId: asAccountId(r.account_id),
+      providerDraftId: r.provider_draft_id,
+      mode: r.mode as DraftMode,
+      threadId: r.thread_id ? asThreadId(r.thread_id) : null,
+      inReplyToMessageId: r.in_reply_to_message_id ? asMessageId(r.in_reply_to_message_id) : null,
+      to: p<EmailAddress[]>(r.to_json, []),
+      cc: p<EmailAddress[]>(r.cc_json, []),
+      bcc: p<EmailAddress[]>(r.bcc_json, []),
+      subject: r.subject,
+      bodyText: r.body_text,
+      bodyHtml: r.body_html,
+      attachments: p<Attachment[]>(r.attachments_json, []),
+      updatedAt: r.updated_at,
+      createdAt: r.created_at
+    }
+  }
+}
+
+export type OutboxStatus = 'queued' | 'sending' | 'sent' | 'failed'
+
+export interface OutboxItem {
+  id: string
+  accountId: AccountId
+  draftId: string | null
+  payload: SendInput
+  status: OutboxStatus
+  attempts: number
+  lastError: string | null
+  nextAttemptAt: number
+  createdAt: number
+}
+
+/** Durable send queue: survives restart, enables retry with backoff. */
+class OutboxRepo {
+  constructor(private db: DB) {}
+
+  /** Enqueue a send. Returns the persisted item id. */
+  enqueue(input: {
+    accountId: AccountId
+    draftId?: string | null
+    payload: SendInput
+    nextAttemptAt?: number
+  }): string {
+    const id = ulid()
+    const now = Date.now()
+    this.db
+      .prepare(
+        `INSERT INTO outbox (id, account_id, draft_id, payload_json, status, attempts, last_error, next_attempt_at, created_at)
+         VALUES (@id, @accountId, @draftId, @payload, 'queued', 0, NULL, @nextAttemptAt, @createdAt)`
+      )
+      .run({
+        id,
+        accountId: input.accountId,
+        draftId: input.draftId ?? null,
+        payload: j(input.payload),
+        nextAttemptAt: input.nextAttemptAt ?? now,
+        createdAt: now
+      })
+    return id
+  }
+
+  /**
+   * Atomically claim the oldest queued item whose next_attempt_at is due, flipping it to 'sending'
+   * and bumping attempts. Returns null if nothing is ready. Single-writer makes the select+update safe.
+   */
+  claimNext(now: number = Date.now()): OutboxItem | null {
+    const r = this.db
+      .prepare(
+        `SELECT * FROM outbox WHERE status = 'queued' AND next_attempt_at <= ?
+         ORDER BY next_attempt_at ASC LIMIT 1`
+      )
+      .get(now) as OutboxRow | undefined
+    if (!r) return null
+    this.db
+      .prepare(`UPDATE outbox SET status = 'sending', attempts = attempts + 1 WHERE id = ?`)
+      .run(r.id)
+    return this.hydrate({ ...r, status: 'sending', attempts: r.attempts + 1 })
+  }
+
+  markSent(id: string): void {
+    this.db.prepare(`UPDATE outbox SET status = 'sent', last_error = NULL WHERE id = ?`).run(id)
+  }
+
+  /** Mark failed; if nextAttemptAt is given, requeue for retry, else leave terminally failed. */
+  markFailed(id: string, error: string, nextAttemptAt?: number): void {
+    if (nextAttemptAt !== undefined) {
+      this.db
+        .prepare(`UPDATE outbox SET status = 'queued', last_error = ?, next_attempt_at = ? WHERE id = ?`)
+        .run(error, nextAttemptAt, id)
+    } else {
+      this.db.prepare(`UPDATE outbox SET status = 'failed', last_error = ? WHERE id = ?`).run(error, id)
+    }
+  }
+
+  list(status?: OutboxStatus): OutboxItem[] {
+    const rows = (
+      status
+        ? this.db.prepare(`SELECT * FROM outbox WHERE status = ? ORDER BY created_at`).all(status)
+        : this.db.prepare(`SELECT * FROM outbox ORDER BY created_at`).all()
+    ) as OutboxRow[]
+    return rows.map((r) => this.hydrate(r))
+  }
+
+  private hydrate(r: OutboxRow): OutboxItem {
+    return {
+      id: r.id,
+      accountId: asAccountId(r.account_id),
+      draftId: r.draft_id,
+      payload: p<SendInput>(r.payload_json, { to: [], subject: '', bodyText: '' }),
+      status: r.status as OutboxStatus,
+      attempts: r.attempts,
+      lastError: r.last_error,
+      nextAttemptAt: r.next_attempt_at,
+      createdAt: r.created_at
+    }
+  }
+}
+
+/** Durable backing for the EchoReconciler so own-write suppression survives restart. */
+export class PendingWritesRepo {
+  constructor(private db: DB) {}
+
+  add(fingerprint: string, createdAt: number = Date.now()): void {
+    this.db
+      .prepare(
+        `INSERT INTO pending_local_writes (fingerprint, created_at) VALUES (?, ?)
+         ON CONFLICT(fingerprint) DO UPDATE SET created_at=excluded.created_at`
+      )
+      .run(fingerprint, createdAt)
+  }
+
+  has(fingerprint: string): boolean {
+    return (
+      this.db.prepare(`SELECT 1 FROM pending_local_writes WHERE fingerprint = ?`).get(fingerprint) !==
+      undefined
+    )
+  }
+
+  delete(fingerprint: string): void {
+    this.db.prepare(`DELETE FROM pending_local_writes WHERE fingerprint = ?`).run(fingerprint)
+  }
+
+  /** Evict entries older than the given epoch-ms cutoff (TTL sweep). */
+  sweepOlderThan(cutoff: number): void {
+    this.db.prepare(`DELETE FROM pending_local_writes WHERE created_at < ?`).run(cutoff)
+  }
+}
+
 function mapReminder(r: ReminderRow): Reminder {
   return {
     id: r.id,
@@ -842,6 +1101,7 @@ interface AccountRow {
   email: string
   display_name: string
   aliases: string
+  signature: string | null
   created_at: number
 }
 interface ThreadRow {
@@ -911,4 +1171,32 @@ interface NudgeRow {
   thread_id: string | null
   created_at: number
   dismissed: number
+}
+interface DraftRow {
+  id: string
+  account_id: string
+  provider_draft_id: string | null
+  mode: string
+  thread_id: string | null
+  in_reply_to_message_id: string | null
+  to_json: string
+  cc_json: string
+  bcc_json: string
+  subject: string
+  body_text: string
+  body_html: string | null
+  attachments_json: string
+  updated_at: number
+  created_at: number
+}
+interface OutboxRow {
+  id: string
+  account_id: string
+  draft_id: string | null
+  payload_json: string
+  status: string
+  attempts: number
+  last_error: string | null
+  next_attempt_at: number
+  created_at: number
 }

@@ -1,5 +1,7 @@
 import { useStore } from '../store'
+import { invoke } from '../ipc/client'
 import { EmailBody } from './EmailBody'
+import { replyPrefill, replyAllPrefill, forwardPrefill } from './util'
 import type { Message, Attachment } from '@shared/domain/model'
 
 function aiLabelName(message: Message): string | null {
@@ -34,10 +36,12 @@ function attachmentIcon(mimeType: string): string {
 export function DetailPane(): JSX.Element {
   const detail = useStore((s) => s.detail)
   const labels = useStore((s) => s.labels)
+  const accounts = useStore((s) => s.accounts)
   const closeDetail = useStore((s) => s.closeDetail)
   const setFlags = useStore((s) => s.setFlags)
   const applyLabel = useStore((s) => s.applyLabel)
   const downloadAttachment = useStore((s) => s.downloadAttachment)
+  const openCompose = useStore((s) => s.openCompose)
 
   if (!detail) {
     return (
@@ -54,6 +58,31 @@ export function DetailPane(): JSX.Element {
 
   const userLabels = labels.filter((l) => l.kind === 'user')
   const threadSubject = detail.thread.subject || '(no subject)'
+  // Reply targets the latest message in the thread (last rendered).
+  const lastMessage = detail.messages[detail.messages.length - 1]
+
+  const onReply = (): void => {
+    if (lastMessage) openCompose('reply', replyPrefill(lastMessage, threadSubject))
+  }
+  const onReplyAll = (): void => {
+    if (!lastMessage) return
+    const mine = accounts.find((a) => a.id === lastMessage.accountId)?.aliases ?? []
+    openCompose('reply', replyAllPrefill(lastMessage, threadSubject, mine))
+  }
+  const onForward = async (): Promise<void> => {
+    if (!lastMessage) return
+    // Carry the original attachments by fetching their bytes (base64) so they can be re-sent.
+    const carried = await Promise.all(
+      lastMessage.attachments.map(async (a) => {
+        const { filename, mimeType, data } = await invoke('mail:getAttachment', {
+          messageId: lastMessage.id,
+          attachmentId: a.id
+        })
+        return { filename, mimeType, data }
+      })
+    )
+    openCompose('forward', forwardPrefill(lastMessage, threadSubject, carried))
+  }
 
   return (
     <section className="detail" style={{ display: 'flex' }}>
@@ -62,9 +91,9 @@ export function DetailPane(): JSX.Element {
           ← Inbox
         </span>
         <div className="d-actions">
-          <span>Reply</span>
-          <span>Archive</span>
-          <span>Label</span>
+          <span onClick={onReply}>Reply</span>
+          <span onClick={onReplyAll}>Reply all</span>
+          <span onClick={() => void onForward()}>Forward</span>
         </div>
       </div>
 
@@ -133,7 +162,7 @@ export function DetailPane(): JSX.Element {
           )
         })}
 
-        <div className="d-reply">
+        <div className="d-reply" onClick={onReply}>
           <span className="ph">Reply…</span>
           <span className="send">↵</span>
         </div>
