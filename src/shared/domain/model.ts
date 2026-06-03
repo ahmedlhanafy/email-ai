@@ -117,6 +117,8 @@ export interface Thread {
   unreadCount: number
   snippet: string
   labels: MessageLabel[]
+  /** epoch ms the thread is snoozed until (>now ⇒ hidden from non-snoozed listings); null when not snoozed. */
+  snoozeUntil: number | null
 }
 
 /** How a draft was started; drives reply/forward header behavior on send. */

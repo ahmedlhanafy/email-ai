@@ -1,5 +1,7 @@
 import { useStore } from '../store'
 import type { ProviderFamily } from '@shared/domain/model'
+import type { NudgeKind } from '@shared/domain/reminders'
+import type { ThreadId } from '@shared/domain/ids'
 
 const cardStyle: React.CSSProperties = {
   position: 'absolute',
@@ -173,6 +175,7 @@ const SHORTCUTS: Array<{ keys: string; label: string }> = [
   { keys: '↵ / o', label: 'Open conversation' },
   { keys: 'e', label: 'Archive' },
   { keys: '#', label: 'Trash' },
+  { keys: 'b', label: 'Snooze (boomerang)' },
   { keys: 'x', label: 'Toggle select' },
   { keys: 'u', label: 'Mark unread' },
   { keys: 's', label: 'Star' },
@@ -221,17 +224,36 @@ export function ShortcutsOverlay(): JSX.Element | null {
   )
 }
 
+const NUDGE_KIND_LABEL: Record<NudgeKind, string> = {
+  reminder_due: 'Reminder',
+  awaiting_reply_stale: 'Awaiting reply',
+  unanswered_important: 'Unanswered',
+  action_needed: 'Action needed',
+  snooze_returned: 'Back in Inbox'
+}
+
+const actionStyle: React.CSSProperties = { cursor: 'pointer', color: 'var(--ink)' }
+const mutedActionStyle: React.CSSProperties = { cursor: 'pointer', color: 'var(--gray-1)' }
+
 export function NudgesOverlay(): JSX.Element | null {
   const nudgesOpen = useStore((s) => s.nudgesOpen)
   const nudges = useStore((s) => s.nudges)
   const reminders = useStore((s) => s.reminders)
   const setNudges = useStore((s) => s.setNudges)
   const dismissNudge = useStore((s) => s.dismissNudge)
+  const completeReminder = useStore((s) => s.completeReminder)
+  const snoozeReminder = useStore((s) => s.snoozeReminder)
   const openThreadAndSurface = useStore((s) => s.openThreadAndSurface)
 
   if (!nudgesOpen) return null
 
-  const pendingReminders = reminders.filter((r) => r.status === 'pending')
+  // Show pending + snoozed (rescheduled); completed reminders fall off the list.
+  const liveReminders = reminders.filter((r) => r.status !== 'done')
+
+  const openThread = (threadId: ThreadId | null): void => {
+    if (threadId) void openThreadAndSurface(threadId)
+    setNudges(false)
+  }
 
   return (
     <>
@@ -245,30 +267,28 @@ export function NudgesOverlay(): JSX.Element | null {
           nudges.map((n) => (
             <div
               key={n.id}
-              style={{
-                padding: '12px 0',
-                borderBottom: '1px solid var(--line-soft)'
-              }}
+              style={{ padding: '12px 0', borderBottom: '1px solid var(--line-soft)' }}
             >
+              <div
+                style={{
+                  fontSize: 10,
+                  letterSpacing: '.12em',
+                  textTransform: 'uppercase',
+                  color: 'var(--gray-2)',
+                  marginBottom: 4
+                }}
+              >
+                {NUDGE_KIND_LABEL[n.kind]}
+              </div>
               <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{n.title}</div>
               <div style={{ fontSize: 13, color: 'var(--gray-1)', marginTop: 3 }}>{n.detail}</div>
               <div style={{ display: 'flex', gap: 16, marginTop: 8, fontSize: 12.5 }}>
                 {n.threadId ? (
-                  <span
-                    style={{ cursor: 'pointer', color: 'var(--ink)' }}
-                    onClick={() => {
-                      const id = n.threadId
-                      if (id) void openThreadAndSurface(id)
-                      setNudges(false)
-                    }}
-                  >
-                    Open
+                  <span style={actionStyle} onClick={() => openThread(n.threadId)}>
+                    Open thread
                   </span>
                 ) : null}
-                <span
-                  style={{ cursor: 'pointer', color: 'var(--gray-1)' }}
-                  onClick={() => void dismissNudge(n.id)}
-                >
+                <span style={mutedActionStyle} onClick={() => void dismissNudge(n.id)}>
                   Dismiss
                 </span>
               </div>
@@ -276,7 +296,7 @@ export function NudgesOverlay(): JSX.Element | null {
           ))
         )}
 
-        {pendingReminders.length > 0 ? (
+        {liveReminders.length > 0 ? (
           <>
             <div
               style={{
@@ -289,11 +309,44 @@ export function NudgesOverlay(): JSX.Element | null {
             >
               Reminders
             </div>
-            {pendingReminders.map((r) => (
-              <div key={r.id} style={{ fontSize: 13, color: 'var(--ink-2)', padding: '5px 0' }}>
-                <b>{r.title}</b> · {new Date(r.dueAt).toLocaleString()}
-              </div>
-            ))}
+            {liveReminders.map((r) => {
+              const fired = r.firedAt != null
+              return (
+                <div
+                  key={r.id}
+                  style={{ padding: '10px 0', borderBottom: '1px solid var(--line-soft)' }}
+                >
+                  <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
+                    <b>{r.title}</b> · {new Date(r.dueAt).toLocaleString()}
+                    {fired ? (
+                      <span style={{ marginLeft: 8, color: 'var(--gray-2)', fontSize: 11.5 }}>
+                        fired
+                      </span>
+                    ) : null}
+                  </div>
+                  <div style={{ display: 'flex', gap: 16, marginTop: 7, fontSize: 12.5 }}>
+                    {r.threadId ? (
+                      <span style={actionStyle} onClick={() => openThread(r.threadId)}>
+                        Open thread
+                      </span>
+                    ) : null}
+                    <span style={actionStyle} onClick={() => void completeReminder(r.id)}>
+                      Complete
+                    </span>
+                    <span
+                      style={mutedActionStyle}
+                      onClick={() => {
+                        // Reschedule the reminder: +1h default, or a custom local datetime.
+                        const next = promptReminderSnooze()
+                        if (next != null) void snoozeReminder(r.id, next)
+                      }}
+                    >
+                      Snooze
+                    </span>
+                  </div>
+                </div>
+              )
+            })}
           </>
         ) : null}
 
@@ -303,4 +356,25 @@ export function NudgesOverlay(): JSX.Element | null {
       </div>
     </>
   )
+}
+
+/** Prompt for a reminder reschedule. Returns epoch ms or null. Defaults to +1h on empty. */
+function promptReminderSnooze(): number | null {
+  const seed = new Date(Date.now() + 60 * 60 * 1000)
+  const pad = (n: number): string => String(n).padStart(2, '0')
+  const seedStr = `${seed.getFullYear()}-${pad(seed.getMonth() + 1)}-${pad(seed.getDate())} ${pad(seed.getHours())}:${pad(seed.getMinutes())}`
+  const raw = window.prompt('Remind again at (YYYY-MM-DD HH:MM, local):', seedStr)
+  if (raw == null) return null
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})[ T](\d{1,2}):(\d{2})$/)
+  if (!m) return null
+  const t = new Date(
+    Number(m[1]),
+    Number(m[2]) - 1,
+    Number(m[3]),
+    Number(m[4]),
+    Number(m[5]),
+    0,
+    0
+  ).getTime()
+  return Number.isFinite(t) && t > Date.now() ? t : null
 }

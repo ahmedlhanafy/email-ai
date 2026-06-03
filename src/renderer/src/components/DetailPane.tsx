@@ -1,6 +1,7 @@
 import { useStore } from '../store'
 import { invoke } from '../ipc/client'
 import { EmailBody } from './EmailBody'
+import { SnoozeButton } from './SnoozeMenu'
 import { replyPrefill, replyAllPrefill, forwardPrefill } from './util'
 import type { Message, Attachment } from '@shared/domain/model'
 
@@ -41,6 +42,7 @@ export function DetailPane(): JSX.Element {
   const setFlags = useStore((s) => s.setFlags)
   const archiveThread = useStore((s) => s.archiveThread)
   const trashThread = useStore((s) => s.trashThread)
+  const snoozeThread = useStore((s) => s.snoozeThread)
   const applyLabel = useStore((s) => s.applyLabel)
   const downloadAttachment = useStore((s) => s.downloadAttachment)
   const openCompose = useStore((s) => s.openCompose)
@@ -100,6 +102,7 @@ export function DetailPane(): JSX.Element {
           <span className="d-sep">·</span>
           <span onClick={() => void archiveThread(threadId)}>Archive</span>
           <span onClick={() => void trashThread(threadId)}>Trash</span>
+          <SnoozeButton align="right" onPick={(untilMs) => void snoozeThread(threadId, untilMs)} />
         </div>
       </div>
 

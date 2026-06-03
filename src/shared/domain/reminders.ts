@@ -11,6 +11,8 @@ export interface Reminder {
   /** epoch ms the reminder is due / should fire */
   dueAt: number
   status: ReminderStatus
+  /** epoch ms a one-shot reminder fired (raised a nudge); null while still pending. Once set the reminder leaves the due set. */
+  firedAt: number | null
   messageId: MessageId | null
   threadId: ThreadId | null
   createdAt: number
@@ -21,6 +23,7 @@ export type NudgeKind =
   | 'awaiting_reply_stale'
   | 'unanswered_important'
   | 'action_needed'
+  | 'snooze_returned'
 
 export interface Nudge {
   id: string

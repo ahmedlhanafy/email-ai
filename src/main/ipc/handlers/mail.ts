@@ -6,8 +6,8 @@ export function registerMailHandlers(c: AppContainer): void {
 
   c.registry.handle('mail:listAccounts', () => repos.accounts.list())
 
-  c.registry.handle('mail:listThreads', ({ accountIds, limit, offset, folder }) =>
-    repos.threads.list({ accountIds, limit, offset, folder })
+  c.registry.handle('mail:listThreads', ({ accountIds, limit, offset, folder, snoozed }) =>
+    repos.threads.list({ accountIds, limit, offset, folder, snoozed })
   )
 
   c.registry.handle('mail:getThread', ({ threadId }) => {

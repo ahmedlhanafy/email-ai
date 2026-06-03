@@ -342,25 +342,38 @@ class ThreadsRepo {
     limit?: number
     offset?: number
     folder?: WellKnownFolder
+    /** when true, return ONLY currently-snoozed threads (the Snoozed view); folder is ignored. */
+    snoozed?: boolean
   }): Thread[] {
     const limit = opts.limit ?? 100
     const offset = opts.offset ?? 0
+    const now = Date.now()
     const conds: string[] = []
     const params: unknown[] = []
     if (opts.accountIds && opts.accountIds.length > 0) {
       conds.push(`t.account_id IN (${opts.accountIds.map(() => '?').join(',')})`)
       params.push(...opts.accountIds)
     }
-    if (opts.folder) {
-      // A thread is in `folder` iff any of its messages carries the corresponding
-      // well-known folder label. Key off labels.well_known (identity), never the display name.
-      conds.push(`EXISTS (
-        SELECT 1 FROM messages m
-        JOIN message_labels ml ON ml.message_id = m.id
-        JOIN labels l ON l.id = ml.label_id
-        WHERE m.thread_id = t.id AND l.well_known = ?
-      )`)
-      params.push(opts.folder)
+    if (opts.snoozed) {
+      // Snoozed view: only threads whose snooze window is still in the future.
+      conds.push(`t.snooze_until IS NOT NULL AND t.snooze_until > ?`)
+      params.push(now)
+    } else {
+      // Every non-snoozed listing (inbox included) excludes currently-snoozed threads. A thread
+      // is snoozed iff snooze_until > now; expired snoozes fall through and reappear normally.
+      conds.push(`(t.snooze_until IS NULL OR t.snooze_until <= ?)`)
+      params.push(now)
+      if (opts.folder) {
+        // A thread is in `folder` iff any of its messages carries the corresponding
+        // well-known folder label. Key off labels.well_known (identity), never the display name.
+        conds.push(`EXISTS (
+          SELECT 1 FROM messages m
+          JOIN message_labels ml ON ml.message_id = m.id
+          JOIN labels l ON l.id = ml.label_id
+          WHERE m.thread_id = t.id AND l.well_known = ?
+        )`)
+        params.push(opts.folder)
+      }
     }
     const where = conds.length > 0 ? `WHERE ${conds.join(' AND ')}` : ''
     const rows = this.db
@@ -369,6 +382,27 @@ class ThreadsRepo {
     const threads = rows.map((r) => this.map(r))
     for (const t of threads) t.labels = this.labelsForThread(t.id)
     return threads
+  }
+
+  /** Snooze a thread until `untilMs` (epoch ms). It disappears from non-snoozed listings until then. */
+  snooze(threadId: ThreadId, untilMs: number): void {
+    this.db.prepare(`UPDATE threads SET snooze_until = ? WHERE id = ?`).run(untilMs, threadId)
+  }
+
+  /** Clear a thread's snooze immediately (e.g. user un-snoozes from the Snoozed view). */
+  unsnooze(threadId: ThreadId): void {
+    this.db.prepare(`UPDATE threads SET snooze_until = NULL WHERE id = ?`).run(threadId)
+  }
+
+  /**
+   * Thread ids whose snooze window has passed (snooze_until <= now). The heartbeat/scheduler sweep
+   * uses this to surface re-emerged threads (e.g. raise a nudge) and may then unsnooze them.
+   */
+  listDueSnoozed(now: number): ThreadId[] {
+    const rows = this.db
+      .prepare(`SELECT id FROM threads WHERE snooze_until IS NOT NULL AND snooze_until <= ?`)
+      .all(now) as Array<{ id: string }>
+    return rows.map((r) => asThreadId(r.id))
   }
 
   private labelsForThread(threadId: ThreadId): MessageLabel[] {
@@ -400,7 +434,8 @@ class ThreadsRepo {
       messageCount: r.message_count,
       unreadCount: r.unread_count,
       snippet: r.snippet,
-      labels: []
+      labels: [],
+      snoozeUntil: r.snooze_until
     }
   }
 }
@@ -816,14 +851,15 @@ class RemindersRepo {
       kind: input.kind,
       dueAt: input.dueAt,
       status: 'pending',
+      firedAt: null,
       messageId: input.messageId ?? null,
       threadId: input.threadId ?? null,
       createdAt: Date.now()
     }
     this.db
       .prepare(
-        `INSERT INTO reminders (id, title, note, kind, due_at, status, message_id, thread_id, created_at)
-         VALUES (@id, @title, @note, @kind, @dueAt, @status, @messageId, @threadId, @createdAt)`
+        `INSERT INTO reminders (id, title, note, kind, due_at, status, fired_at, message_id, thread_id, created_at)
+         VALUES (@id, @title, @note, @kind, @dueAt, @status, @firedAt, @messageId, @threadId, @createdAt)`
       )
       .run(r)
     return r
@@ -838,26 +874,46 @@ class RemindersRepo {
     return rows.map(mapReminder)
   }
 
-  due(now: number): Reminder[] {
+  /**
+   * Reminders that should fire on this sweep: pending, due, and not already fired. A fired one-shot
+   * reminder has fired_at set so it leaves the due set and never re-fires (fixes the re-fire bug).
+   */
+  listDue(now: number): Reminder[] {
     const rows = this.db
-      .prepare(`SELECT * FROM reminders WHERE status = 'pending' AND due_at <= ? ORDER BY due_at`)
+      .prepare(
+        `SELECT * FROM reminders
+         WHERE status = 'pending' AND fired_at IS NULL AND due_at <= ?
+         ORDER BY due_at`
+      )
       .all(now) as ReminderRow[]
     return rows.map(mapReminder)
+  }
+
+  /** Stamp a reminder as fired so it drops out of the due set. Idempotent. */
+  markFired(id: string, firedAt: number = Date.now()): void {
+    this.db.prepare(`UPDATE reminders SET fired_at = ? WHERE id = ?`).run(firedAt, id)
   }
 
   setStatus(id: string, status: ReminderStatus): void {
     this.db.prepare(`UPDATE reminders SET status = ? WHERE id = ?`).run(status, id)
   }
 
+  /** Re-arm a reminder for a new due time: clears fired_at so it can fire again at untilMs. */
   snooze(id: string, untilMs: number): void {
-    this.db.prepare(`UPDATE reminders SET due_at = ?, status = 'pending' WHERE id = ?`).run(untilMs, id)
+    this.db
+      .prepare(`UPDATE reminders SET due_at = ?, status = 'pending', fired_at = NULL WHERE id = ?`)
+      .run(untilMs, id)
   }
 }
 
 class NudgesRepo {
   constructor(private db: DB) {}
 
-  /** Insert a nudge; deduped by dedupeKey so the same condition doesn't nag repeatedly. */
+  /**
+   * Insert a nudge, deduped by dedupeKey so the same live condition doesn't nag repeatedly. The
+   * existence check is SCOPED to ACTIVE (non-dismissed) rows: once a nudge is dismissed it no longer
+   * blocks re-raising the same key on a NEW triggering event (fixes the permanent-dedupe bug).
+   */
   upsert(input: {
     kind: NudgeKind
     title: string
@@ -867,7 +923,7 @@ class NudgesRepo {
     threadId?: ThreadId | null
   }): Nudge | null {
     const existing = this.db
-      .prepare(`SELECT id FROM nudges WHERE dedupe_key = ?`)
+      .prepare(`SELECT id FROM nudges WHERE dedupe_key = ? AND dismissed = 0`)
       .get(input.dedupeKey) as { id: string } | undefined
     if (existing) return null
 
@@ -1145,6 +1201,7 @@ function mapReminder(r: ReminderRow): Reminder {
     kind: r.kind as ReminderKind,
     dueAt: r.due_at,
     status: r.status as ReminderStatus,
+    firedAt: r.fired_at,
     messageId: r.message_id ? asMessageId(r.message_id) : null,
     threadId: r.thread_id ? asThreadId(r.thread_id) : null,
     createdAt: r.created_at
@@ -1196,6 +1253,7 @@ interface ThreadRow {
   message_count: number
   unread_count: number
   snippet: string
+  snooze_until: number | null
 }
 interface MessageRow {
   id: string
@@ -1240,6 +1298,7 @@ interface ReminderRow {
   kind: string
   due_at: number
   status: string
+  fired_at: number | null
   message_id: string | null
   thread_id: string | null
   created_at: number

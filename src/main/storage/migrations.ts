@@ -192,6 +192,46 @@ const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 4,
+    name: 'snooze-and-reminder-fired',
+    up: (db) => {
+      db.exec(`
+        -- Thread snooze: a thread is "snoozed" while snooze_until > now. NULL = not snoozed.
+        ALTER TABLE threads ADD COLUMN snooze_until INTEGER;
+        -- Partial index over the due sweep: only snoozed rows participate.
+        CREATE INDEX idx_threads_snooze_due ON threads(snooze_until) WHERE snooze_until IS NOT NULL;
+
+        -- One-shot reminders record when they fired so they leave the due set and never re-fire.
+        ALTER TABLE reminders ADD COLUMN fired_at INTEGER;
+      `)
+
+      // The original nudges.dedupe_key carried a table-wide UNIQUE constraint, which made the
+      // permanent-dedupe bug structural: a dismissed nudge could never be re-raised because the key
+      // was already taken. Rebuild the table without that constraint so dedupe can be scoped to
+      // ACTIVE (non-dismissed) rows in the repo. SQLite can't DROP a column constraint in place.
+      db.exec(`
+        CREATE TABLE nudges_new (
+          id          TEXT PRIMARY KEY,
+          kind        TEXT NOT NULL,
+          title       TEXT NOT NULL,
+          detail      TEXT NOT NULL,
+          message_id  TEXT,
+          thread_id   TEXT,
+          created_at  INTEGER NOT NULL,
+          dismissed   INTEGER NOT NULL DEFAULT 0,
+          dedupe_key  TEXT
+        );
+        INSERT INTO nudges_new (id, kind, title, detail, message_id, thread_id, created_at, dismissed, dedupe_key)
+          SELECT id, kind, title, detail, message_id, thread_id, created_at, dismissed, dedupe_key FROM nudges;
+        DROP TABLE nudges;
+        ALTER TABLE nudges_new RENAME TO nudges;
+        CREATE INDEX idx_nudges_active ON nudges(dismissed, created_at DESC);
+        -- Partial index powering the scoped "active dupe exists?" lookup before insert.
+        CREATE INDEX idx_nudges_active_dedupe ON nudges(dedupe_key) WHERE dismissed = 0;
+      `)
+    }
   }
 ]
 

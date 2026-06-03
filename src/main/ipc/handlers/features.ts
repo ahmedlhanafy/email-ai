@@ -30,4 +30,14 @@ export function registerFeatureHandlers(c: AppContainer): void {
     c.heartbeat.dismissNudge(id)
     return { ok: true as const }
   })
+
+  // ---- snooze ----
+  c.registry.handle('mail:snoozeThread', ({ threadId, untilMs }) => {
+    c.snooze.snooze(threadId, untilMs)
+    return { ok: true as const }
+  })
+  c.registry.handle('mail:unsnooze', ({ threadId }) => {
+    c.snooze.unsnooze(threadId)
+    return { ok: true as const }
+  })
 }

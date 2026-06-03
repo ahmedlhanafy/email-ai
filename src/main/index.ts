@@ -21,6 +21,9 @@ import { Labeler } from './labeling/labeler'
 import { QueryService } from './nlquery/query-service'
 import { CatchMeUpService } from './catchup/catchup-service'
 import { HeartbeatService } from './heartbeat/heartbeat-service'
+import { Notifier } from './heartbeat/notifier'
+import { SnoozeEngine } from './heartbeat/snooze-engine'
+import type { ThreadId } from '@shared/domain/ids'
 
 /**
  * Construct the post-init services on top of the boot deps + opened storage, producing the
@@ -49,7 +52,23 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
 
   const nlQuery = new QueryService(repos, ai, search, core.logger.child('ask'))
   const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
-  const heartbeat = new HeartbeatService(repos, ai, core.bus, core.scheduler, core.config, core.logger.child('heartbeat'))
+  const heartbeat = new HeartbeatService(
+    repos,
+    ai,
+    core.bus,
+    core.scheduler,
+    core.config,
+    core.notifier,
+    core.logger.child('heartbeat')
+  )
+  const snooze = new SnoozeEngine(
+    repos,
+    core.bus,
+    core.scheduler,
+    core.config,
+    core.notifier,
+    core.logger.child('snooze')
+  )
 
   return {
     ...core,
@@ -64,11 +83,18 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     labeler,
     nlQuery,
     catchUp,
-    heartbeat
+    heartbeat,
+    snooze
   }
 }
 
 let mainWindow: BrowserWindow | null = null
+/**
+ * A thread the renderer should navigate to as soon as it has loaded. Set by the notification click
+ * router when the window had to be (re)created — we can't emit 'app:openThread' until the renderer
+ * is up, so we stash the target and flush it on did-finish-load.
+ */
+let pendingOpenThread: ThreadId | null = null
 
 function buildCoreContainer(): CoreContainer {
   const logger = createLogger('main')
@@ -78,7 +104,8 @@ function buildCoreContainer(): CoreContainer {
   const bus = new EventBus(registry)
   const scheduler = new Scheduler(logger.child('scheduler'))
   const secrets = new SecretStore(paths, logger.child('secrets'))
-  return { paths, config, logger, registry, bus, scheduler, secrets }
+  const notifier = new Notifier(logger.child('notifier'))
+  return { paths, config, logger, registry, bus, scheduler, secrets, notifier }
 }
 
 function createWindow(container: CoreContainer): BrowserWindow {
@@ -103,6 +130,11 @@ function createWindow(container: CoreContainer): BrowserWindow {
   win.on('ready-to-show', () => win.show())
   win.webContents.on('did-finish-load', () => {
     container.bus.emit('app:ready', { version: app.getVersion() })
+    // Flush a deferred notification-click navigation now that the renderer is live.
+    if (pendingOpenThread !== null) {
+      container.bus.emit('app:openThread', { threadId: pendingOpenThread })
+      pendingOpenThread = null
+    }
   })
   win.webContents.setWindowOpenHandler(({ url }) => {
     void shell.openExternal(url)
@@ -115,6 +147,34 @@ function createWindow(container: CoreContainer): BrowserWindow {
     void win.loadFile(join(__dirname, '../renderer/index.html'))
   }
   return win
+}
+
+/** Return the live main window, recreating it if it was closed (e.g. on macOS with no windows). */
+function ensureWindow(container: AppContainer): BrowserWindow {
+  if (mainWindow && !mainWindow.isDestroyed()) return mainWindow
+  mainWindow = createWindow(container)
+  return mainWindow
+}
+
+/**
+ * Route an OS-notification click: focus/restore/show the window (recreating it if it was closed),
+ * then navigate the renderer to the target thread. If the window had to be recreated the renderer
+ * isn't loaded yet, so the navigation is deferred to did-finish-load via pendingOpenThread.
+ */
+function handleNotificationClick(container: AppContainer, threadId: ThreadId | null): void {
+  const existing = mainWindow && !mainWindow.isDestroyed()
+  const win = ensureWindow(container)
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+  if (threadId === null) return
+  if (existing) {
+    // Window already up: emit immediately.
+    container.bus.emit('app:openThread', { threadId })
+  } else {
+    // Freshly (re)created: wait for the renderer to load before navigating.
+    pendingOpenThread = threadId
+  }
 }
 
 // Self-test runs headless with ephemeral DBs and must not contend for the single-instance lock
@@ -145,6 +205,8 @@ if (!gotLock) {
     }
 
     const container = buildAppContainer(core, storage)
+    // Notification click-through routes here: focus/recreate the window + navigate to the thread.
+    core.notifier.setClickHandler(({ threadId }) => handleNotificationClick(container, threadId))
     registerAll(container)
     mainWindow = createWindow(container)
 
@@ -157,6 +219,7 @@ if (!gotLock) {
         await container.labeler.backfillUnlabeled()
         container.sync.startWatching()
         container.heartbeat.start()
+        container.snooze.start()
         // Retry due outbox rows (backoff/restart recovery) + TTL-sweep stale echo fingerprints.
         container.scheduler.every('outbox-drain', 30_000, () => container.outbox.drain())
         container.scheduler.every('echo-sweep', 5 * 60_000, () => container.sync.echo.sweep())

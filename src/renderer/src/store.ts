@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import { invoke } from './ipc/client'
+import { fmtWhen } from './components/snooze'
 import type {
   Account,
   Thread,
@@ -178,6 +179,11 @@ interface AppState {
    * Defaults to 'inbox'. `null` means "all folders mixed" (legacy behavior).
    */
   activeFolder: WellKnownFolder | null
+  /**
+   * True while the Snoozed view is active. When set, mail:listThreads is called with snoozed:true
+   * (folder is ignored) and only currently-snoozed threads are shown.
+   */
+  snoozedView: boolean
   /** Active AI/user label filter applied on top of the folder scope (display-name match). */
   activeLabel: string | null
   selectedThreadId: ThreadId | null
@@ -244,6 +250,8 @@ interface AppState {
   setActiveLabel: (l: string | null) => void
   /** Switch the well-known folder scope and reload threads for it. */
   setFolder: (f: WellKnownFolder | null) => Promise<void>
+  /** Switch to the Snoozed view (snoozed:true listing) and reload it. */
+  showSnoozed: () => Promise<void>
   refreshThreads: () => Promise<void>
   selectThread: (id: ThreadId, markRead?: boolean) => Promise<void>
   setFlags: (messageId: MessageId, flags: { isRead?: boolean; isStarred?: boolean }) => Promise<void>
@@ -268,6 +276,10 @@ interface AppState {
   trashThread: (id: ThreadId) => Promise<void>
   /** Move a thread to a well-known folder, advancing selection. Toast w/ undo. */
   moveThread: (id: ThreadId, folder: WellKnownFolder) => Promise<void>
+  /** Snooze a thread until `untilMs` (epoch ms). Optimistically removes it from the inbox. */
+  snoozeThread: (id: ThreadId, untilMs: number) => Promise<void>
+  /** Clear a thread's snooze (from the Snoozed view). Optimistically removes it from the list. */
+  unsnoozeThread: (id: ThreadId) => Promise<void>
 
   // ---- bulk triage (one IPC call for the whole selection) ----
   bulkArchive: () => Promise<void>
@@ -293,6 +305,10 @@ interface AppState {
   dismissNudge: (id: string) => Promise<void>
   loadReminders: () => Promise<void>
   createReminder: (title: string, dueAt: number) => Promise<void>
+  /** Mark a reminder complete; optimistically flips its status to 'done'. */
+  completeReminder: (id: string) => Promise<void>
+  /** Reschedule a reminder to fire again at `untilMs`; optimistically updates its due/status. */
+  snoozeReminder: (id: string, untilMs: number) => Promise<void>
   refreshAiStatus: () => Promise<void>
   // ---- compose ----
   /** Open the composer for a new message (mode='new') or with a reply/forward/draft prefill. */
@@ -337,6 +353,7 @@ export const useStore = create<AppState>((set, get) => ({
   labels: [],
   threads: [],
   activeFolder: 'inbox',
+  snoozedView: false,
   activeLabel: null,
   selectedThreadId: null,
   selected: new Set<ThreadId>(),
@@ -477,7 +494,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   async setFolder(folder) {
-    set({ activeFolder: folder, activeLabel: null })
+    set({ activeFolder: folder, activeLabel: null, snoozedView: false })
     if (folder === 'drafts') {
       // Drafts folder shows compose drafts (mail:listDrafts), not synced threads.
       await get().loadDrafts()
@@ -492,12 +509,25 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   async refreshThreads() {
+    if (get().snoozedView) {
+      const threads = await invoke('mail:listThreads', { limit: 200, snoozed: true })
+      set({ threads })
+      return
+    }
     const folder = get().activeFolder
     const threads = await invoke('mail:listThreads', {
       limit: 200,
       ...(folder ? { folder } : {})
     })
     set({ threads })
+  },
+
+  async showSnoozed() {
+    set({ snoozedView: true, activeLabel: null })
+    await get().refreshThreads()
+    const first = get().threads[0]
+    if (first) await get().selectThread(first.id, false)
+    else set({ detail: null, selectedThreadId: null })
   },
 
   async selectThread(id, markRead = true) {
@@ -642,6 +672,31 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const { undoToken } = await invoke('mail:moveThread', { threadId: id, folder })
       get().pushToast({ level: 'success', message: `Moved to ${folder}`, undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async snoozeThread(id, untilMs) {
+    // Optimistically drop the row (it leaves the inbox until the window passes); reconcile on the
+    // changeset the handler emits.
+    removeThreadAndAdvance(set, get, id)
+    try {
+      await invoke('mail:snoozeThread', { threadId: id, untilMs })
+      get().pushToast({ level: 'success', message: `Snoozed until ${fmtWhen(untilMs)}` })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async unsnoozeThread(id) {
+    // In the Snoozed view this drops the row immediately; the changeset re-adds it to the inbox.
+    removeThreadAndAdvance(set, get, id)
+    try {
+      await invoke('mail:unsnooze', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Back in Inbox' })
     } catch (e) {
       get().pushToast({ level: 'error', message: errMsg(e) })
       void get().refreshThreads()
@@ -868,6 +923,34 @@ export const useStore = create<AppState>((set, get) => ({
 
   async createReminder(title, dueAt) {
     await invoke('reminders:create', { title, dueAt, kind: 'at' })
+    await get().loadReminders()
+  },
+
+  async completeReminder(id) {
+    // Optimistically flip status so the overlay reflects it before the round-trip resolves.
+    set((s) => ({
+      reminders: s.reminders.map((r) => (r.id === id ? { ...r, status: 'done' } : r))
+    }))
+    try {
+      await invoke('reminders:complete', { id })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+    await get().loadReminders()
+  },
+
+  async snoozeReminder(id, untilMs) {
+    // Reschedule: clear any fired state and push the due time out so it can fire again.
+    set((s) => ({
+      reminders: s.reminders.map((r) =>
+        r.id === id ? { ...r, dueAt: untilMs, status: 'pending', firedAt: null } : r
+      )
+    }))
+    try {
+      await invoke('reminders:snooze', { id, untilMs })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
     await get().loadReminders()
   },
 

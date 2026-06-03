@@ -38,8 +38,15 @@ export interface IpcRequestMap {
     /**
      * `folder` is a well-known folder key (matched against labels.well_known, NOT a display name).
      * Omitted/undefined preserves legacy behavior (all folders mixed).
+     * `snoozed:true` returns the Snoozed view (only currently-snoozed threads; `folder` is ignored).
      */
-    req: { accountIds?: AccountId[]; limit?: number; offset?: number; folder?: WellKnownFolder }
+    req: {
+      accountIds?: AccountId[]
+      limit?: number
+      offset?: number
+      folder?: WellKnownFolder
+      snoozed?: boolean
+    }
     res: Thread[]
   }
   'mail:getThread': { req: { threadId: ThreadId }; res: { thread: Thread; messages: Message[] } }
@@ -170,6 +177,17 @@ export interface IpcRequestMap {
   'mail:markThreadRead': { req: { threadId: ThreadId; isRead: boolean }; res: { ok: true } }
   'mail:starThread': { req: { threadId: ThreadId; isStarred: boolean }; res: { ok: true } }
 
+  // ---- snooze (Phase 6/WS5) ----
+  /**
+   * Snooze a thread until `untilMs` (epoch ms): it drops out of the inbox (and every non-snoozed
+   * listing) and appears in the Snoozed view. The handler emits a synthetic 'sync:changeset' so the
+   * renderer refetches its folder-scoped lists. A scheduler sweep auto-unsnoozes when the window
+   * passes and raises a "back in inbox" nudge/notification.
+   */
+  'mail:snoozeThread': { req: { threadId: ThreadId; untilMs: number }; res: { ok: true } }
+  /** Clear a thread's snooze immediately (e.g. from the Snoozed view); emits a changeset. */
+  'mail:unsnooze': { req: { threadId: ThreadId }; res: { ok: true } }
+
   // ---- bulk triage (one call, no N round-trips) ----
   /** `op` fans out to the same per-thread logic. archive/trash/move return one undoToken covering all threads. */
   'mail:bulkTriage': {
@@ -203,6 +221,12 @@ export interface IpcEventMap {
   'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>
+  /**
+   * The user clicked an OS notification (reminder/nudge/snooze-return). The main process focuses the
+   * window (recreating it if it was closed) and emits this so the renderer navigates to the relevant
+   * thread. `threadId` is null when the source nudge/reminder isn't thread-scoped.
+   */
+  'app:openThread': { threadId: ThreadId | null }
   /** A queued send was delivered (Sent copy will arrive via the subsequent sync). */
   'mail:sent': { accountId: AccountId; draftId: string | null }
   /** A compose draft was created/updated/deleted; the renderer refreshes its drafts list. */

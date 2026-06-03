@@ -181,6 +181,72 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     assert(repos.pendingWrites.has('fp-new'), 'fresh fingerprint wrongly swept')
   })
 
+  await s.check('snooze hides a thread from the inbox; due sweep re-surfaces it', () => {
+    const msg = repos.messages.get(canonicalId as never)
+    assert(msg, 'message missing')
+    const threadId = msg!.threadId
+    const inInbox = (): boolean => repos.threads.list({ folder: 'inbox' }).some((t) => t.id === threadId)
+    const inSnoozed = (): boolean => repos.threads.list({ snoozed: true }).some((t) => t.id === threadId)
+    assert(inInbox(), 'thread should start in inbox')
+
+    // Snooze 1h into the future: drops out of inbox, shows in the Snoozed view.
+    repos.threads.snooze(threadId, Date.now() + 3600_000)
+    assert(!inInbox(), 'snoozed thread must not appear in inbox')
+    assert(inSnoozed(), 'snoozed thread must appear in the Snoozed view')
+
+    // Re-arm to a PAST wake time: the window has passed (listDueSnoozed returns it) and it no longer
+    // counts as snoozed, so it re-surfaces in non-snoozed listings even before the sweep clears the row.
+    repos.threads.snooze(threadId, Date.now() - 1000)
+    assert(
+      repos.threads.listDueSnoozed(Date.now()).includes(threadId),
+      'expired snooze must be in the due-sweep set'
+    )
+    assert(inInbox(), 'expired snooze must re-surface in inbox')
+    assert(!inSnoozed(), 'expired snooze must drop out of the Snoozed view')
+
+    // The sweep clears the snooze marker entirely (NULL) so the row is no longer due.
+    repos.threads.unsnooze(threadId)
+    assert(repos.threads.listDueSnoozed(Date.now()).length === 0, 'unsnooze must clear the due set')
+    assert(inInbox(), 'thread stays in inbox after unsnooze')
+  })
+
+  await s.check('one-shot reminder fires exactly once (markFired excludes from listDue)', () => {
+    const r = repos.reminders.create({
+      title: 'Pay the deposit',
+      kind: 'at',
+      dueAt: Date.now() - 1000,
+      note: 'due now'
+    })
+    assert(
+      repos.reminders.listDue(Date.now()).some((x) => x.id === r.id),
+      'due reminder must appear in listDue before firing'
+    )
+    repos.reminders.markFired(r.id)
+    assert(
+      !repos.reminders.listDue(Date.now()).some((x) => x.id === r.id),
+      'fired reminder must NOT re-appear in listDue (no perpetual re-fire)'
+    )
+    const stored = repos.reminders.list().find((x) => x.id === r.id)
+    assert(stored?.firedAt != null, 'fired_at must be stamped')
+  })
+
+  await s.check('dismissed nudge CAN re-raise on a new event (dedupe scoped to active rows)', () => {
+    const key = 'selftest-nudge-key'
+    const first = repos.nudges.upsert({ kind: 'action_needed', title: 'a', detail: 'd', dedupeKey: key })
+    assert(first, 'first nudge should be created')
+    // Same key while still active: deduped (no second nudge).
+    const dup = repos.nudges.upsert({ kind: 'action_needed', title: 'a', detail: 'd', dedupeKey: key })
+    assert(dup === null, 'active dedupe must suppress a duplicate')
+    assert(repos.nudges.listActive().some((n) => n.id === first!.id), 'nudge should be active')
+
+    // Dismiss, then the SAME key must be allowed to raise again on a new triggering event.
+    repos.nudges.dismiss(first!.id)
+    assert(!repos.nudges.listActive().some((n) => n.id === first!.id), 'dismissed nudge must leave active set')
+    const reraised = repos.nudges.upsert({ kind: 'action_needed', title: 'a2', detail: 'd2', dedupeKey: key })
+    assert(reraised, 'a dismissed nudge key must be able to re-raise')
+    assert(reraised!.id !== first!.id, 're-raised nudge must be a fresh row')
+  })
+
   db.close()
   try {
     rmSync(dbFile, { force: true })

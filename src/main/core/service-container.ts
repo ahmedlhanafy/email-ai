@@ -17,6 +17,8 @@ import type { Labeler } from '../labeling/labeler'
 import type { QueryService } from '../nlquery/query-service'
 import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
+import type { Notifier } from '../heartbeat/notifier'
+import type { SnoozeEngine } from '../heartbeat/snooze-engine'
 
 /**
  * Always-present boot dependencies, constructed before any storage/service init.
@@ -31,6 +33,8 @@ export interface CoreContainer {
   bus: EventBus
   scheduler: Scheduler
   secrets: SecretStore
+  /** OS notification surface with click-through routing (window focus/recreate + navigate). */
+  notifier: Notifier
 }
 
 /**
@@ -51,4 +55,5 @@ export interface AppContainer extends CoreContainer {
   nlQuery: QueryService
   catchUp: CatchMeUpService
   heartbeat: HeartbeatService
+  snooze: SnoozeEngine
 }

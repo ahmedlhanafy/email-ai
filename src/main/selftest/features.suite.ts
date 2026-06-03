@@ -38,7 +38,7 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
   const labeler = new Labeler(repos, ai, c.bus, log, { useLLM: false })
   const nlQuery = new QueryService(repos, ai, search, log)
   const catchUp = new CatchMeUpService(repos, ai, log)
-  const heartbeat = new HeartbeatService(repos, ai, c.bus, c.scheduler, c.config, log)
+  const heartbeat = new HeartbeatService(repos, ai, c.bus, c.scheduler, c.config, c.notifier, log)
 
   sync.onChangeSet((cs) => indexer.onChangeSet(cs))
   await sync.syncAll()

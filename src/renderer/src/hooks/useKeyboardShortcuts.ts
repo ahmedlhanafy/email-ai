@@ -1,6 +1,7 @@
 import { useEffect, useRef } from 'react'
 import { useStore, visibleThreads } from '../store'
 import { replyPrefill, replyAllPrefill, forwardPrefill } from '../components/util'
+import { SNOOZE_PRESETS } from '../components/snooze'
 import { invoke } from '../ipc/client'
 import type { ThreadId } from '@shared/domain/ids'
 
@@ -103,6 +104,19 @@ export function useKeyboardShortcuts(): void {
           if (curId) {
             e.preventDefault()
             void s.trashThread(curId)
+          }
+          return
+        }
+        case 'b': {
+          // Boomerang: quick-snooze the current thread to the default preset (Tomorrow 9am). The
+          // toolbar/row Snooze buttons offer the full preset menu.
+          if (curId) {
+            e.preventDefault()
+            const tomorrow = SNOOZE_PRESETS.find((p) => p.key === 'tomorrow')?.at(new Date())
+            if (tomorrow != null) {
+              if (s.snoozedView) void s.unsnoozeThread(curId)
+              else void s.snoozeThread(curId, tomorrow)
+            }
           }
           return
         }

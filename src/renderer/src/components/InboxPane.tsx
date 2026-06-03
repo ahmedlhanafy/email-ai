@@ -1,5 +1,7 @@
 import { useStore, visibleThreads } from '../store'
 import { relTime } from './util'
+import { SnoozeButton } from './SnoozeMenu'
+import { fmtWhen } from './snooze'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
 import type { Thread, MessageLabel, WellKnownFolder, Draft } from '@shared/domain/model'
 
@@ -33,6 +35,7 @@ export function InboxPane(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const threads = useStore((s) => s.threads)
   const activeFolder = useStore((s) => s.activeFolder)
+  const snoozedView = useStore((s) => s.snoozedView)
   const activeLabel = useStore((s) => s.activeLabel)
   const selectedThreadId = useStore((s) => s.selectedThreadId)
   const selected = useStore((s) => s.selected)
@@ -45,10 +48,12 @@ export function InboxPane(): JSX.Element {
   const selectAll = useStore((s) => s.selectAll)
   const openCompose = useStore((s) => s.openCompose)
   const openDraft = useStore((s) => s.openDraft)
+  const snoozeThread = useStore((s) => s.snoozeThread)
+  const unsnoozeThread = useStore((s) => s.unsnoozeThread)
 
   const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
-  const folderTitle = activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
-  const isDrafts = activeFolder === 'drafts'
+  const folderTitle = snoozedView ? 'Snoozed' : activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
+  const isDrafts = !snoozedView && activeFolder === 'drafts'
 
   const visible = visibleThreads({ threads, activeLabel })
   const allSelected = visible.length > 0 && visible.every((t) => selected.has(t.id))
@@ -85,6 +90,10 @@ export function InboxPane(): JSX.Element {
           {isDrafts ? (
             <b>
               {drafts.length} draft{drafts.length === 1 ? '' : 's'}
+            </b>
+          ) : snoozedView ? (
+            <b>
+              {threads.length} snoozed conversation{threads.length === 1 ? '' : 's'}
             </b>
           ) : (
             <>
@@ -159,10 +168,34 @@ export function InboxPane(): JSX.Element {
                   />
                   {primary ? <div className={'label ' + variant}>{primary.name}</div> : null}
                   <span className="cite-tag">↗ cited in chat</span>
+                  <div className="mail-actions" onClick={(e) => e.stopPropagation()}>
+                    {snoozedView ? (
+                      <button
+                        type="button"
+                        className="row-act"
+                        title="Unsnooze"
+                        onClick={() => void unsnoozeThread(thread.id)}
+                      >
+                        Unsnooze
+                      </button>
+                    ) : (
+                      <SnoozeButton
+                        as="button"
+                        className="row-act"
+                        label="Snooze"
+                        align="right"
+                        onPick={(untilMs) => void snoozeThread(thread.id, untilMs)}
+                      />
+                    )}
+                  </div>
                   <div className="row">
                     <span className="sender">{sender}</span>
                     <span className="subject">{thread.subject || '(no subject)'}</span>
-                    <span className="time">{relTime(thread.lastDate)}</span>
+                    <span className="time">
+                      {snoozedView && thread.snoozeUntil != null
+                        ? `wakes ${fmtWhen(thread.snoozeUntil)}`
+                        : relTime(thread.lastDate)}
+                    </span>
                   </div>
                   <div className="snippet">{thread.snippet}</div>
                 </article>
@@ -181,9 +214,17 @@ function BulkBar({ count }: { count: number }): JSX.Element {
   const bulkTrash = useStore((s) => s.bulkTrash)
   const bulkMarkRead = useStore((s) => s.bulkMarkRead)
   const bulkMove = useStore((s) => s.bulkMove)
+  const snoozeThread = useStore((s) => s.snoozeThread)
   const clearSelection = useStore((s) => s.clearSelection)
   // Move/Label targets: every well-known folder except drafts (not a move target).
   const moveTargets = WELL_KNOWN_FOLDERS.filter((f) => f !== 'drafts')
+
+  // No bulk-snooze IPC: fan out per-thread (each emits a changeset; the list reconciles).
+  const bulkSnooze = (untilMs: number): void => {
+    const ids = [...useStore.getState().selected]
+    clearSelection()
+    for (const id of ids) void snoozeThread(id, untilMs)
+  }
 
   return (
     <div className="bulkbar">
@@ -198,6 +239,7 @@ function BulkBar({ count }: { count: number }): JSX.Element {
         <button type="button" onClick={() => void bulkMarkRead(true)}>
           Mark read
         </button>
+        <SnoozeButton as="button" label="Snooze" align="left" onPick={(untilMs) => void bulkSnooze(untilMs)} />
         <select
           className="bb-move"
           defaultValue=""

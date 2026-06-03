@@ -28,11 +28,13 @@ export function SidebarDrawer(): JSX.Element {
   const labels = useStore((s) => s.labels)
   const threads = useStore((s) => s.threads)
   const activeFolder = useStore((s) => s.activeFolder)
+  const snoozedView = useStore((s) => s.snoozedView)
   const activeLabel = useStore((s) => s.activeLabel)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const nudges = useStore((s) => s.nudges)
   const setSidebar = useStore((s) => s.setSidebar)
   const setFolder = useStore((s) => s.setFolder)
+  const showSnoozed = useStore((s) => s.showSnoozed)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
   const createFilter = useStore((s) => s.createFilter)
   const setNudges = useStore((s) => s.setNudges)
@@ -80,13 +82,22 @@ export function SidebarDrawer(): JSX.Element {
             <div className="gh">Mailboxes</div>
             {WELL_KNOWN_FOLDERS.map((f) => (
               <div
-                className={'sb-item' + (activeFolder === f ? ' active' : '')}
+                className={'sb-item' + (!snoozedView && activeFolder === f ? ' active' : '')}
                 key={f}
                 onClick={() => pickFolder(f)}
               >
                 <span>{FOLDER_LABELS[f]}</span>
               </div>
             ))}
+            <div
+              className={'sb-item' + (snoozedView ? ' active' : '')}
+              onClick={() => {
+                void showSnoozed()
+                setSidebar(false)
+              }}
+            >
+              <span>Snoozed</span>
+            </div>
           </div>
 
           {customFolders.length > 0 ? (

@@ -1,4 +1,3 @@
-import { Notification, BrowserWindow } from 'electron'
 import type { Reminder, Nudge } from '@shared/domain/reminders'
 import type { Repositories, CreateReminderInput } from '../storage/repositories'
 import type { AIService } from '../ai/types'
@@ -6,6 +5,7 @@ import type { EventBus } from '../core/event-bus'
 import type { Scheduler } from '../core/scheduler'
 import type { ConfigStore } from '../core/config'
 import type { Logger } from '../core/logger'
+import type { Notifier } from './notifier'
 
 const HEARTBEAT_MS = 60_000
 
@@ -22,6 +22,7 @@ export class HeartbeatService {
     private bus: EventBus,
     private scheduler: Scheduler,
     private config: ConfigStore,
+    private notifier: Notifier,
     private log: Logger
   ) {}
 
@@ -41,11 +42,13 @@ export class HeartbeatService {
 
   runDetectorsOnce(): void {
     let raised = 0
-    // 1) due reminders
-    for (const r of this.repos.reminders.due(Date.now())) {
+    // 1) due reminders. listDue() excludes already-fired one-shots; markFired() takes each out of
+    //    the due set so it never re-fires on subsequent ticks.
+    for (const r of this.repos.reminders.listDue(Date.now())) {
       if (this.raiseNudge('reminder_due', r.title, r.note ?? 'Reminder due', `reminder:${r.id}`, r.messageId, r.threadId)) {
         raised++
       }
+      this.repos.reminders.markFired(r.id)
     }
     // 2) unanswered action-needed mail (older than 1 day, still unread)
     const dayAgo = Date.now() - 24 * 3600_000
@@ -81,14 +84,10 @@ export class HeartbeatService {
     const n = this.repos.nudges.upsert({ kind, title, detail, dedupeKey, messageId, threadId })
     if (!n) return false
     this.bus.emit('nudge:new', n)
-    const hasWindow = BrowserWindow.getAllWindows().length > 0
-    if (hasWindow && !this.inQuietHours() && Notification.isSupported()) {
-      try {
-        new Notification({ title, body: detail }).show()
-      } catch (e) {
-        this.log.warn('OS notification failed', e)
-      }
-    }
+    // Always create the in-app nudge above; only the OS notification respects quiet hours. The
+    // notification is raised even when no window is open (that's exactly when it matters) and routes
+    // its click through to focus/recreate the window + navigate to the thread.
+    if (!this.inQuietHours()) this.notifier.show(title, detail, { threadId })
     return true
   }
 

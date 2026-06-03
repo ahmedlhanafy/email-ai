@@ -42,6 +42,14 @@ export function App(): JSX.Element {
   useIpcEvent('mail:draftsChanged', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })
+  // OS-notification click-through: focus the mail view and open the referenced thread (if any).
+  useIpcEvent('app:openThread', ({ threadId }) => {
+    const s = useStore.getState()
+    s.setView('mail')
+    s.setNudges(false)
+    s.setSettings(false)
+    if (threadId) void s.openThreadAndSurface(threadId)
+  })
 
   // App-wide triage/navigation keyboard layer (no-ops while typing or in an overlay).
   useKeyboardShortcuts()
