@@ -432,12 +432,28 @@ export class GmailProvider implements MailProvider {
   }
 
   async move(providerId: ProviderMessageId, folder: string): Promise<void> {
+    // Gmail has no Archive folder/label — archiving is simply removing the INBOX placement label,
+    // leaving the message in "All Mail". Route the well-known 'archive' verb accordingly.
+    if (folder.trim().toLowerCase() === 'archive') {
+      await this.modify(providerId, [], ['INBOX'])
+      return
+    }
     const label = this.folderToLabel(folder)
     // Moving in Gmail = swapping the placement label. Remove the other mutually-exclusive
     // placements so the message lands in exactly one folder.
     const placements = ['INBOX', 'SENT', 'TRASH', 'SPAM', 'DRAFT']
     const remove = placements.filter((p) => p !== label)
     await this.modify(providerId, [label], remove)
+  }
+
+  async trash(providerId: ProviderMessageId): Promise<void> {
+    const gmail = await this.client()
+    await gmail.users.messages.trash({ userId: USER_ID, id: providerId as string })
+  }
+
+  async deletePermanently(providerId: ProviderMessageId): Promise<void> {
+    const gmail = await this.client()
+    await gmail.users.messages.delete({ userId: USER_ID, id: providerId as string })
   }
 
   async send(input: SendInput): Promise<void> {

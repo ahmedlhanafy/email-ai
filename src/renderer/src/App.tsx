@@ -8,9 +8,11 @@ import { DetailPane } from './components/DetailPane'
 import { CompanionPane } from './components/CompanionPane'
 import { SidebarDrawer } from './components/SidebarDrawer'
 import { CommandPalette } from './components/CommandPalette'
-import { SettingsOverlay, NudgesOverlay } from './components/Overlays'
+import { SettingsOverlay, NudgesOverlay, ShortcutsOverlay } from './components/Overlays'
 import { ComposeOverlay } from './components/ComposeOverlay'
+import { ToastStack } from './components/ToastStack'
 import { Onboarding } from './components/Onboarding'
+import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 
 export function App(): JSX.Element {
   const ready = useStore((s) => s.ready)
@@ -23,21 +25,26 @@ export function App(): JSX.Element {
   const onNudge = useStore((s) => s.onNudge)
   const onSyncStatus = useStore((s) => s.onSyncStatus)
   const loadDrafts = useStore((s) => s.loadDrafts)
+  const pushToast = useStore((s) => s.pushToast)
 
   useEffect(() => {
     void init()
   }, [init])
 
-  useIpcEvent('sync:changeset', () => onChangeset())
+  useIpcEvent('sync:changeset', (cs) => onChangeset(cs))
   useIpcEvent('labels:assigned', () => onChangeset())
   useIpcEvent('nudge:new', (n) => onNudge(n))
   useIpcEvent('sync:status', (s) => onSyncStatus(s))
+  useIpcEvent('ui:toast', (t) => pushToast(t))
   useIpcEvent('mail:sent', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })
   useIpcEvent('mail:draftsChanged', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })
+
+  // App-wide triage/navigation keyboard layer (no-ops while typing or in an overlay).
+  useKeyboardShortcuts()
 
   useEffect(() => {
     const handler = (e: KeyboardEvent): void => {
@@ -47,9 +54,11 @@ export function App(): JSX.Element {
         s.setCmdk(!s.cmdkOpen)
       } else if (e.key === 'Escape') {
         if (s.compose) s.closeCompose()
+        else if (s.shortcutsOpen) s.setShortcuts(false)
         else if (s.cmdkOpen) s.setCmdk(false)
         else if (s.sidebarOpen) s.setSidebar(false)
         else if (s.companionFull) s.setCompanionFull(false)
+        else if (s.selected.size > 0) s.clearSelection()
         else if (s.detail) s.closeDetail()
         else if (s.settingsOpen) s.setSettings(false)
         else if (s.nudgesOpen) s.setNudges(false)
@@ -100,7 +109,9 @@ export function App(): JSX.Element {
       <CommandPalette />
       <SettingsOverlay />
       <NudgesOverlay />
+      <ShortcutsOverlay />
       <ComposeOverlay />
+      <ToastStack />
     </div>
   )
 }

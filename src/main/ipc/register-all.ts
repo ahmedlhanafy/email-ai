@@ -1,6 +1,7 @@
 import type { AppContainer } from '../core/service-container'
 import { registerAppHandlers } from './handlers/app'
 import { registerMailHandlers } from './handlers/mail'
+import { registerTriageHandlers } from './handlers/triage'
 import { registerComposeHandlers } from './handlers/compose'
 import { registerAccountsHandlers } from './handlers/accounts'
 import { registerSyncHandlers } from './handlers/sync'
@@ -15,6 +16,7 @@ import { registerFeatureHandlers } from './handlers/features'
 export function registerAll(c: AppContainer): void {
   registerAppHandlers(c)
   registerMailHandlers(c)
+  registerTriageHandlers(c)
   registerComposeHandlers(c)
   registerAccountsHandlers(c)
   registerSyncHandlers(c)

@@ -9,6 +9,7 @@ import { SecretStore } from '../core/secret-store'
 import { ProviderRegistry } from '../providers/provider-registry'
 import { MockProvider } from '../providers/mock/mock-provider'
 import { SyncManager } from '../sync/sync-manager'
+import { folderFingerprint } from '../sync/echo-reconciler'
 import { Suite, assert, assertEqual } from './harness'
 import type { CoreContainer } from '../core/service-container'
 import type { ChangeSet } from '@shared/domain/events'
@@ -84,6 +85,51 @@ export async function syncSuite(c: CoreContainer): Promise<Suite> {
     assert(msg, 'expected an unread message')
     repos.messages.setFlags(msg!.id, { isRead: true })
     assert(repos.messages.get(msg!.id)!.isRead, 'message marked read')
+  })
+
+  await s.check('archiveThread moves every message to archive + suppresses the provider echo', async () => {
+    // Pick the thread with the most messages so we prove ALL of its messages move, not just one.
+    const thread = repos.threads
+      .list({ limit: 200 })
+      .map((t) => ({ t, n: repos.messages.listByThread(t.id).length }))
+      .filter((x) => x.n >= 1 && repos.messages.listByThread(x.t.id).some((m) => m.folder !== 'archive'))
+      .sort((a, b) => b.n - a.n)[0]?.t
+    assert(thread, 'expected a non-archived thread for the archive test')
+    const before = repos.messages.listByThread(thread!.id)
+    assert(before.length >= 1, 'thread has at least one message')
+
+    // Mirror the triage handler: record the echo fingerprint per message, mutate locally, then
+    // drive the provider write-back so the next delta carries our own move back as an echo.
+    const accountId = before[0].accountId
+    const acct = providers.all().find((p) => p.cfg.id === accountId)
+    assert(acct, 'expected provider for the thread account')
+    const provider = acct!.provider as MockProvider
+    for (const m of before) {
+      sync.echo.recordLocalWrite(folderFingerprint(accountId, m.providerId, 'archive'))
+      await provider.move(m.providerId, 'archive')
+    }
+    const affected = repos.threads.setThreadFolder(thread!.id, 'archive')
+    assertEqual(affected.length, before.length, 'setThreadFolder reports every affected message')
+
+    // Every canonical message now sits in archive.
+    const after = repos.messages.listByThread(thread!.id)
+    assert(
+      after.every((m) => m.folder === 'archive'),
+      'every message in the thread is in archive'
+    )
+
+    // The echoed move must NOT resurface as a fresh changeset item (fingerprint consumed).
+    changesets.length = 0
+    await sync.syncAccount(accountId, provider)
+    const echoed = changesets.some((cs) =>
+      cs.items.some((i) => before.some((b) => b.id === i.messageId) && !i.isNew)
+    )
+    assert(!echoed, 'archive echo was suppressed (no bounce-back changeset for our own move)')
+    // And the fingerprints were consumed (nothing left to suppress on a second pass).
+    assert(
+      before.every((m) => !sync.echo.shouldSuppress(folderFingerprint(accountId, m.providerId, 'archive'))),
+      'no archive fingerprints linger after the echo was consumed'
+    )
   })
 
   db.close()

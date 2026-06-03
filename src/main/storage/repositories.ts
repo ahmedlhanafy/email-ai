@@ -53,6 +53,18 @@ export interface SyncStateDTO {
   mailboxVersion: number
 }
 
+/**
+ * One affected message produced by a thread-granular mutator: its canonical id plus the owning
+ * account and provider-native id the handler needs to drive provider write-back + echo suppression.
+ */
+export interface AffectedMessage {
+  messageId: MessageId
+  accountId: AccountId
+  providerId: ProviderMessageId
+}
+
+export type ThreadWriteResult = AffectedMessage[]
+
 export interface UpsertMessageInput {
   accountId: AccountId
   providerId: ProviderMessageId
@@ -120,8 +132,8 @@ export class Repositories {
 
   constructor(readonly db: DB) {
     this.accounts = new AccountsRepo(db)
-    this.threads = new ThreadsRepo(db)
     this.labels = new LabelsRepo(db)
+    this.threads = new ThreadsRepo(db, this.labels)
     this.search = new SearchRepo(db)
     this.messages = new MessagesRepo(db, this.threads, this.labels, this.search)
     this.syncState = new SyncStateRepo(db)
@@ -194,7 +206,10 @@ class AccountsRepo {
 }
 
 class ThreadsRepo {
-  constructor(private db: DB) {}
+  constructor(
+    private db: DB,
+    private labels: LabelsRepo
+  ) {}
 
   ensureThread(
     accountId: AccountId,
@@ -240,6 +255,73 @@ class ThreadsRepo {
         `UPDATE threads SET subject=?, participants=?, last_date=?, message_count=?, unread_count=?, snippet=? WHERE id=?`
       )
       .run(last.subject, j([...participants.values()]), last.date, msgs.length, unread, last.snippet, threadId)
+  }
+
+  /**
+   * Resolve every canonical message in a thread together with its owning account and provider-native
+   * id. Triage handlers need these to fan a single thread-level intent out to per-message provider
+   * write-backs + echo fingerprints.
+   */
+  private affectedMessages(threadId: ThreadId): ThreadWriteResult {
+    const rows = this.db
+      .prepare(`SELECT id, account_id, provider_id FROM messages WHERE thread_id = ?`)
+      .all(threadId) as Array<{ id: string; account_id: string; provider_id: string }>
+    return rows.map((r) => ({
+      messageId: asMessageId(r.id),
+      accountId: asAccountId(r.account_id),
+      providerId: asProviderMessageId(r.provider_id)
+    }))
+  }
+
+  /**
+   * Move every message in the thread into a well-known folder: rewrite messages.folder and reconcile
+   * the provider-sourced folder labels (drop any existing well-known folder label, attach the new
+   * one) so listThreads' folder scoping stays correct. Returns the affected canonical messageIds +
+   * their providerIds so the handler can issue the matching provider write-back + echo fingerprint.
+   */
+  setThreadFolder(threadId: ThreadId, folder: WellKnownFolder): ThreadWriteResult {
+    const affected = this.affectedMessages(threadId)
+    if (affected.length === 0) return affected
+    const targetLabelId = this.labels.ensureLabel({
+      accountId: affected[0].accountId,
+      name: titleCase(folder),
+      kind: 'folder',
+      wellKnown: folder
+    })
+    for (const m of affected) {
+      this.db.prepare(`UPDATE messages SET folder = ? WHERE id = ?`).run(folder, m.messageId)
+      // Drop any provider-sourced well-known FOLDER labels currently on the message (cross-cutting
+      // markers like starred/important are NOT folders and are left untouched), then attach the target.
+      this.db
+        .prepare(
+          `DELETE FROM message_labels
+           WHERE message_id = ? AND source = 'provider' AND label_id IN (
+             SELECT id FROM labels WHERE kind = 'folder' AND well_known IS NOT NULL
+           )`
+        )
+        .run(m.messageId)
+      this.labels.assign(m.messageId, targetLabelId, 'provider')
+    }
+    this.recompute(threadId)
+    return affected
+  }
+
+  /** Mark every message in the thread read/unread. Returns affected ids for provider write-back + echo. */
+  markThreadRead(threadId: ThreadId, isRead: boolean): ThreadWriteResult {
+    const affected = this.affectedMessages(threadId)
+    this.db.prepare(`UPDATE messages SET is_read = ? WHERE thread_id = ?`).run(isRead ? 1 : 0, threadId)
+    this.recompute(threadId)
+    return affected
+  }
+
+  /** Star/unstar every message in the thread. Returns affected ids for provider write-back + echo. */
+  starThread(threadId: ThreadId, isStarred: boolean): ThreadWriteResult {
+    const affected = this.affectedMessages(threadId)
+    this.db
+      .prepare(`UPDATE messages SET is_starred = ? WHERE thread_id = ?`)
+      .run(isStarred ? 1 : 0, threadId)
+    this.recompute(threadId)
+    return affected
   }
 
   get(threadId: ThreadId): Thread | null {

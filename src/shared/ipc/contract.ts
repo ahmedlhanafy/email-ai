@@ -146,6 +146,43 @@ export interface IpcRequestMap {
   'mail:getDraft': { req: { id: string }; res: Draft }
   /** Delete a draft locally and, if it was synced, from the provider. */
   'mail:deleteDraft': { req: { id: string }; res: { ok: true } }
+
+  // ---- triage / thread-granular write-back (Phase 2/WS4) ----
+  /**
+   * Each triage channel applies the local thread mutator immediately (fast, single-writer), records
+   * an echo fingerprint per affected message so the provider's echo of our own write is suppressed on
+   * the next delta sync, then fires the provider write-back fire-and-forget (failures surface as a
+   * 'ui:toast' error, never blocking the UI).
+   *
+   * Folder-moving verbs (archive/trash/spam/move) return an `undoToken` good for ~12s: pass it to
+   * 'mail:undo' to restore the prior per-message folder (inverse mutator + provider write-back).
+   */
+  'mail:archiveThread': { req: { threadId: ThreadId }; res: { ok: true; undoToken: string } }
+  'mail:trashThread': { req: { threadId: ThreadId }; res: { ok: true; undoToken: string } }
+  'mail:moveThread': {
+    req: { threadId: ThreadId; folder: WellKnownFolder }
+    res: { ok: true; undoToken: string }
+  }
+  'mail:markSpam': { req: { threadId: ThreadId }; res: { ok: true; undoToken: string } }
+  'mail:notSpam': { req: { threadId: ThreadId }; res: { ok: true; undoToken: string } }
+  /** Permanently delete every message in the thread (provider deletePermanently). NOT undoable. */
+  'mail:deleteThread': { req: { threadId: ThreadId }; res: { ok: true } }
+  'mail:markThreadRead': { req: { threadId: ThreadId; isRead: boolean }; res: { ok: true } }
+  'mail:starThread': { req: { threadId: ThreadId; isStarred: boolean }; res: { ok: true } }
+
+  // ---- bulk triage (one call, no N round-trips) ----
+  /** `op` fans out to the same per-thread logic. archive/trash/move return one undoToken covering all threads. */
+  'mail:bulkTriage': {
+    req:
+      | { op: 'archive' | 'trash'; threadIds: ThreadId[] }
+      | { op: 'move'; threadIds: ThreadId[]; folder: WellKnownFolder }
+      | { op: 'delete'; threadIds: ThreadId[] }
+      | { op: 'markRead'; threadIds: ThreadId[]; isRead: boolean }
+    res: { ok: true; undoToken: string | null }
+  }
+
+  /** Restore the snapshot captured by a folder-moving triage verb. No-op (ok:false) if expired/unknown. */
+  'mail:undo': { req: { undoToken: string }; res: { ok: boolean } }
 }
 
 /** Attachment payload the renderer sends with a compose/send request (base64 bytes inline). */
@@ -170,6 +207,16 @@ export interface IpcEventMap {
   'mail:sent': { accountId: AccountId; draftId: string | null }
   /** A compose draft was created/updated/deleted; the renderer refreshes its drafts list. */
   'mail:draftsChanged': { accountId: AccountId }
+  /**
+   * Generic transient UI notification. Background failures (outbox send, sync, write-back) emit a
+   * level:'error' toast so the user gets feedback instead of a silent log. When `undoToken` is set the
+   * renderer may surface an Undo affordance that calls 'mail:undo' with it.
+   */
+  'ui:toast': {
+    level: 'info' | 'success' | 'error'
+    message: string
+    undoToken?: string
+  }
 }
 
 export type IpcChannel = keyof IpcRequestMap

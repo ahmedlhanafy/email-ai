@@ -94,6 +94,29 @@ class MockMailbox {
     this.record({ kind: 'upsert', message: { ...m } })
   }
 
+  setStarred(providerId: ProviderMessageId, isStarred: boolean): void {
+    const m = this.messages.get(providerId)
+    if (!m) return
+    m.isStarred = isStarred
+    this.record({ kind: 'upsert', message: { ...m } })
+  }
+
+  /** Move a message into a (well-known) folder, mutating its primary placement. */
+  move(providerId: ProviderMessageId, folder: string): void {
+    const m = this.messages.get(providerId)
+    if (!m) return
+    m.folder = folder
+    this.record({ kind: 'upsert', message: { ...m } })
+  }
+
+  /** Permanently drop a message from the mailbox, recording a delete so sync prunes it. */
+  remove(providerId: ProviderMessageId): void {
+    if (!this.messages.has(providerId)) return
+    this.messages.delete(providerId)
+    this.order = this.order.filter((id) => id !== providerId)
+    this.record({ kind: 'delete', providerId })
+  }
+
   /** Simulate organic activity: a few new mails arrive once, then it goes quiet (demo only). */
   private static MAX_ARRIVALS = 3
   tick(provider: ProviderFamily, me: string): boolean {
@@ -169,6 +192,7 @@ export class MockProvider implements MailProvider {
 
   setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void> {
     if (flags.isRead !== undefined) this.mailbox.setRead(providerId, flags.isRead)
+    if (flags.isStarred !== undefined) this.mailbox.setStarred(providerId, flags.isStarred)
     return Promise.resolve()
   }
 
@@ -177,7 +201,19 @@ export class MockProvider implements MailProvider {
     return Promise.resolve()
   }
 
-  move(): Promise<void> {
+  move(providerId: ProviderMessageId, folder: string): Promise<void> {
+    this.mailbox.move(providerId, folder)
+    return Promise.resolve()
+  }
+
+  trash(providerId: ProviderMessageId): Promise<void> {
+    // Recoverable trash in the mock = move into the 'trash' well-known folder.
+    this.mailbox.move(providerId, 'trash')
+    return Promise.resolve()
+  }
+
+  deletePermanently(providerId: ProviderMessageId): Promise<void> {
+    this.mailbox.remove(providerId)
     return Promise.resolve()
   }
 

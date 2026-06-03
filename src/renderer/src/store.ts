@@ -13,7 +13,7 @@ import type {
 } from '@shared/domain/model'
 import type { ComposeAttachment } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
-import type { SyncStatus } from '@shared/domain/events'
+import type { SyncStatus, ChangeSet } from '@shared/domain/events'
 import type { AICapabilities } from '@shared/domain/ai'
 import type { SearchResultItem } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
@@ -21,6 +21,14 @@ import type { Digest } from '@shared/domain/digest'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
+
+/** A transient toast in the on-screen stack. `undoToken` (when set) wires an Undo affordance. */
+export interface Toast {
+  id: string
+  level: 'info' | 'success' | 'error'
+  message: string
+  undoToken?: string
+}
 
 export interface ChatTurn {
   id: string
@@ -73,6 +81,68 @@ export interface ComposePrefill {
   attachments?: ComposeAttachment[]
 }
 
+function errMsg(e: unknown): string {
+  return e instanceof Error ? e.message : String(e)
+}
+
+/**
+ * The threads actually rendered in the inbox list: the folder-scoped `threads` narrowed by the
+ * active AI/user label tab. Single source of truth so InboxPane render order and keyboard `j/k`
+ * navigation stay aligned.
+ */
+export function visibleThreads(s: Pick<AppState, 'threads' | 'activeLabel'>): Thread[] {
+  return s.activeLabel
+    ? s.threads.filter((t) => t.labels.some((l) => l.name === s.activeLabel))
+    : s.threads
+}
+
+/**
+ * In-place optimistic patch of a single thread row in the `threads` array (no full refetch).
+ * The mapper receives the matched thread and returns its replacement.
+ */
+function patchThread(
+  set: (partial: Partial<AppState>) => void,
+  get: () => AppState,
+  id: ThreadId,
+  map: (t: Thread) => Thread
+): void {
+  const threads = get().threads
+  let changed = false
+  const next = threads.map((t) => {
+    if (t.id !== id) return t
+    changed = true
+    return map(t)
+  })
+  if (changed) set({ threads: next })
+}
+
+/**
+ * Remove a thread from the inbox list (archive/trash/move out of view) and, if it was the open
+ * or selected thread, advance selection to the next visible row (or previous if it was last) and
+ * load that thread's detail. Used by the triage verbs so the reading pane never strands.
+ */
+function removeThreadAndAdvance(
+  set: (partial: Partial<AppState>) => void,
+  get: () => AppState,
+  id: ThreadId
+): void {
+  const s = get()
+  const idx = s.threads.findIndex((t) => t.id === id)
+  const remaining = s.threads.filter((t) => t.id !== id)
+  const nextSel = new Set(s.selected)
+  nextSel.delete(id)
+  set({ threads: remaining, selected: nextSel })
+
+  if (s.selectedThreadId === id) {
+    const nextThread = remaining[idx] ?? remaining[idx - 1] ?? null
+    if (nextThread) {
+      void get().selectThread(nextThread.id, false)
+    } else {
+      set({ detail: null, selectedThreadId: null })
+    }
+  }
+}
+
 function fmtAddr(a: EmailAddress): string {
   return a.name ? `${a.name} <${a.email}>` : a.email
 }
@@ -111,7 +181,15 @@ interface AppState {
   /** Active AI/user label filter applied on top of the folder scope (display-name match). */
   activeLabel: string | null
   selectedThreadId: ThreadId | null
+  /** Multi-select set for bulk triage. Empty when nothing is checked. */
+  selected: Set<ThreadId>
+  /** Anchor for shift-click range selection (last single-toggled row), else null. */
+  selectionAnchor: ThreadId | null
   detail: ThreadDetail | null
+  /** Transient toast stack (newest last). Auto-dismissed by the renderer. */
+  toasts: Toast[]
+  /** True while the keyboard shortcuts cheat-sheet overlay is open. */
+  shortcutsOpen: boolean
   syncStatuses: SyncStatus[]
   aiStatus: AICapabilities | null
   nudges: Nudge[]
@@ -169,6 +247,39 @@ interface AppState {
   refreshThreads: () => Promise<void>
   selectThread: (id: ThreadId, markRead?: boolean) => Promise<void>
   setFlags: (messageId: MessageId, flags: { isRead?: boolean; isStarred?: boolean }) => Promise<void>
+
+  // ---- multi-select ----
+  /** Click semantics for an inbox row: open (default), toggle (cmd/ctrl), or range (shift). */
+  selectRow: (id: ThreadId, mod: 'open' | 'toggle' | 'range') => void
+  /** Toggle a single thread's membership in the selection (keyboard `x`). */
+  toggleSelect: (id: ThreadId) => void
+  /** Select every currently-visible thread (caller passes the visible id list). */
+  selectAll: (ids: ThreadId[]) => void
+  clearSelection: () => void
+
+  // ---- thread-granular triage (optimistic; reconciled by next changeset) ----
+  /** Mark a thread read/unread optimistically + thread-granular write-back (single call). */
+  markThreadRead: (id: ThreadId, isRead: boolean) => Promise<void>
+  /** Star/unstar a thread optimistically + write-back. */
+  starThread: (id: ThreadId, isStarred: boolean) => Promise<void>
+  /** Archive a thread (removes it from the inbox view), advancing selection. Toast w/ undo. */
+  archiveThread: (id: ThreadId) => Promise<void>
+  /** Trash a thread, advancing selection. Toast w/ undo. */
+  trashThread: (id: ThreadId) => Promise<void>
+  /** Move a thread to a well-known folder, advancing selection. Toast w/ undo. */
+  moveThread: (id: ThreadId, folder: WellKnownFolder) => Promise<void>
+
+  // ---- bulk triage (one IPC call for the whole selection) ----
+  bulkArchive: () => Promise<void>
+  bulkTrash: () => Promise<void>
+  bulkMarkRead: (isRead: boolean) => Promise<void>
+  bulkMove: (folder: WellKnownFolder) => Promise<void>
+
+  // ---- toasts ----
+  pushToast: (t: Omit<Toast, 'id'> & { id?: string }) => void
+  dismissToast: (id: string) => void
+  undoToast: (id: string, undoToken: string) => Promise<void>
+  setShortcuts: (on: boolean) => void
   downloadAttachment: (messageId: MessageId, attachmentId: string) => Promise<void>
   createFilter: (name: string) => Promise<void>
   applyLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
@@ -200,7 +311,7 @@ interface AppState {
   discardDraft: (id?: string) => Promise<void>
   /** Reload the drafts list for the Drafts folder view. */
   loadDrafts: () => Promise<void>
-  onChangeset: () => void
+  onChangeset: (cs?: ChangeSet) => void
   onNudge: (n: Nudge) => void
   onSyncStatus: (s: SyncStatus) => void
 }
@@ -228,7 +339,11 @@ export const useStore = create<AppState>((set, get) => ({
   activeFolder: 'inbox',
   activeLabel: null,
   selectedThreadId: null,
+  selected: new Set<ThreadId>(),
+  selectionAnchor: null,
   detail: null,
+  toasts: [],
+  shortcutsOpen: false,
   syncStatuses: [],
   aiStatus: null,
   nudges: [],
@@ -389,22 +504,250 @@ export const useStore = create<AppState>((set, get) => ({
     set({ selectedThreadId: id })
     const detail = await invoke('mail:getThread', { threadId: id })
     set({ detail })
-    if (markRead) {
-      // mark unread messages read
-      for (const m of detail.messages) {
-        if (!m.isRead) void get().setFlags(m.id, { isRead: true })
-      }
+    if (markRead && detail.thread.unreadCount > 0) {
+      // Single thread-granular call (not a per-message loop). Optimistically zero the unread
+      // count + flip message flags so the row + reading pane settle immediately.
+      patchThread(set, get, id, (t) => ({ ...t, unreadCount: 0 }))
+      set((s) =>
+        s.detail && s.detail.thread.id === id
+          ? { detail: { ...s.detail, messages: s.detail.messages.map((m) => ({ ...m, isRead: true })) } }
+          : {}
+      )
+      void invoke('mail:markThreadRead', { threadId: id, isRead: true }).catch((e) =>
+        get().pushToast({ level: 'error', message: errMsg(e) })
+      )
     }
   },
 
   async setFlags(messageId, flags) {
-    await invoke('mail:setFlags', { messageId, ...flags })
-    const sel = get().selectedThreadId
-    if (sel) {
-      const detail = await invoke('mail:getThread', { threadId: sel })
-      set({ detail })
+    // Optimistically flip the message flag in the open detail (no full refetch).
+    set((s) =>
+      s.detail
+        ? {
+            detail: {
+              ...s.detail,
+              messages: s.detail.messages.map((m) =>
+                m.id === messageId ? { ...m, ...flags } : m
+              )
+            }
+          }
+        : {}
+    )
+    // Mirror the unread aggregate onto the thread row (star has no row-level field to mirror).
+    const tid = get().detail?.thread.id
+    if (tid && flags.isRead !== undefined) {
+      const msgs = get().detail?.messages ?? []
+      patchThread(set, get, tid, (t) => ({ ...t, unreadCount: msgs.filter((m) => !m.isRead).length }))
     }
-    void get().refreshThreads()
+    void invoke('mail:setFlags', { messageId, ...flags }).catch((e) =>
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    )
+  },
+
+  // ---- multi-select ----
+  selectRow(id, mod) {
+    if (mod === 'toggle') {
+      const next = new Set(get().selected)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      set({ selected: next, selectionAnchor: id })
+      return
+    }
+    if (mod === 'range') {
+      const anchor = get().selectionAnchor ?? get().selectedThreadId ?? id
+      const vis = get().threads
+      const a = vis.findIndex((t) => t.id === anchor)
+      const b = vis.findIndex((t) => t.id === id)
+      if (a === -1 || b === -1) {
+        const next = new Set(get().selected)
+        next.add(id)
+        set({ selected: next })
+        return
+      }
+      const [lo, hi] = a <= b ? [a, b] : [b, a]
+      const next = new Set(get().selected)
+      for (let i = lo; i <= hi; i++) next.add(vis[i].id)
+      set({ selected: next })
+      return
+    }
+    // 'open': clear any multi-select and open the thread.
+    set({ selected: new Set<ThreadId>(), selectionAnchor: id })
+    void get().selectThread(id)
+  },
+
+  toggleSelect(id) {
+    const next = new Set(get().selected)
+    if (next.has(id)) next.delete(id)
+    else next.add(id)
+    set({ selected: next, selectionAnchor: id })
+  },
+
+  selectAll(ids) {
+    set({ selected: new Set(ids) })
+  },
+
+  clearSelection() {
+    set({ selected: new Set<ThreadId>(), selectionAnchor: null })
+  },
+
+  // ---- thread-granular triage ----
+  async markThreadRead(id, isRead) {
+    patchThread(set, get, id, (t) => ({ ...t, unreadCount: isRead ? 0 : Math.max(1, t.unreadCount) }))
+    set((s) =>
+      s.detail && s.detail.thread.id === id
+        ? { detail: { ...s.detail, messages: s.detail.messages.map((m) => ({ ...m, isRead })) } }
+        : {}
+    )
+    void invoke('mail:markThreadRead', { threadId: id, isRead }).catch((e) =>
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    )
+  },
+
+  async starThread(id, isStarred) {
+    set((s) =>
+      s.detail && s.detail.thread.id === id
+        ? { detail: { ...s.detail, messages: s.detail.messages.map((m) => ({ ...m, isStarred })) } }
+        : {}
+    )
+    void invoke('mail:starThread', { threadId: id, isStarred }).catch((e) =>
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    )
+  },
+
+  async archiveThread(id) {
+    // Optimistically drop the row; reconcile on next changeset.
+    removeThreadAndAdvance(set, get, id)
+    try {
+      const { undoToken } = await invoke('mail:archiveThread', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Archived', undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async trashThread(id) {
+    removeThreadAndAdvance(set, get, id)
+    try {
+      const { undoToken } = await invoke('mail:trashThread', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Moved to Trash', undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async moveThread(id, folder) {
+    removeThreadAndAdvance(set, get, id)
+    try {
+      const { undoToken } = await invoke('mail:moveThread', { threadId: id, folder })
+      get().pushToast({ level: 'success', message: `Moved to ${folder}`, undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  // ---- bulk triage ----
+  async bulkArchive() {
+    const ids = [...get().selected]
+    if (ids.length === 0) return
+    set({ threads: get().threads.filter((t) => !get().selected.has(t.id)) })
+    get().clearSelection()
+    try {
+      const { undoToken } = await invoke('mail:bulkTriage', { op: 'archive', threadIds: ids })
+      get().pushToast({
+        level: 'success',
+        message: `Archived ${ids.length}`,
+        ...(undoToken ? { undoToken } : {})
+      })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async bulkTrash() {
+    const ids = [...get().selected]
+    if (ids.length === 0) return
+    set({ threads: get().threads.filter((t) => !get().selected.has(t.id)) })
+    get().clearSelection()
+    try {
+      const { undoToken } = await invoke('mail:bulkTriage', { op: 'trash', threadIds: ids })
+      get().pushToast({
+        level: 'success',
+        message: `Trashed ${ids.length}`,
+        ...(undoToken ? { undoToken } : {})
+      })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async bulkMarkRead(isRead) {
+    const ids = [...get().selected]
+    if (ids.length === 0) return
+    const sel = get().selected
+    set({
+      threads: get().threads.map((t) =>
+        sel.has(t.id) ? { ...t, unreadCount: isRead ? 0 : Math.max(1, t.unreadCount) } : t
+      )
+    })
+    get().clearSelection()
+    try {
+      await invoke('mail:bulkTriage', { op: 'markRead', threadIds: ids, isRead })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async bulkMove(folder) {
+    const ids = [...get().selected]
+    if (ids.length === 0) return
+    set({ threads: get().threads.filter((t) => !get().selected.has(t.id)) })
+    get().clearSelection()
+    try {
+      const { undoToken } = await invoke('mail:bulkTriage', { op: 'move', threadIds: ids, folder })
+      get().pushToast({
+        level: 'success',
+        message: `Moved ${ids.length} to ${folder}`,
+        ...(undoToken ? { undoToken } : {})
+      })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  // ---- toasts ----
+  pushToast(t) {
+    const toast: Toast = { id: t.id ?? crypto.randomUUID(), level: t.level, message: t.message, ...(t.undoToken ? { undoToken: t.undoToken } : {}) }
+    set((s) => ({ toasts: [...s.toasts, toast] }))
+  },
+
+  dismissToast(id) {
+    set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }))
+  },
+
+  async undoToast(id, undoToken) {
+    get().dismissToast(id)
+    try {
+      const res = await invoke('mail:undo', { undoToken })
+      if (res.ok) {
+        // The restore mutated folders on the main side; pull the canonical list back.
+        await get().refreshThreads()
+      } else {
+        get().pushToast({ level: 'info', message: 'Undo expired' })
+      }
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
+  setShortcuts(on) {
+    set({ shortcutsOpen: on })
   },
 
   async downloadAttachment(messageId, attachmentId) {
@@ -668,10 +1011,27 @@ export const useStore = create<AppState>((set, get) => ({
     set({ drafts })
   },
 
-  onChangeset() {
+  onChangeset(cs) {
+    // Idempotent reconciliation against the authoritative store. The thread list is an indexed,
+    // folder-scoped query (cheap) and is the source of truth for row membership/counts — refetch it
+    // (this is NOT the old per-mutation refetch; it only fires on a real sync changeset). The open
+    // thread is re-fetched ONLY when the changeset actually touched one of its messages, so an open
+    // reading pane never flickers/re-marks on unrelated deltas.
     void get().refreshThreads()
     const sel = get().selectedThreadId
-    if (sel) void get().selectThread(sel)
+    const open = get().detail
+    if (sel && open && cs) {
+      const ids = new Set(open.messages.map((m) => m.id))
+      const touched = cs.items.some((i) => i.threadId === sel || ids.has(i.messageId))
+      if (touched) {
+        void invoke('mail:getThread', { threadId: sel })
+          .then((detail) => {
+            // Guard against a race where the user moved on before this resolved.
+            if (get().selectedThreadId === sel) set({ detail })
+          })
+          .catch(() => {})
+      }
+    }
   },
 
   onNudge(n) {

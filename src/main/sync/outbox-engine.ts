@@ -78,6 +78,10 @@ export class OutboxEngine {
       if (item.attempts >= MAX_ATTEMPTS) {
         this.log.error(`outbox ${item.id} permanently failed after ${item.attempts} attempts`, msg)
         this.repos.outbox.markFailed(item.id, msg)
+        this.bus.emit('ui:toast', {
+          level: 'error',
+          message: `Couldn't send your message: ${msg}`
+        })
       } else {
         const delay = Math.min(BACKOFF_BASE_MS * 2 ** (item.attempts - 1), BACKOFF_CAP_MS)
         this.log.warn(`outbox ${item.id} send failed (attempt ${item.attempts}); retry in ${delay}ms`, msg)

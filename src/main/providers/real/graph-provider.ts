@@ -69,6 +69,16 @@ const SYNCED_FOLDERS: ReadonlyArray<{ graph: string; well: string }> = [
   { graph: 'junkemail', well: 'spam' }
 ]
 
+/**
+ * Centralized canonical well-known folder → Graph folder mapping for write-back (move/trash). Mirrors
+ * SYNCED_FOLDERS but indexed by the well-known identity. Unknown values pass through verbatim (Graph
+ * accepts a raw folder id as a move destinationId).
+ */
+function graphFolderId(folder: string): string {
+  const match = SYNCED_FOLDERS.find((f) => f.well === folder.trim().toLowerCase())
+  return match ? match.graph : folder
+}
+
 /** Fields we $select on /messages. */
 const MESSAGE_SELECT = [
   'id',
@@ -519,8 +529,20 @@ export class GraphProvider implements MailProvider {
   }
 
   async move(providerId: ProviderMessageId, folder: string): Promise<void> {
-    // `folder` may be a well-known name (inbox/archive/…) or a raw Graph folder id; Graph accepts both.
-    await this.getClient().api(`/me/messages/${providerId}/move`).post({ destinationId: folder })
+    // Map the canonical well-known folder identity to the Graph wellKnownName; pass anything else
+    // through verbatim (a raw Graph folder id, which the move endpoint also accepts).
+    const destinationId = graphFolderId(folder)
+    await this.getClient().api(`/me/messages/${providerId}/move`).post({ destinationId })
+  }
+
+  /** Graph trash = move the message into the DeletedItems folder (recoverable). */
+  async trash(providerId: ProviderMessageId): Promise<void> {
+    await this.getClient().api(`/me/messages/${providerId}/move`).post({ destinationId: 'deleteditems' })
+  }
+
+  /** Permanent delete: DELETE /me/messages/{id} (skips DeletedItems, not recoverable). */
+  async deletePermanently(providerId: ProviderMessageId): Promise<void> {
+    await this.getClient().api(`/me/messages/${providerId}`).delete()
   }
 
   async send(input: SendInput): Promise<void> {

@@ -1,5 +1,6 @@
-import { useStore } from '../store'
+import { useStore, visibleThreads } from '../store'
 import { relTime } from './util'
+import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
 import type { Thread, MessageLabel, WellKnownFolder, Draft } from '@shared/domain/model'
 
 const FOLDER_TITLES: Record<WellKnownFolder, string> = {
@@ -34,11 +35,14 @@ export function InboxPane(): JSX.Element {
   const activeFolder = useStore((s) => s.activeFolder)
   const activeLabel = useStore((s) => s.activeLabel)
   const selectedThreadId = useStore((s) => s.selectedThreadId)
+  const selected = useStore((s) => s.selected)
   const surfaced = useStore((s) => s.surfaced)
   const inboxWidth = useStore((s) => s.inboxWidth)
   const drafts = useStore((s) => s.drafts)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
-  const selectThread = useStore((s) => s.selectThread)
+  const selectRow = useStore((s) => s.selectRow)
+  const toggleSelect = useStore((s) => s.toggleSelect)
+  const selectAll = useStore((s) => s.selectAll)
   const openCompose = useStore((s) => s.openCompose)
   const openDraft = useStore((s) => s.openDraft)
 
@@ -46,9 +50,14 @@ export function InboxPane(): JSX.Element {
   const folderTitle = activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
   const isDrafts = activeFolder === 'drafts'
 
-  const visible = activeLabel
-    ? threads.filter((t) => t.labels.some((l) => l.name === activeLabel))
-    : threads
+  const visible = visibleThreads({ threads, activeLabel })
+  const allSelected = visible.length > 0 && visible.every((t) => selected.has(t.id))
+
+  const onRowClick = (e: React.MouseEvent, id: Thread['id']): void => {
+    if (e.shiftKey) selectRow(id, 'range')
+    else if (e.metaKey || e.ctrlKey) selectRow(id, 'toggle')
+    else selectRow(id, 'open')
+  }
 
   const attention = threads.filter((t) =>
     t.labels.some((l) => l.name === 'Action needed' || l.name === 'Awaiting reply')
@@ -109,8 +118,16 @@ export function InboxPane(): JSX.Element {
               </a>
             ))}
             <div className="spacer"></div>
+            <a
+              className="selectall"
+              onClick={() => (allSelected ? useStore.getState().clearSelection() : selectAll(visible.map((t) => t.id)))}
+            >
+              {allSelected ? 'Clear' : 'Select all'}
+            </a>
             <span className="count">{activeLabel ? `Showing ${visible.length}` : 'Showing all'}</span>
           </nav>
+
+          {selected.size > 0 ? <BulkBar count={selected.size} /> : null}
 
           <div className="list">
             {visible.map((thread) => {
@@ -119,17 +136,27 @@ export function InboxPane(): JSX.Element {
               const sender =
                 thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown'
               const isSurfaced = surfaced.includes(thread.id)
+              const isChecked = selected.has(thread.id)
               const classes =
                 'mail' +
                 (thread.unreadCount > 0 ? ' unread' : '') +
                 (isSurfaced ? ' surfaced' : '') +
+                (isChecked ? ' selected' : '') +
                 (selectedThreadId === thread.id ? ' opened' : '')
               return (
                 <article
                   key={thread.id}
                   className={classes}
-                  onClick={() => void selectThread(thread.id)}
+                  onClick={(e) => onRowClick(e, thread.id)}
                 >
+                  <input
+                    type="checkbox"
+                    className="mail-check"
+                    checked={isChecked}
+                    onClick={(e) => e.stopPropagation()}
+                    onChange={() => toggleSelect(thread.id)}
+                    aria-label="Select conversation"
+                  />
                   {primary ? <div className={'label ' + variant}>{primary.name}</div> : null}
                   <span className="cite-tag">↗ cited in chat</span>
                   <div className="row">
@@ -145,6 +172,53 @@ export function InboxPane(): JSX.Element {
         </>
       )}
     </section>
+  )
+}
+
+/** Floating action bar shown when >0 threads are checked. Calls the BULK channels then clears. */
+function BulkBar({ count }: { count: number }): JSX.Element {
+  const bulkArchive = useStore((s) => s.bulkArchive)
+  const bulkTrash = useStore((s) => s.bulkTrash)
+  const bulkMarkRead = useStore((s) => s.bulkMarkRead)
+  const bulkMove = useStore((s) => s.bulkMove)
+  const clearSelection = useStore((s) => s.clearSelection)
+  // Move/Label targets: every well-known folder except drafts (not a move target).
+  const moveTargets = WELL_KNOWN_FOLDERS.filter((f) => f !== 'drafts')
+
+  return (
+    <div className="bulkbar">
+      <span className="bb-count">{count} selected</span>
+      <div className="bb-actions">
+        <button type="button" onClick={() => void bulkArchive()}>
+          Archive
+        </button>
+        <button type="button" onClick={() => void bulkTrash()}>
+          Trash
+        </button>
+        <button type="button" onClick={() => void bulkMarkRead(true)}>
+          Mark read
+        </button>
+        <select
+          className="bb-move"
+          defaultValue=""
+          onChange={(e) => {
+            const f = e.target.value as WellKnownFolder | ''
+            if (f) void bulkMove(f)
+            e.currentTarget.value = ''
+          }}
+        >
+          <option value="">Move…</option>
+          {moveTargets.map((f) => (
+            <option key={f} value={f}>
+              {FOLDER_TITLES[f]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <span className="bb-clear" onClick={() => clearSelection()}>
+        Cancel
+      </span>
+    </div>
   )
 }
 

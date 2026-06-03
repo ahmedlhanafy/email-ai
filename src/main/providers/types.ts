@@ -139,6 +139,13 @@ export interface MailProvider {
   setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void>
   modifyLabels(providerId: ProviderMessageId, add: string[], remove: string[]): Promise<void>
   move(providerId: ProviderMessageId, folder: string): Promise<void>
+  /**
+   * Move a message to the provider's trash (recoverable). Distinct from move()/delete: Gmail has a
+   * dedicated trash endpoint and Graph routes through the DeletedItems folder.
+   */
+  trash(providerId: ProviderMessageId): Promise<void>
+  /** Permanently delete a message (not recoverable). Gmail messages.delete / Graph DELETE /messages/{id}. */
+  deletePermanently(providerId: ProviderMessageId): Promise<void>
   send(input: SendInput): Promise<void>
 
   // ---- drafts (synced to the provider) ----

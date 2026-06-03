@@ -39,6 +39,8 @@ export function DetailPane(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const closeDetail = useStore((s) => s.closeDetail)
   const setFlags = useStore((s) => s.setFlags)
+  const archiveThread = useStore((s) => s.archiveThread)
+  const trashThread = useStore((s) => s.trashThread)
   const applyLabel = useStore((s) => s.applyLabel)
   const downloadAttachment = useStore((s) => s.downloadAttachment)
   const openCompose = useStore((s) => s.openCompose)
@@ -58,6 +60,7 @@ export function DetailPane(): JSX.Element {
 
   const userLabels = labels.filter((l) => l.kind === 'user')
   const threadSubject = detail.thread.subject || '(no subject)'
+  const threadId = detail.thread.id
   // Reply targets the latest message in the thread (last rendered).
   const lastMessage = detail.messages[detail.messages.length - 1]
 
@@ -94,6 +97,9 @@ export function DetailPane(): JSX.Element {
           <span onClick={onReply}>Reply</span>
           <span onClick={onReplyAll}>Reply all</span>
           <span onClick={() => void onForward()}>Forward</span>
+          <span className="d-sep">·</span>
+          <span onClick={() => void archiveThread(threadId)}>Archive</span>
+          <span onClick={() => void trashThread(threadId)}>Trash</span>
         </div>
       </div>
 

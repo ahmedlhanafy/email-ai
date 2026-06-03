@@ -5,7 +5,7 @@ import type { ProviderRegistry } from '../providers/provider-registry'
 import type { Repositories } from '../storage/repositories'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
-import { EchoReconciler, fingerprint, sendFingerprint } from './echo-reconciler'
+import { EchoReconciler, fingerprint, folderFingerprint, sendFingerprint } from './echo-reconciler'
 import { toUpsertInput } from './normalize'
 
 export type ChangeSetListener = (cs: ChangeSet) => void
@@ -36,6 +36,7 @@ export class SyncManager {
         this.log.error(`sync failed for ${cfg.email}`, e)
         this.repos.syncState.save(cfg.id, { phase: 'error' })
         this.bus.emit('sync:progress', { accountId: cfg.id, phase: 'error', done: 0, total: null })
+        this.bus.emit('ui:toast', { level: 'error', message: `Couldn't sync ${cfg.email}.` })
       })
     }
   }
@@ -152,8 +153,14 @@ export class SyncManager {
           const starEcho = this.echo.shouldSuppress(
             fingerprint(accountId, m.providerId, 'isStarred', String(m.isStarred))
           )
+          // Folder echo: our own archive/trash/spam/move write-back bounces back as a full-message
+          // upsert whose normalized `folder` now reflects the move. Consume the matching fingerprint
+          // so the move isn't re-broadcast (storage is still updated to stay authoritative).
+          const folderEcho = this.echo.shouldSuppress(
+            folderFingerprint(accountId, m.providerId, m.folder)
+          )
           const r = this.repos.messages.upsert(toUpsertInput(accountId, op.upsert))
-          if ((readEcho || starEcho) && !r.isNew) continue
+          if ((readEcho || starEcho || folderEcho) && !r.isNew) continue
           items.push({ messageId: r.id, threadId: r.threadId, isNew: r.isNew, deleted: false })
         } else {
           const id = this.repos.messages.findIdByProvider(accountId, op.delete)

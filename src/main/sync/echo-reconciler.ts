@@ -32,6 +32,19 @@ export function fingerprint(
  * message. Used to suppress a duplicate *inbound* delivery of our own send (NOT the Sent copy, which
  * we deliberately let through — see commitBatch).
  */
+/**
+ * Fingerprint for a folder/placement write-back (archive/trash/spam/moveToInbox/move). Recomputable
+ * at ingest from the echoed message's normalized `folder` (a well-known folder name), so commitBatch
+ * can suppress the echo of our own move. Value is the lowercased well-known folder the message landed in.
+ */
+export function folderFingerprint(
+  accountId: AccountId,
+  providerId: ProviderMessageId,
+  folder: string
+): string {
+  return `${accountId}|${providerId}|folder|${folder.trim().toLowerCase()}`
+}
+
 export function sendFingerprint(
   accountId: AccountId,
   to: EmailAddress[],
