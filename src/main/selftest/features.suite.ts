@@ -17,6 +17,8 @@ import { CatchMeUpService } from '../catchup/catchup-service'
 import { HeartbeatService } from '../heartbeat/heartbeat-service'
 import { Suite, assert } from './harness'
 import type { CoreContainer } from '../core/service-container'
+import type { SearchResultItem } from '@shared/domain/search'
+import type { Citation } from '@shared/domain/ask'
 
 export async function featuresSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:features')
@@ -57,6 +59,33 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
       res.citations.slice(0, 3).some((cit) => /deposit|lease/i.test(cit.subject)),
       `deposit not cited: ${res.citations.map((x) => x.subject).join(' | ')}`
     )
+  })
+
+  await s.check('citation grounding drops hallucinated/out-of-range markers', () => {
+    // Exercise the private grounding directly via a typed shim (the same access pattern used for
+    // resolveFolder in the sync suite). Build three citations, then feed an "answer" that references
+    // [1] and [3] plus a hallucinated [9] and a junk [0]: only the two real, in-range, referenced
+    // sources survive (in ascending order); the bogus markers are removed, never fabricated.
+    type Verify = (a: string, h: SearchResultItem[], c: Citation[]) => Citation[]
+    const verify = (nlQuery as unknown as { verifyCitations: Verify }).verifyCitations.bind(nlQuery)
+    const cits: Citation[] = [1, 2, 3].map((n) => ({
+      messageId: `m${n}` as Citation['messageId'],
+      threadId: `t${n}` as Citation['threadId'],
+      subject: `s${n}`,
+      from: `f${n}`,
+      date: n,
+      snippet: `snip${n}`
+    }))
+    const hits = cits.map((c) => ({ message: { id: c.messageId } })) as unknown as SearchResultItem[]
+    const grounded = verify('See [1] and also [3]. Ignore [9] and [0].', hits, cits)
+    assert(grounded.length === 2, `expected 2 grounded citations, got ${grounded.length}`)
+    assert(
+      grounded[0].messageId === 'm1' && grounded[1].messageId === 'm3',
+      `expected m1,m3 grounded; got ${grounded.map((g) => g.messageId).join(',')}`
+    )
+    // When the answer cites nothing valid, anchor to the single top retrieved hit (deterministic).
+    const anchored = verify('No markers here at all.', hits, cits)
+    assert(anchored.length === 1 && anchored[0].messageId === 'm1', 'expected top-hit anchor fallback')
   })
 
   await s.check('catch-me-up groups new mail by intent', async () => {

@@ -667,12 +667,23 @@ export class GmailProvider implements MailProvider {
     return Date.now()
   }
 
+  /**
+   * Map Gmail's system labels to a single well-known folder using canonical precedence. Gmail has no
+   * Archive label: an archived message is simply one with NO INBOX label that isn't in another system
+   * folder (Trash/Spam/Draft/Sent). Resolving such a message to 'archive' (rather than defaulting to
+   * 'inbox') is what lets the inbound delta echo match the folderFingerprint our archive write-back
+   * recorded — without it an archived thread transiently re-appears in the inbox on the next sync.
+   */
   private resolveFolder(labelIds: string[]): string {
-    for (const id of labelIds) {
-      const folder = FOLDER_BY_LABEL[id]
-      if (folder) return folder
-    }
-    return 'inbox'
+    const labels = new Set(labelIds)
+    // Mutually-exclusive system placements, in precedence order.
+    if (labels.has('TRASH')) return 'trash'
+    if (labels.has('SPAM')) return 'spam'
+    if (labels.has('DRAFT')) return 'drafts'
+    if (labels.has('SENT')) return 'sent'
+    if (labels.has('INBOX')) return 'inbox'
+    // No system placement label → Gmail's archived state ("All Mail" only).
+    return 'archive'
   }
 
   private userLabels(labelIds: string[]): string[] {

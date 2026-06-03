@@ -1014,3 +1014,25 @@
   .seg button.on{ background:var(--ink); color:var(--on-ink); }
   .set-status-ok{ color:var(--ok); }
   .set-status-bad{ color:var(--danger); }
+
+  /* ============ Compose rich-text editor ============ */
+  .rt-btn{
+    font-family:var(--sans); font-size:13px; font-weight:600; line-height:1;
+    color:var(--gray-1); background:transparent; border:1px solid transparent;
+    border-radius:6px; min-width:28px; height:28px; padding:0 7px; cursor:pointer;
+    display:inline-flex; align-items:center; justify-content:center;
+    transition:background .12s ease, color .12s ease, border-color .12s ease;
+    -webkit-app-region:no-drag;
+  }
+  .rt-btn:hover{ color:var(--ink); background:var(--hover, rgba(0,0,0,.05)); }
+  .rt-btn[aria-pressed="true"]{ color:var(--ink); border-color:var(--line); background:var(--hover, rgba(0,0,0,.06)); }
+  .rt-btn:focus-visible{ outline:2px solid var(--focus); outline-offset:1px; }
+  .rt-editor:focus-visible{ outline:none; }
+  .rt-editor:empty::before{
+    content:attr(data-placeholder); color:var(--gray-2); pointer-events:none;
+  }
+  .rt-editor blockquote{
+    margin:0 0 0 .8ex; border-left:2px solid var(--line); padding-left:1ex; color:var(--ink-2);
+  }
+  .rt-editor a{ color:var(--ink); }
+  .rt-editor ul, .rt-editor ol{ padding-left:1.4em; margin:.4em 0; }

@@ -1,4 +1,4 @@
-import type { ChatBackend, ChatChunk, ChatMessage, ChatOptions } from './types'
+import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions } from './types'
 import type { Logger } from '../core/logger'
 
 interface OllamaChatResponse {
@@ -62,7 +62,7 @@ export class OllamaClient implements ChatBackend {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(this.body(messages, opts, false)),
-      signal: AbortSignal.timeout(120_000)
+      signal: requestSignal(opts)
     })
     if (!res.ok) throw new Error(`Ollama chat failed: ${res.status} ${res.statusText}`)
     const data = (await res.json()) as OllamaChatResponse
@@ -78,7 +78,7 @@ export class OllamaClient implements ChatBackend {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
       body: JSON.stringify(this.body(messages, opts, true)),
-      signal: AbortSignal.timeout(120_000)
+      signal: requestSignal(opts)
     })
     if (!res.ok || !res.body) throw new Error(`Ollama chat failed: ${res.status} ${res.statusText}`)
     const reader = res.body.getReader()

@@ -68,7 +68,14 @@ export class SearchService {
       if (opts.accountIds && !opts.accountIds.includes(message.accountId)) continue
       items.push({ message, score })
     }
-    const total = items.length
+    // Exhaustive total = DISTINCT FTS matches ∩ filter candidates ∩ account scope (mirrors the same
+    // MATCH/JOIN/scope used for ranking, sans limit/offset). The ranked window above only fuses the
+    // top (limit+offset) rows, so items.length under-reports; this drives an accurate "N results" and
+    // lets hasMore derive from total. (Pure-filter path above already returns an exact total.)
+    // RRF can also surface vec-only (semantic, non-keyword) hits not in the FTS set, so floor total at
+    // the number ranked across this window (offset+page) — keeps total >= shown and hasMore monotonic.
+    const exact = this.repos.search.ftsMatchCount(parsed.text, opts.accountIds, restrict)
+    const total = Math.max(exact, items.length)
     return {
       items: items.slice(offset, offset + limit),
       total,

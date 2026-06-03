@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '../store'
+import { RichTextEditor } from './RichTextEditor'
 import type { ComposeAttachment } from '@shared/ipc/contract'
 import type { AccountId } from '@shared/domain/ids'
 
@@ -146,7 +147,7 @@ export function ComposeOverlay(): JSX.Element | null {
         compose.cc,
         compose.bcc,
         compose.subject,
-        compose.bodyText,
+        compose.bodyHtml,
         compose.attachments.length
       ].join('')
     : null
@@ -268,23 +269,10 @@ export function ComposeOverlay(): JSX.Element | null {
             />
           </div>
 
-          <textarea
-            value={compose.bodyText}
-            onChange={(e) => updateCompose({ bodyText: e.target.value })}
+          <RichTextEditor
+            value={compose.bodyHtml}
+            onChange={(html) => updateCompose({ bodyHtml: html })}
             placeholder="Write your message…"
-            style={{
-              width: '100%',
-              minHeight: 240,
-              border: 'none',
-              outline: 'none',
-              resize: 'vertical',
-              background: 'transparent',
-              fontFamily: 'var(--serif)',
-              fontSize: 15,
-              lineHeight: 1.55,
-              color: 'var(--ink-2)',
-              padding: '16px 0'
-            }}
           />
 
           {compose.attachments.length > 0 ? (

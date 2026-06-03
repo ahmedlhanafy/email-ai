@@ -29,6 +29,15 @@ mac:
   entitlements: build/entitlements.mac.plist
   entitlementsInherit: build/entitlements.mac.inherit.plist
   # Build for both Apple Silicon and Intel. dmg = primary installer; zip = auto-update delta feed.
+  # PER-ARCH NATIVE BINARIES REQUIRED FOR THE x64 SLICE: the asarUnpack'd modules below are NOT pure
+  # JS — better-sqlite3 ships a compiled better_sqlite3.node, and sqlite-vec / onnxruntime-node ship
+  # per-arch .dylib/.node payloads. `npm run rebuild` (electron-builder install-app-deps) only builds
+  # for the HOST arch, so on an arm64 Mac the locally-built binary is arm64-only and the x64 dmg/zip
+  # would bundle a binary that can't load on Intel. To actually ship x64 you must provide the x64
+  # native binaries: either run a per-arch rebuild (`electron-builder install-app-deps --arch=x64`,
+  # repeated for each native dep) before packaging the x64 slice, or build the x64 target on x64 CI /
+  # under Rosetta. Until that pipeline exists, treat the x64 arch lines below as aspirational —
+  # validated on arm64 only.
   target:
     - target: dmg
       arch:

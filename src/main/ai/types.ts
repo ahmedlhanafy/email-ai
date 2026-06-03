@@ -34,6 +34,13 @@ export interface ChatOptions {
    * message. Keep stable across calls to maximize cache hits.
    */
   cacheableContext?: string
+  /**
+   * Caller-supplied cancellation. When it aborts, the in-flight HTTP request to the chat backend is
+   * torn down and the stream ends (the fetch rejects with an AbortError, which streaming consumers
+   * swallow). Composed with the per-request timeout, so whichever fires first wins. Used by the IPC
+   * ask/draftReply handlers to stop wasting tokens once the renderer abandons a run.
+   */
+  signal?: AbortSignal
 }
 
 /**
@@ -78,6 +85,22 @@ export interface ChatBackend {
   chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk>
   /** True iff the backend is reachable + configured right now (resolves model where applicable). */
   available(): Promise<boolean>
+}
+
+/**
+ * Build the AbortSignal for a chat HTTP request: the per-request timeout (`timeoutMs`) composed with
+ * the caller's optional cancellation signal, so whichever fires first tears the request down. Used by
+ * every chat backend's fetch so server-side cancellation works (the renderer abandoning a run aborts
+ * the in-flight request instead of letting it run to completion and waste tokens).
+ */
+export function requestSignal(opts: ChatOptions | undefined, timeoutMs = 120_000): AbortSignal {
+  const timeout = AbortSignal.timeout(timeoutMs)
+  return opts?.signal ? AbortSignal.any([opts.signal, timeout]) : timeout
+}
+
+/** True when an error is a fetch/stream AbortError (caller-cancelled run), so consumers skip fallback. */
+export function isAbortError(e: unknown): boolean {
+  return e instanceof Error && e.name === 'AbortError'
 }
 
 export class NoChatBackendError extends Error {

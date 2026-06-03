@@ -925,6 +925,51 @@ class SearchRepo {
   }
 
   /**
+   * Exact match count for the free-text path: the number of DISTINCT messages whose FTS index matches
+   * `query`, intersected with the structured-filter candidate set (`restrictTo`) and account scope.
+   * Mirrors ftsSearch's WHERE/JOIN exactly (same MATCH, same messages join) but COUNTs the full match
+   * set with no limit/offset, so the UI can report an exhaustive total + derive hasMore. When filters
+   * are active the caller passes the pre-computed candidate set (which already encodes account scope),
+   * so we intersect in JS to reuse it and avoid a second filter scan; otherwise we scope by account in
+   * SQL. Returns 0 for an empty/unsanitizable query (mirrors ftsSearch returning []).
+   */
+  ftsMatchCount(query: string, accountIds?: AccountId[], restrictTo?: ReadonlySet<string>): number {
+    const match = sanitizeFtsQuery(query)
+    if (!match) return 0
+    if (restrictTo) {
+      // Candidate set already encodes the structured filters + account scope; just intersect the
+      // distinct FTS-matched ids against it (the candidate set is bounded by the filters, so this
+      // scans only the matched rows, not the whole table).
+      const rows = this.db
+        .prepare(
+          `SELECT DISTINCT m.id AS id
+           FROM messages_fts
+           JOIN messages m ON m.rowid = messages_fts.rowid
+           WHERE messages_fts MATCH ?`
+        )
+        .all(match) as Array<{ id: string }>
+      let n = 0
+      for (const r of rows) if (restrictTo.has(r.id)) n++
+      return n
+    }
+    const params: unknown[] = [match]
+    let where = ''
+    if (accountIds && accountIds.length > 0) {
+      where = ` AND m.account_id IN (${accountIds.map(() => '?').join(',')})`
+      params.push(...accountIds)
+    }
+    const row = this.db
+      .prepare(
+        `SELECT COUNT(DISTINCT m.id) AS n
+         FROM messages_fts
+         JOIN messages m ON m.rowid = messages_fts.rowid
+         WHERE messages_fts MATCH ?${where}`
+      )
+      .get(...params) as { n: number }
+    return row.n
+  }
+
+  /**
    * Resolve the candidate messageId set for a set of structured filters (operators), honoring account
    * scoping. This is the SQL WHERE half of operator-aware search: text-driven ranking is then fused
    * over (or, for pure-filter queries, this set is returned directly ordered by date). Returns the

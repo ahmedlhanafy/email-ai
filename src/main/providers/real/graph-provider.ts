@@ -120,6 +120,7 @@ interface GraphAttachment {
   name?: string
   contentType?: string
   size?: number
+  isInline?: boolean
 }
 interface GraphMessage {
   id?: string
@@ -410,9 +411,8 @@ export class GraphProvider implements MailProvider {
             .get()
     )) as GraphCollection<GraphMessage>
 
-    const messages = collection.value
-      .map((m) => this.normalize(m, folder.well))
-      .filter((m): m is NormalizedMessage => m !== null)
+    const normalized = await Promise.all(collection.value.map((m) => this.normalize(m, folder.well)))
+    const messages = normalized.filter((m): m is NormalizedMessage => m !== null)
 
     const folderNext = collection['@odata.nextLink'] ?? null
     let nextPageToken: string | null
@@ -486,7 +486,7 @@ export class GraphProvider implements MailProvider {
               if (m.id) changes.push({ kind: 'delete', providerId: asProviderMessageId(m.id) })
               continue
             }
-            const normalized = this.normalize(m, folder.well)
+            const normalized = await this.normalize(m, folder.well)
             if (normalized) changes.push({ kind: 'upsert', message: normalized })
           }
           if (resp['@odata.nextLink']) {
@@ -699,7 +699,7 @@ export class GraphProvider implements MailProvider {
    *   folder whose delta/backfill page yielded it). Used as `folder` so storage can scope it via
    *   wellKnownOf; falls back to the raw parentFolderId only when unknown.
    */
-  private normalize(m: GraphMessage, well: string): NormalizedMessage | null {
+  private async normalize(m: GraphMessage, well: string): Promise<NormalizedMessage | null> {
     if (!m.id) return null
     const body = m.body ?? {}
     const isHtml = (body.contentType ?? '').toLowerCase() === 'html'
@@ -723,17 +723,51 @@ export class GraphProvider implements MailProvider {
       isStarred: (m.flag?.flagStatus ?? 'notFlagged') === 'flagged',
       folder: well || m.parentFolderId || 'inbox',
       labels: m.categories ?? [],
-      attachments: this.attachmentsOf(m)
+      attachments: await this.attachmentsOf(m)
     }
   }
 
   /**
-   * Attachments are not expanded in the list/delta payloads (only hasAttachments). We surface an
-   * empty array here; the sync engine fetches /messages/{id}/attachments on demand when opening a
-   * message. Mapping kept for shape parity.
+   * Attachments are not expanded in list/delta payloads (only hasAttachments). For messages that
+   * carry attachments we fetch the lightweight metadata collection (id/name/contentType/size/
+   * isInline — never the bytes) and map it to the canonical Attachment[]. The bytes are fetched
+   * lazily by getAttachment when the user opens one. Per-message failures degrade to an empty list
+   * (logged) so a single bad message never fails the whole sync; messages without attachments skip
+   * the round-trip entirely.
    */
-  private attachmentsOf(_m: GraphMessage): Attachment[] {
-    return []
+  private async attachmentsOf(m: GraphMessage): Promise<Attachment[]> {
+    if (!m.hasAttachments || !m.id) return []
+    const messageId = m.id
+    try {
+      const client = this.getClient()
+      const collection = (await this.run('attachments.list', () =>
+        client
+          .api(`/me/messages/${messageId}/attachments`)
+          .select('id,name,contentType,size,isInline')
+          .get()
+      )) as GraphCollection<GraphAttachment>
+      const out: Attachment[] = []
+      for (const a of collection.value ?? []) {
+        // Skip inline parts (embedded images referenced by the HTML body, not user-facing files),
+        // matching the attachment list the UI expects.
+        if (a.isInline) continue
+        if (!a.id) continue
+        out.push({
+          id: a.id,
+          filename: a.name ?? a.id,
+          mimeType: a.contentType ?? 'application/octet-stream',
+          size: a.size ?? 0
+        })
+      }
+      return out
+    } catch (err) {
+      this.deps.logger.warn(
+        `graph attachments.list failed for message ${messageId}: ${
+          err instanceof Error ? err.message : String(err)
+        }`
+      )
+      return []
+    }
   }
 
   private fromAddress(r: GraphRecipient | undefined): EmailAddress {

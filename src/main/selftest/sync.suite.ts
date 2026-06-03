@@ -8,6 +8,8 @@ import { Repositories } from '../storage/repositories'
 import { SecretStore } from '../core/secret-store'
 import { ProviderRegistry } from '../providers/provider-registry'
 import { MockProvider } from '../providers/mock/mock-provider'
+import { GmailProvider } from '../providers/real/gmail-provider'
+import { asAccountId } from '@shared/domain/ids'
 import { SyncManager } from '../sync/sync-manager'
 import { folderFingerprint } from '../sync/echo-reconciler'
 import { Suite, assert, assertEqual } from './harness'
@@ -130,6 +132,25 @@ export async function syncSuite(c: CoreContainer): Promise<Suite> {
       before.every((m) => !sync.echo.shouldSuppress(folderFingerprint(accountId, m.providerId, 'archive'))),
       'no archive fingerprints linger after the echo was consumed'
     )
+  })
+
+  await s.check('Gmail label precedence: no INBOX label resolves to archive (not inbox)', () => {
+    // Regression guard for the archive echo quirk: an archived Gmail message carries no INBOX (and no
+    // other system-folder) label, so it MUST normalize to 'archive' to match the folderFingerprint our
+    // archive write-back recorded — otherwise it transiently bounces back into the inbox on delta sync.
+    const gmail = new GmailProvider(
+      { id: asAccountId('acct-gmail-test'), kind: 'google', email: 'x@gmail.com', displayName: 'X', aliases: [] },
+      { secrets, logger: log }
+    )
+    const resolve = (labels: string[]): string =>
+      (gmail as unknown as { resolveFolder(l: string[]): string }).resolveFolder(labels)
+    assertEqual(resolve(['IMPORTANT', 'CATEGORY_PERSONAL']), 'archive', 'no system placement → archive')
+    assertEqual(resolve([]), 'archive', 'empty labels → archive')
+    assertEqual(resolve(['INBOX', 'UNREAD']), 'inbox', 'INBOX → inbox')
+    assertEqual(resolve(['SENT']), 'sent', 'SENT → sent')
+    assertEqual(resolve(['TRASH', 'INBOX']), 'trash', 'TRASH precedes INBOX')
+    assertEqual(resolve(['SPAM']), 'spam', 'SPAM → spam')
+    assertEqual(resolve(['DRAFT']), 'drafts', 'DRAFT → drafts')
   })
 
   await s.check('full-resync tombstone sweep prunes server-deleted orphans', async () => {

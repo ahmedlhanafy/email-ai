@@ -1,5 +1,6 @@
 import type { Message, EmailAddress } from '@shared/domain/model'
 import type { ComposePrefill } from '../store'
+import { escapeHtml, plainTextToHtml, sanitizeComposeHtml } from './richText'
 
 export function relTime(ms: number): string {
   const diff = Date.now() - ms
@@ -33,6 +34,23 @@ function quoteOriginal(m: Message): string {
   return `\n\nOn ${when}, ${displayName(m.from)} <${m.from.email}> wrote:\n${quoted}`
 }
 
+/**
+ * Build the HTML quoted-original block (an attribution line + a <blockquote>). When the original
+ * message had HTML we quote that markup (sanitized); otherwise we promote the plain text to HTML.
+ * Leading <br>s give the user a blank area above the quote to type their reply.
+ */
+function quoteOriginalHtml(m: Message): string {
+  const when = new Date(m.date).toLocaleString()
+  const attribution = `On ${escapeHtml(when)}, ${escapeHtml(displayName(m.from))} &lt;${escapeHtml(
+    m.from.email
+  )}&gt; wrote:`
+  const inner =
+    m.bodyHtml && m.bodyHtml.trim().length > 0
+      ? sanitizeComposeHtml(m.bodyHtml)
+      : plainTextToHtml(m.bodyText.trim().length > 0 ? m.bodyText : m.snippet)
+  return `<br><br><div>${attribution}</div><blockquote style="margin:0 0 0 0.8ex;border-left:2px solid #ccc;padding-left:1ex">${inner}</blockquote>`
+}
+
 function withPrefix(subject: string, prefix: 'Re: ' | 'Fwd: '): string {
   const s = subject.trim()
   return s.toLowerCase().startsWith(prefix.toLowerCase()) ? s : `${prefix}${s}`
@@ -46,7 +64,8 @@ export function replyPrefill(m: Message, threadSubject: string): ComposePrefill 
     inReplyToMessageId: m.id,
     to: [m.from],
     subject: withPrefix(m.subject || threadSubject, 'Re: '),
-    bodyText: quoteOriginal(m)
+    bodyText: quoteOriginal(m),
+    bodyHtml: quoteOriginalHtml(m)
   }
 }
 
@@ -74,7 +93,8 @@ export function replyAllPrefill(
     to: [m.from],
     cc,
     subject: withPrefix(m.subject || threadSubject, 'Re: '),
-    bodyText: quoteOriginal(m)
+    bodyText: quoteOriginal(m),
+    bodyHtml: quoteOriginalHtml(m)
   }
 }
 
@@ -89,6 +109,7 @@ export function forwardPrefill(
     // A forward starts a new conversation: no thread/inReplyTo carried.
     subject: withPrefix(m.subject || threadSubject, 'Fwd: '),
     bodyText: quoteOriginal(m),
+    bodyHtml: quoteOriginalHtml(m),
     attachments
   }
 }

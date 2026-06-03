@@ -1,4 +1,4 @@
-import type { ChatBackend, ChatChunk, ChatMessage, ChatOptions, ChatProvider } from './types'
+import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions, type ChatProvider } from './types'
 import type { Logger } from '../core/logger'
 
 /**
@@ -110,7 +110,7 @@ export class CloudProvider implements ChatBackend {
         ...(system.length > 0 ? { system } : {}),
         messages: turns.length > 0 ? turns : [{ role: 'user', content: '' }]
       }),
-      signal: AbortSignal.timeout(120_000)
+      signal: requestSignal(opts)
     })
     if (!res.ok || !res.body) {
       const detail = res.body ? await res.text().catch(() => '') : ''
@@ -170,7 +170,7 @@ export class CloudProvider implements ChatBackend {
         ...(opts?.json || opts?.jsonSchema ? { response_format: { type: 'json_object' } } : {}),
         messages: msgs
       }),
-      signal: AbortSignal.timeout(120_000)
+      signal: requestSignal(opts)
     })
     if (!res.ok || !res.body) {
       const detail = res.body ? await res.text().catch(() => '') : ''

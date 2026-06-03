@@ -145,6 +145,35 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
     )
   })
 
+  await s.check('free-text total is an exhaustive match count, not a page-window count', async () => {
+    // Find a free-text token that matches more messages than fit on one small page, so the bug (total =
+    // count of the limit+offset ranking window) would visibly under-report. Probe a few common tokens.
+    const probe = async (term: string): Promise<number> =>
+      repos.search.ftsMatchCount(term)
+    let term = ''
+    let matches = 0
+    for (const cand of ['the', 'meeting', 'you', 'your', 'for', 'this', 'and']) {
+      const n = await probe(cand)
+      if (n > matches) {
+        matches = n
+        term = cand
+      }
+    }
+    assert(matches >= 2, `no free-text token matched >=2 seed messages (best "${term}": ${matches})`)
+    const pageSize = 1
+    const res = await search.search(term, { limit: pageSize, offset: 0 })
+    assert(!res.pureFilter, 'free-text query must take the ranking path')
+    // total must reflect ALL matches, not just the one-row page the renderer received.
+    assert(
+      res.total >= matches,
+      `total ${res.total} under-reports the ${matches} FTS matches (page-window leak)`
+    )
+    assert(
+      res.total > res.items.length,
+      `total ${res.total} should exceed the ${res.items.length}-item page for hasMore to fire`
+    )
+  })
+
   await s.check('FTS external-content triggers keep the index in sync on update + delete', () => {
     // Take a real synced message, stamp a unique nonce into its body via the repo upsert (UPDATE path),
     // and confirm the AFTER UPDATE trigger reindexed it: the new term is findable, and after a delete

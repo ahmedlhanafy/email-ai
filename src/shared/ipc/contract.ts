@@ -103,10 +103,12 @@ export interface IpcRequestMap {
   /**
    * Streaming variant of 'ask:query'. Returns a `runId` immediately; the grounded answer then streams
    * as 'ask:chunk' { runId, delta } events and terminates with a single 'ask:done' { runId, ... }.
-   * Citations are still substring-verified against the retrieved set. The renderer MUST ignore chunks/
-   * done for any runId other than the most-recently-started one (stale-run guard). When no chat backend
-   * is reachable the run still completes via 'ask:done' carrying the extractive fallback answer (the
-   * answer text is delivered as one synthetic 'ask:chunk' before 'ask:done').
+   * Citations are grounded against the retrieved set: every cited source corresponds to an in-range
+   * [n] marker the answer actually emitted, mapped to a real retrieved message (dropped/hallucinated
+   * markers are removed). The renderer MUST ignore chunks/done for any runId other than the most-
+   * recently-started one (stale-run guard), and may 'ai:cancel' { runId } to stop an abandoned run
+   * server-side. When no chat backend is reachable the run still completes via 'ask:done' carrying the
+   * extractive fallback answer (delivered as one synthetic 'ask:chunk' before 'ask:done').
    */
   'ask:queryStream': { req: { question: string; accountIds?: AccountId[] }; res: { runId: string } }
 
@@ -123,6 +125,15 @@ export interface IpcRequestMap {
     req: { threadId: ThreadId; instruction?: string }
     res: { runId: string }
   }
+  /**
+   * Cancel an in-flight streaming AI run (an 'ask:queryStream' or 'ai:draftReply' identified by its
+   * `runId`). Aborts the backend HTTP request server-side so it stops consuming tokens, rather than
+   * just discarding its events client-side. Idempotent and safe for unknown/stale runIds (no-op). The
+   * aborted run still emits its terminal 'ask:done'/'ai:done' so the renderer's run settles. The
+   * renderer should call this when it starts a new ask/draft (superseding the prior one) or when the
+   * user dismisses a streaming answer/draft.
+   */
+  'ai:cancel': { req: { runId: string }; res: { ok: true } }
 
   // ---- catch-me-up (Phase 6) ----
   'catchup:get': { req: { accountIds?: AccountId[]; sinceHours?: number }; res: Digest }
@@ -315,8 +326,9 @@ export interface IpcEventMap {
   'ask:chunk': { runId: string; delta: string }
   /**
    * Terminal event for an 'ask:queryStream' run: the full answer has streamed. `citations` are the
-   * substring-verified sources; `usedLLM` is false when the extractive fallback produced the answer;
-   * `noEvidence` is true when nothing relevant was retrieved.
+   * grounded sources (each an in-range [n] marker the answer emitted, mapped to a real retrieved
+   * message); `usedLLM` is false when the extractive fallback produced the answer; `noEvidence` is
+   * true when nothing relevant was retrieved.
    */
   'ask:done': { runId: string; citations: Citation[]; usedLLM: boolean; noEvidence: boolean }
   /** Streaming smart-reply token for an 'ai:draftReply' run. Ignore stale runIds. */

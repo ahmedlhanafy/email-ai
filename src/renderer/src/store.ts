@@ -22,6 +22,11 @@ import type { Digest } from '@shared/domain/digest'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
 import { applyTheme } from './theme'
+import {
+  htmlToPlainText,
+  plainTextToHtml,
+  sanitizeComposeHtml
+} from './components/richText'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
 
@@ -130,7 +135,10 @@ export interface ComposeState {
   bcc: string
   showCcBcc: boolean
   subject: string
+  /** Plain-text body. Derived from bodyHtml on save/send; also the text/plain MIME part + snippet. */
   bodyText: string
+  /** Rich-text (WYSIWYG) body produced by the compose editor; sent as the text/html MIME part. */
+  bodyHtml: string
   attachments: ComposeAttachment[]
 }
 
@@ -145,6 +153,8 @@ export interface ComposePrefill {
   bcc?: EmailAddress[]
   subject?: string
   bodyText?: string
+  /** Optional rich-text body (reply/forward quote when the original had HTML). */
+  bodyHtml?: string
   attachments?: ComposeAttachment[]
 }
 
@@ -1124,6 +1134,10 @@ export const useStore = create<AppState>((set, get) => ({
   async sendChat(question) {
     const q = question.trim()
     if (!q || get().chatAsking) return
+    // Supersede any in-flight ask run server-side so it stops consuming tokens (belt-and-suspenders:
+    // chatAsking already gates re-entry, but a prior run may still be settling).
+    const prevAsk = get().askRunId
+    if (prevAsk) void invoke('ai:cancel', { runId: prevAsk }).catch(() => {})
     const userTurn: ChatTurn = { id: crypto.randomUUID(), role: 'user', content: q }
     const pendingId = crypto.randomUUID()
     // Start the streaming run. The assistant turn is created up front (pending), then ask:chunk
@@ -1171,6 +1185,9 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   clearChat() {
+    // Dismiss: cancel the in-flight ask run server-side (stop wasting tokens) before clearing.
+    const runId = get().askRunId
+    if (runId) void invoke('ai:cancel', { runId }).catch(() => {})
     set({ chat: [], askRunId: null, chatAsking: false })
   },
 
@@ -1307,6 +1324,9 @@ export const useStore = create<AppState>((set, get) => ({
 
   async draftReply(threadId, instruction) {
     if (get().draftingReply) return
+    // Supersede any prior (settling) draft run server-side so it stops consuming tokens.
+    const prevDraft = get().draftRunId
+    if (prevDraft) void invoke('ai:cancel', { runId: prevDraft }).catch(() => {})
     // Ensure a reply composer is open for this thread; if none (or a different thread) is open,
     // build a reply prefill from the thread's latest message so the streamed body lands somewhere.
     let compose = get().compose
@@ -1336,7 +1356,9 @@ export const useStore = create<AppState>((set, get) => ({
     }
     if (!compose) return
     // Clear the body so the streamed suggestion writes into a clean slate (the user can still edit).
-    get().updateCompose({ bodyText: '' })
+    // We accumulate the streamed plain text in bodyText and mirror it into bodyHtml (the editor reads
+    // HTML); onAiChunk re-derives bodyHtml from the running bodyText each delta.
+    get().updateCompose({ bodyText: '', bodyHtml: '' })
     set({ draftingReply: true })
     try {
       const { runId } = await invoke('ai:draftReply', {
@@ -1352,7 +1374,12 @@ export const useStore = create<AppState>((set, get) => ({
 
   onAiChunk({ runId, delta }) {
     if (runId !== get().draftRunId) return
-    set((s) => (s.compose ? { compose: { ...s.compose, bodyText: s.compose.bodyText + delta } } : {}))
+    set((s) => {
+      if (!s.compose) return {}
+      const bodyText = s.compose.bodyText + delta
+      // The composer renders HTML; mirror the running plain-text draft into bodyHtml.
+      return { compose: { ...s.compose, bodyText, bodyHtml: plainTextToHtml(bodyText) } }
+    })
   },
 
   onAiDone({ runId }) {
@@ -1366,12 +1393,16 @@ export const useStore = create<AppState>((set, get) => ({
       prefill?.accountId ?? get().compose?.accountId ?? accounts[0]?.id
     if (!accountId) return
     const signature = accounts.find((a) => a.id === accountId)?.signature ?? null
-    // For a brand-new compose, seed the body with the account signature (editable). For
-    // reply/forward the quoted original already carries the body — append the signature above it.
-    let bodyText = prefill?.bodyText ?? ''
+    // The composer edits HTML. Seed bodyHtml from the prefill's HTML quote when present, else from
+    // its plain-text quote. For a brand-new compose this is empty. The account signature is inserted
+    // above the (quoted) body so reply/forward keep the original below the signature.
+    const quoteHtml = prefill?.bodyHtml ?? plainTextToHtml(prefill?.bodyText ?? '')
+    let bodyHtml = quoteHtml
     if (signature) {
-      bodyText = bodyText ? `${signature}\n\n${bodyText}` : `\n\n${signature}`
+      const sigHtml = plainTextToHtml(signature)
+      bodyHtml = bodyHtml ? `${sigHtml}<br><br>${bodyHtml}` : `<br><br>${sigHtml}`
     }
+    bodyHtml = bodyHtml ? sanitizeComposeHtml(bodyHtml) : ''
     const cc = fmtAddrList(prefill?.cc)
     const bcc = fmtAddrList(prefill?.bcc)
     set({
@@ -1386,7 +1417,8 @@ export const useStore = create<AppState>((set, get) => ({
         bcc,
         showCcBcc: cc.length > 0 || bcc.length > 0,
         subject: prefill?.subject ?? '',
-        bodyText,
+        bodyText: htmlToPlainText(bodyHtml),
+        bodyHtml,
         attachments: prefill?.attachments ?? []
       },
       composeBusy: false,
@@ -1398,6 +1430,8 @@ export const useStore = create<AppState>((set, get) => ({
     const draft = await invoke('mail:getDraft', { id })
     const cc = fmtAddrList(draft.cc)
     const bcc = fmtAddrList(draft.bcc)
+    // Prefer the persisted rich body; fall back to HTML-ifying the plain text for older drafts.
+    const bodyHtml = sanitizeComposeHtml(draft.bodyHtml ?? plainTextToHtml(draft.bodyText))
     set({
       compose: {
         draftId: draft.id,
@@ -1411,6 +1445,7 @@ export const useStore = create<AppState>((set, get) => ({
         showCcBcc: cc.length > 0 || bcc.length > 0,
         subject: draft.subject,
         bodyText: draft.bodyText,
+        bodyHtml,
         // Attachment bytes are NOT round-tripped through a saved draft (metadata only); start empty.
         attachments: []
       },
@@ -1424,12 +1459,18 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeCompose() {
-    set({ compose: null, composeBusy: false, composeError: null })
+    // If an AI draft is streaming into this composer, cancel it server-side (stop wasting tokens).
+    const runId = get().draftRunId
+    if (runId) void invoke('ai:cancel', { runId }).catch(() => {})
+    set({ compose: null, composeBusy: false, composeError: null, draftingReply: false, draftRunId: null })
   },
 
   async saveDraft() {
     const c = get().compose
     if (!c) return null
+    // The editor holds HTML; sanitize it and derive the plain-text fallback for the text/plain part.
+    const bodyHtml = c.bodyHtml ? sanitizeComposeHtml(c.bodyHtml) : ''
+    const bodyText = bodyHtml ? htmlToPlainText(bodyHtml) : c.bodyText
     const saved = await invoke('mail:saveDraft', {
       ...(c.draftId ? { draftId: c.draftId } : {}),
       accountId: c.accountId,
@@ -1437,7 +1478,8 @@ export const useStore = create<AppState>((set, get) => ({
       cc: parseAddrList(c.cc),
       bcc: parseAddrList(c.bcc),
       subject: c.subject,
-      bodyText: c.bodyText,
+      bodyText,
+      ...(bodyHtml ? { bodyHtml } : {}),
       attachments: c.attachments,
       mode: c.mode,
       threadId: c.threadId,
@@ -1457,6 +1499,9 @@ export const useStore = create<AppState>((set, get) => ({
       return
     }
     set({ composeBusy: true, composeError: null })
+    // Sanitize the editor HTML and derive the plain-text alternative for the text/plain MIME part.
+    const bodyHtml = c.bodyHtml ? sanitizeComposeHtml(c.bodyHtml) : ''
+    const bodyText = bodyHtml ? htmlToPlainText(bodyHtml) : c.bodyText
     try {
       await invoke('mail:send', {
         accountId: c.accountId,
@@ -1464,7 +1509,8 @@ export const useStore = create<AppState>((set, get) => ({
         cc: parseAddrList(c.cc),
         bcc: parseAddrList(c.bcc),
         subject: c.subject,
-        bodyText: c.bodyText,
+        bodyText,
+        ...(bodyHtml ? { bodyHtml } : {}),
         attachments: c.attachments,
         ...(c.draftId ? { draftId: c.draftId } : {}),
         ...(c.inReplyToMessageId ? { inReplyToMessageId: c.inReplyToMessageId } : {})

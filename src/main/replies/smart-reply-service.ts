@@ -1,7 +1,7 @@
 import type { ThreadId } from '@shared/domain/ids'
 import type { Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
-import { NoChatBackendError, type AIService, type ChatMessage } from '../ai/types'
+import { NoChatBackendError, isAbortError, type AIService, type ChatMessage } from '../ai/types'
 import type { Logger } from '../core/logger'
 
 /** Per-message body budget when assembling thread context (chars). Keeps the prompt within ctx. */
@@ -34,7 +34,8 @@ export class SmartReplyService {
   async draftReplyStream(
     threadId: ThreadId,
     onDelta: (delta: string) => void,
-    instruction?: string
+    instruction?: string,
+    signal?: AbortSignal
   ): Promise<DraftReplyStreamResult> {
     const messages = this.repos.messages.listByThread(threadId)
     if (messages.length === 0) {
@@ -52,7 +53,8 @@ export class SmartReplyService {
       for await (const chunk of this.ai.chatStream(prompt, {
         temperature: 0.3,
         maxTokens: 600,
-        cacheableContext: context
+        cacheableContext: context,
+        ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {
           text += chunk.delta
@@ -62,6 +64,10 @@ export class SmartReplyService {
       text = text.trim()
       if (text) return { text, usedLLM: true }
     } catch (e) {
+      // Caller cancelled (renderer abandoned the draft): stop cleanly, no templated fallback.
+      if (signal?.aborted || isAbortError(e)) {
+        return { text: '', usedLLM: false }
+      }
       if (!(e instanceof NoChatBackendError)) {
         this.log.warn('smart-reply streaming failed; using templated draft', e)
       }
