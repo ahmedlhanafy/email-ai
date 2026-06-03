@@ -12,6 +12,7 @@ import { CommandPalette } from './components/CommandPalette'
 import { SettingsOverlay, NudgesOverlay, ShortcutsOverlay } from './components/Overlays'
 import { ComposeOverlay } from './components/ComposeOverlay'
 import { ToastStack } from './components/ToastStack'
+import { ModelDownloadBanner } from './components/ModelDownloadBanner'
 import { Onboarding } from './components/Onboarding'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 import { SEARCH_INPUT_ID } from './components/TitleBar'
@@ -33,6 +34,7 @@ export function App(): JSX.Element {
   const onAskDone = useStore((s) => s.onAskDone)
   const onAiChunk = useStore((s) => s.onAiChunk)
   const onAiDone = useStore((s) => s.onAiDone)
+  const onModelProgress = useStore((s) => s.onModelProgress)
 
   useEffect(() => {
     void init()
@@ -48,6 +50,8 @@ export function App(): JSX.Element {
   useIpcEvent('ask:done', (p) => onAskDone(p))
   useIpcEvent('ai:chunk', (p) => onAiChunk(p))
   useIpcEvent('ai:done', (p) => onAiDone(p))
+  // First-run on-device model download progress → non-blocking banner.
+  useIpcEvent('ai:modelProgress', (p) => onModelProgress(p))
   useIpcEvent('mail:sent', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })
@@ -136,7 +140,12 @@ export function App(): JSX.Element {
   }
 
   if (accounts.length === 0) {
-    return <Onboarding />
+    return (
+      <>
+        <Onboarding />
+        <ModelDownloadBanner />
+      </>
+    )
   }
 
   const windowClass = 'window' + (companionFull ? ' comp-full' : '')
@@ -159,6 +168,7 @@ export function App(): JSX.Element {
       <ShortcutsOverlay />
       <ComposeOverlay />
       <ToastStack />
+      <ModelDownloadBanner />
     </div>
   )
 }

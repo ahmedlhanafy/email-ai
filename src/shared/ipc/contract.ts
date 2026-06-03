@@ -279,6 +279,18 @@ export interface IpcRequestMap {
     req: { accountId: AccountId; signature: string | null }
     res: { ok: true }
   }
+
+  // ---- auto-update (Phase 9 / WS9) ----
+  /**
+   * Manually trigger an update check (Settings "Check for updates" button). No-op in dev/unpackaged
+   * builds (returns { ok:false, reason:'unsupported' }) so it never hits the feed off a packaged app.
+   * Progress/results are surfaced asynchronously via 'ui:toast' (and the updater's own events); this
+   * just returns whether a check was kicked off.
+   */
+  'app:checkForUpdates': {
+    req: Record<string, never>
+    res: { ok: boolean; reason?: 'unsupported' | 'disabled' | 'error' }
+  }
 }
 
 /** Attachment payload the renderer sends with a compose/send request (base64 bytes inline). */
@@ -350,6 +362,25 @@ export interface IpcEventMap {
     level: 'info' | 'success' | 'error'
     message: string
     undoToken?: string
+  }
+  /**
+   * First-run on-device AI model download progress (emitted by the transformers.js embedder's
+   * download callback). The renderer shows a dismissible "Downloading on-device AI model… NN%" banner.
+   *   - phase:'downloading' carries best-effort byte counts + an aggregate `pct` (0..100). Byte fields
+   *     are omitted for the brief pre-download/initiate window.
+   *   - phase:'ready' the model is cached + loaded; the banner dismisses itself.
+   *   - phase:'fallback' the transformers embedder failed and the deterministic hash embedder took
+   *     over; search/labeling keep working, so the banner dismisses (the app was usable throughout).
+   * The renderer must remain fully usable while downloading — this event is purely informational.
+   */
+  'ai:modelProgress': {
+    phase: 'downloading' | 'ready' | 'fallback'
+    /** bytes downloaded so far across files (best-effort; omitted before the first download chunk) */
+    loaded?: number
+    /** total bytes to download (best-effort; omitted until known) */
+    total?: number
+    /** aggregate percent 0..100 (best-effort; omitted until known) */
+    pct?: number
   }
 }
 

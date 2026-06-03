@@ -37,6 +37,7 @@ import {
 } from './platform/lifecycle'
 import { registerMailtoProtocol, extractMailtoFromArgv } from './platform/deeplinks'
 import type { ParsedMailto } from './platform/mailto'
+import { initAutoUpdater } from './platform/updater'
 
 /**
  * Construct the post-init services on top of the boot deps + opened storage, producing the
@@ -58,7 +59,22 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     core.config.get(),
     core.paths,
     core.logger.child('ai'),
-    { embedBackend: 'auto' },
+    {
+      embedBackend: 'auto',
+      // First-run model download (hundreds of MB) progress → 'ai:modelProgress' so the renderer can
+      // show a non-blocking banner instead of looking hung. Byte fields are best-effort/optional.
+      onModelProgress: (e) =>
+        core.bus.emit('ai:modelProgress', {
+          phase: e.phase,
+          ...(e.phase === 'downloading'
+            ? {
+                ...(e.loaded !== undefined ? { loaded: e.loaded } : {}),
+                ...(e.total !== undefined ? { total: e.total } : {}),
+                ...(e.pct !== undefined ? { pct: e.pct } : {})
+              }
+            : {})
+        })
+    },
     core.secrets
   )
   const search = new SearchService(repos, ai, core.logger.child('search'))
@@ -312,6 +328,10 @@ if (!gotLock) {
     )
     // mailto: deep links (macOS 'open-url' + cold-start argv) open a prefilled compose.
     registerMailtoProtocol((parsed) => handleComposeNew(container, parsed), core.logger.child('deeplink'))
+
+    // Auto-update: packaged-only. Checks the configured feed on launch + on the Settings button.
+    // No-op in dev/unpackaged so source/CI runs never contact a feed. Surfaces via 'ui:toast'.
+    initAutoUpdater(core.bus, core.logger.child('updater'))
 
     // initial sync, then embed + label backfill, then live push simulation
     void container.ai.refreshChatAvailability()

@@ -18,9 +18,21 @@ import { TransformersEmbedder } from './embedder-transformers'
 import { OllamaClient } from './ollama-client'
 import { CloudProvider } from './cloud-provider'
 
+/**
+ * First-run model-download progress, surfaced to the host so it can broadcast 'ai:modelProgress' to
+ * the renderer. 'downloading' carries best-effort byte counts + percent; 'ready' fires once the model
+ * is loaded; 'fallback' fires if the transformers embedder fails and the hash embedder takes over.
+ */
+export type ModelProgressEvent =
+  | { phase: 'downloading'; loaded?: number; total?: number; pct?: number }
+  | { phase: 'ready' }
+  | { phase: 'fallback' }
+
 export interface OnDeviceAIOptions {
   /** 'auto' tries transformers.js then falls back to hash; 'hash' forces the offline embedder. */
   embedBackend?: 'auto' | 'hash'
+  /** Sink for first-run model-download progress (host bridges it onto the 'ai:modelProgress' event). */
+  onModelProgress?: (e: ModelProgressEvent) => void
 }
 
 /** SecretStore keys for cloud BYOK chat keys. Write-only from the renderer; never read back out. */
@@ -49,6 +61,8 @@ export class OnDeviceAI implements AIService {
   private activeProvider: ChatProvider
   /** Held so capabilities().hasKey + reconfigure() can re-check stored BYOK keys (never reads values out). */
   private secrets: SecretStore | undefined
+  /** Sink for first-run model-download progress; emitted on download/ready/fallback. */
+  private onModelProgress: OnDeviceAIOptions['onModelProgress']
 
   constructor(
     cfg: AppConfig,
@@ -58,11 +72,14 @@ export class OnDeviceAI implements AIService {
     secrets?: SecretStore
   ) {
     this.secrets = secrets
+    this.onModelProgress = opts?.onModelProgress
     this.hash = new HashEmbedder(cfg.embeddingDim)
     this.transformers =
       opts?.embedBackend === 'hash'
         ? null
-        : new TransformersEmbedder(cfg.embeddingModel, paths.modelCache, log)
+        : new TransformersEmbedder(cfg.embeddingModel, paths.modelCache, log, (p) =>
+            this.onModelProgress?.(p)
+          )
     this.ollama = new OllamaClient(cfg.ollamaBaseUrl, cfg.ollamaModel, log)
 
     // Build the cloud backend only when configured + keyed. Keys are read here once and held in the
@@ -134,6 +151,9 @@ export class OnDeviceAI implements AIService {
         this.transformers = null
         this.caps.embedModel = 'hash-fallback'
         this.setEmbedBackend('hash')
+        // Tell the renderer the download/load gave up so the first-run banner dismisses (search +
+        // labeling keep working on the hash embedder; the app was usable throughout).
+        this.onModelProgress?.({ phase: 'fallback' })
       }
     }
     return this.hash.embed(texts)

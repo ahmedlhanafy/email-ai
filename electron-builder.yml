@@ -6,16 +6,68 @@ directories:
 files:
   - out/**/*
   - package.json
+# Native modules that must run from app.asar.unpacked (ABI-matched, dlopen'd at runtime):
+#   - better-sqlite3            -> build/Release/better_sqlite3.node
+#   - sqlite-vec                -> platform pkg sqlite-vec-darwin-*/vec0.dylib (NOT a .node file)
+#   - onnxruntime-node          -> bin/napi-v3/**/*.node + libonnxruntime*.dylib (via @huggingface/transformers)
+# The "**/*.node" glob catches .node addons; the explicit pkg globs also catch the .dylib payloads
+# (sqlite-vec's vec0.dylib, onnxruntime's libonnxruntime*.dylib) which the .node glob would miss.
 asarUnpack:
   - "**/*.node"
   - "node_modules/better-sqlite3/**"
-  - "node_modules/sqlite-vec*/**"
+  - "node_modules/sqlite-vec/**"
+  - "node_modules/sqlite-vec-*/**"
   - "node_modules/@huggingface/**"
   - "node_modules/onnxruntime-node/**"
+  - "node_modules/onnxruntime-common/**"
 mac:
   category: public.app-category.productivity
+  icon: build/icon.icns
+  # Hardened runtime + Gatekeeper assessment off is required for notarization to succeed.
+  hardenedRuntime: true
+  gatekeeperAssess: false
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist
+  # Build for both Apple Silicon and Intel. dmg = primary installer; zip = auto-update delta feed.
   target:
-    - dir
+    - target: dmg
+      arch:
+        - arm64
+        - x64
+    - target: zip
+      arch:
+        - arm64
+        - x64
+  # Built-in notarytool path. Credentials are read from the environment at build time:
+  #   APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD, APPLE_TEAM_ID
+  # (never hardcode them). Set notarize:false implicitly disables it; here teamId is sourced from env.
+  notarize:
+    teamId: ${env.APPLE_TEAM_ID}
+# ----------------------------------------------------------------------------------------------
+# AUTO-UPDATE FEED (electron-updater). REQUIRED before auto-update works — this is a PLACEHOLDER.
+# Pick ONE and replace the placeholder:
+#   (a) Generic HTTPS feed (shown): host the build artifacts + latest-mac.yml at a URL you control,
+#       then set `url` below. electron-builder writes latest-mac.yml next to the zip on publish.
+#   (b) GitHub releases: replace the whole `publish:` block with:
+#         publish:
+#           provider: github
+#           owner: YOUR_GH_OWNER
+#           repo: YOUR_GH_REPO
+#       and publish with GH_TOKEN set (electron-builder uploads the artifacts + latest-mac.yml).
+# NOTE: the mac `zip` target above is what electron-updater consumes for full/delta updates.
+publish:
+  provider: generic
+  # TODO(user): replace with your real update feed base URL (must serve latest-mac.yml + the .zip).
+  url: https://REPLACE_ME.example.com/email-ai/updates
+dmg:
+  # Standard drag-to-Applications layout.
+  contents:
+    - x: 130
+      y: 220
+    - x: 410
+      y: 220
+      type: link
+      path: /Applications
 win:
   target:
     - dir

@@ -309,6 +309,7 @@ const PROVIDER_MODES: Array<{ value: 'mock' | 'real'; label: string }> = [
 function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
   const settingsBusy = useStore((s) => s.settingsBusy)
+  const checkForUpdates = useStore((s) => s.checkForUpdates)
   // Local drafts for the free-text Ollama fields so we only persist on blur (not every keystroke).
   const [ollamaUrl, setOllamaUrl] = useState('')
   const [ollamaModel, setOllamaModel] = useState('')
@@ -373,6 +374,12 @@ function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.El
             if (ollamaModel !== settings.ollamaModel) void saveSettings({ ollamaModel: ollamaModel })
           }}
         />
+      </div>
+      <div className="set-field" style={{ marginTop: 14, marginBottom: 0 }}>
+        <button type="button" style={addBtnStyle} onClick={() => void checkForUpdates()}>
+          Check for updates
+        </button>
+        <div className="set-hint">Updates apply only to the installed app.</div>
       </div>
     </section>
   )

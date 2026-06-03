@@ -25,6 +25,28 @@ import { applyTheme } from './theme'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
 
+/**
+ * First-run on-device AI model-download banner state. `visible` drives the non-blocking banner; `pct`
+ * is the best-effort aggregate percent (null until known). Mirrors the 'ai:modelProgress' event. The
+ * banner auto-dismisses on phase:'ready'/'fallback' and can be dismissed by the user (`dismissed`).
+ */
+export interface ModelDownloadState {
+  visible: boolean
+  /** User explicitly dismissed the banner — never re-show it for this session even on more progress. */
+  dismissed: boolean
+  pct: number | null
+  loaded: number | null
+  total: number | null
+}
+
+const EMPTY_MODEL_DOWNLOAD: ModelDownloadState = {
+  visible: false,
+  dismissed: false,
+  pct: null,
+  loaded: null,
+  total: null
+}
+
 /** Page size for the inbox + search infinite-scroll fetches. */
 export const PAGE_SIZE = 100
 
@@ -242,6 +264,8 @@ interface AppState {
   shortcutsOpen: boolean
   syncStatuses: SyncStatus[]
   aiStatus: AICapabilities | null
+  /** First-run on-device AI model-download banner state (see ModelDownloadState). */
+  modelDownload: ModelDownloadState
   /** Renderer-safe settings view (settings:get), or null until first load. */
   settings: SettingsView | null
   /** True while a settings:get/set round-trip is in flight (drives the panel's busy state). */
@@ -430,6 +454,17 @@ interface AppState {
   onChangeset: (cs?: ChangeSet) => void
   onNudge: (n: Nudge) => void
   onSyncStatus: (s: SyncStatus) => void
+  /** 'ai:modelProgress' handler — drives the first-run model-download banner. */
+  onModelProgress: (p: {
+    phase: 'downloading' | 'ready' | 'fallback'
+    loaded?: number
+    total?: number
+    pct?: number
+  }) => void
+  /** User dismissed the first-run model-download banner (hide + suppress for the session). */
+  dismissModelDownload: () => void
+  /** Manually trigger an update check (Settings button); results surface via toast. */
+  checkForUpdates: () => Promise<void>
 }
 
 export const INBOX_MIN_WIDTH = 320
@@ -463,6 +498,7 @@ export const useStore = create<AppState>((set, get) => ({
   shortcutsOpen: false,
   syncStatuses: [],
   aiStatus: null,
+  modelDownload: EMPTY_MODEL_DOWNLOAD,
   settings: null,
   settingsBusy: false,
   nudges: [],
@@ -1490,5 +1526,40 @@ export const useStore = create<AppState>((set, get) => ({
     set((state) => ({
       syncStatuses: [...state.syncStatuses.filter((x) => x.accountId !== s.accountId), s]
     }))
+  },
+
+  onModelProgress(p) {
+    const cur = get().modelDownload
+    // Once dismissed by the user, stay hidden for the session (still no-op on terminal phases).
+    if (p.phase === 'ready' || p.phase === 'fallback') {
+      set({ modelDownload: { ...cur, visible: false } })
+      return
+    }
+    if (cur.dismissed) return
+    set({
+      modelDownload: {
+        ...cur,
+        visible: true,
+        pct: p.pct ?? cur.pct,
+        loaded: p.loaded ?? cur.loaded,
+        total: p.total ?? cur.total
+      }
+    })
+  },
+
+  dismissModelDownload() {
+    set((s) => ({ modelDownload: { ...s.modelDownload, visible: false, dismissed: true } }))
+  },
+
+  async checkForUpdates() {
+    try {
+      const res = await invoke('app:checkForUpdates', {})
+      if (!res.ok && res.reason === 'unsupported') {
+        get().pushToast({ level: 'info', message: 'Updates are only available in the installed app.' })
+      }
+      // Real outcomes (available/none/error) arrive asynchronously via 'ui:toast' from the updater.
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
   }
 }))
