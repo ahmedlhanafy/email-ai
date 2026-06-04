@@ -13,6 +13,27 @@ function dedupeByName(labels: Label[]): Label[] {
   return out
 }
 
+/** Provider folder names that merely alias a well-known mailbox — hidden from the Folders list. */
+const WELL_KNOWN_ALIASES = new Set([
+  'inbox',
+  'sent',
+  'sent items',
+  'sent mail',
+  'drafts',
+  'draft',
+  'archive',
+  'all mail',
+  'trash',
+  'deleted',
+  'deleted items',
+  'bin',
+  'spam',
+  'junk',
+  'junk email',
+  'junk e-mail',
+  'outbox'
+])
+
 /** Display names for the six well-known folder scopes. */
 const FOLDER_LABELS: Record<WellKnownFolder, string> = {
   inbox: 'Inbox',
@@ -44,9 +65,16 @@ export function SidebarDrawer(): JSX.Element {
   const account = accounts[0]
 
   // Custom provider folders that don't map to a well-known scope (wellKnown === null) stay as
-  // display-name label filters; well-known folders are driven by the explicit nav below.
+  // display-name label filters; well-known folders are driven by the explicit nav below. Provider
+  // folder names that are really aliases of a well-known mailbox (e.g. Graph "Sent Items" / "Junk
+  // Email" / "Deleted Items") are dropped here so they don't duplicate the Mailboxes section.
   const customFolders = dedupeByName(
-    labels.filter((l) => l.kind === 'folder' && l.wellKnown === null)
+    labels.filter(
+      (l) =>
+        l.kind === 'folder' &&
+        l.wellKnown === null &&
+        !WELL_KNOWN_ALIASES.has(l.name.trim().toLowerCase())
+    )
   )
   const aiLabels = dedupeByName(labels.filter((l) => l.kind === 'system' || l.kind === 'user'))
 
