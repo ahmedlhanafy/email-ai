@@ -63,6 +63,8 @@ export function SidebarDrawer(): JSX.Element {
   const openCompose = useStore((s) => s.openCompose)
 
   const account = accounts[0]
+  // Strip provider/mock suffix like "Ahmed (Gmail · mock)" → "Ahmed" for a clean header.
+  const accountName = (account?.displayName ?? 'Account').replace(/\s*\([^)]*\)\s*$/, '')
 
   // Custom provider folders that don't map to a well-known scope (wellKnown === null) stay as
   // display-name label filters; well-known folders are driven by the explicit nav below. Provider
@@ -98,7 +100,7 @@ export function SidebarDrawer(): JSX.Element {
         <div className="sb-acct">
           <div className="now">
             <div>
-              <div className="nm">{account?.displayName ?? 'Account'}</div>
+              <div className="nm">{accountName}</div>
               <div className="em">{account?.email ?? ''}</div>
             </div>
             <div className="chev">▾</div>
