@@ -29,6 +29,12 @@ export interface ChatOptions {
   temperature?: number
   maxTokens?: number
   /**
+   * Override the configured chat model for THIS call only. Honored by cloud backends ONLY
+   * (e.g. route classification to Haiku, NL-ask to Sonnet); ignored on the Ollama path, which
+   * always uses the single locally-installed model. The configured default is used when unset.
+   */
+  modelOverride?: string
+  /**
    * A large retrieved-context block (e.g. mailbox excerpts) eligible for provider prompt-caching.
    * Cloud providers place it in a cacheable system block; on-device backends fold it into the system
    * message. Keep stable across calls to maximize cache hits.

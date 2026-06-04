@@ -113,7 +113,7 @@ export class OllamaClient implements ChatBackend {
       // Ollama supports a JSON Schema object directly as `format` (newer builds) or 'json'.
       format: opts?.jsonSchema ?? (opts?.json ? 'json' : undefined),
       options: {
-        temperature: opts?.temperature ?? 0.2,
+        temperature: opts?.temperature ?? 0,
         num_predict: opts?.maxTokens ?? 512
       }
     }

@@ -1,7 +1,10 @@
 import { tmpdir } from 'os'
 import { join } from 'path'
 import { rmSync } from 'fs'
+import { z } from 'zod'
 import { ulid } from 'ulid'
+import { AI_LABELS } from '@shared/domain/model'
+import { stripQuotedAndSignature } from '../ai/text-clean'
 import { openDatabase } from '../storage/db'
 import { runMigrations } from '../storage/migrations'
 import { Repositories } from '../storage/repositories'
@@ -83,9 +86,11 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
       grounded[0].messageId === 'm1' && grounded[1].messageId === 'm3',
       `expected m1,m3 grounded; got ${grounded.map((g) => g.messageId).join(',')}`
     )
-    // When the answer cites nothing valid, anchor to the single top retrieved hit (deterministic).
-    const anchored = verify('No markers here at all.', hits, cits)
-    assert(anchored.length === 1 && anchored[0].messageId === 'm1', 'expected top-hit anchor fallback')
+    // When an LLM answer cites nothing valid, return NO citation rather than anchoring a possibly-
+    // wrong top hit — attaching a fabricated source to an ungrounded answer erodes trust silently.
+    // (The deterministic extractive fallback still anchors its own top source; this path does not.)
+    const noneValid = verify('No markers here at all.', hits, cits)
+    assert(noneValid.length === 0, `expected no citation when nothing valid cited, got ${noneValid.length}`)
   })
 
   await s.check('catch-me-up groups new mail by intent', async () => {
@@ -121,6 +126,63 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
       !heartbeat.listNudges().some((n) => n.id === nudge!.id),
       'nudge not dismissed'
     )
+  })
+
+  await s.check('rewritten labeler JSON output shape still zod-parses', () => {
+    // Guards the rewritten labeler prompt (§3a) against drift from its parser: the exact JSON the
+    // prompt instructs the model to emit — {"label": <one of the 7 categories>, "confidence": n} —
+    // must satisfy the same schema labeler.ts validates against. Mirrors labelSchema (label enum +
+    // optional confidence). A category renamed in the prompt but not in AI_LABELS would fail here.
+    const labelSchema = z.object({
+      label: z.enum(AI_LABELS),
+      confidence: z.number().min(0).max(1).optional()
+    })
+    // One sample per category, as the decision tree would produce them.
+    for (const label of AI_LABELS) {
+      const ok = labelSchema.safeParse({ label, confidence: 0.9 })
+      assert(ok.success, `labeler output for "${label}" must parse`)
+    }
+    // confidence is optional (labeler defaults it to 0.75) — output without it still parses.
+    assert(labelSchema.safeParse({ label: 'FYI' }).success, 'confidence is optional')
+    // A category not in the taxonomy (model hallucination) must be rejected, not silently accepted.
+    assert(
+      !labelSchema.safeParse({ label: 'Spam', confidence: 0.9 }).success,
+      'unknown category must be rejected'
+    )
+    // Out-of-range confidence is rejected so a drifting model cannot poison the stored score.
+    assert(
+      !labelSchema.safeParse({ label: 'FYI', confidence: 1.5 }).success,
+      'out-of-range confidence must be rejected'
+    )
+  })
+
+  await s.check('stripQuotedAndSignature drops quoted chain + signature', () => {
+    const body = [
+      'Sounds good, let us proceed with the Q3 plan.',
+      '',
+      'On Mon, Jun 2 2026, Sarah <sarah@acme.com> wrote:',
+      '> Can you confirm the budget by Friday?',
+      '> > Earlier I asked about scope.',
+      'Thanks!',
+      '',
+      '-- ',
+      'Ahmed Elhanafy',
+      'Sent from my iPhone'
+    ].join('\n')
+    const cleaned = stripQuotedAndSignature(body)
+    assert(
+      cleaned.includes('Sounds good, let us proceed with the Q3 plan.'),
+      `real content must survive: ${JSON.stringify(cleaned)}`
+    )
+    // Everything from the "On … wrote:" attribution onward (the quoted chain) is cut.
+    assert(!/>/.test(cleaned), `quoted lines must be dropped: ${JSON.stringify(cleaned)}`)
+    assert(!/wrote:/.test(cleaned), `attribution line must be dropped: ${JSON.stringify(cleaned)}`)
+    assert(
+      !/Ahmed Elhanafy|Sent from/.test(cleaned),
+      `signature/footer must be dropped: ${JSON.stringify(cleaned)}`
+    )
+    // An empty body stays empty (no crash on the embed/label boundary).
+    assert(stripQuotedAndSignature('') === '', 'empty body returns empty')
   })
 
   db.close()

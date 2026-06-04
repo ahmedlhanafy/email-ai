@@ -134,14 +134,15 @@ export class CatchMeUpService {
           {
             role: 'system',
             content:
-              'You write a concise "catch me up" email digest. You are given email groups, each ' +
-              'with a key and a few messages (subject, sender, snippet). Respond ONLY with JSON ' +
-              '{"summary": <string>, "groups": [{"key": <string>, "summary": <string>}]}. ' +
-              '"summary" is ONE opinionated headline sentence about what matters most across all ' +
-              'groups. Each group "summary" is ONE specific line about that group (name people/' +
-              'topics, not just a count). Use the exact group keys provided: ' +
+              'You write a concise "catch me up" email digest. You are given email groups, each with a key and a few sample messages (subject, sender, snippet).\n\n' +
+              'Respond ONLY with JSON, no markdown, no preamble:\n' +
+              '{"summary": "<one headline sentence>", "groups": [{"key": "<exact key>", "summary": "<one specific line>"}]}\n\n' +
+              '- "summary": ONE headline (~10 words) on what matters MOST — prioritize urgent action items or unexpected changes. e.g. "3 budget approvals need you, 2 client requests awaiting reply."\n' +
+              '- Each group "summary": ONE factual line naming SPECIFIC people/topics, never a bare count. e.g. "Sarah waiting on Q3 budget sign-off, James needs deploy approval." Avoid "multiple items" / "various messages."\n' +
+              '- You MUST output a summary for EACH of these EXACT keys (no omissions, no new keys): ' +
               keys.join(', ') +
-              '. Be specific and brief. No markdown, no preamble.'
+              '.\n' +
+              '- Do not invent people or topics not in the messages. Be specific and brief.'
           },
           {
             role: 'user',
@@ -150,11 +151,26 @@ export class CatchMeUpService {
             )}`
           }
         ],
-        { json: true, temperature: 0 }
+        { json: true, temperature: 0, maxTokens: 256 }
       )
       const parsed = llmDigestSchema.safeParse(JSON.parse(out))
-      if (parsed.success) return parsed.data
-      this.log.warn('LLM digest failed validation; using extractive summaries')
+      if (parsed.success) {
+        // Every input group key must be summarized — a missing key would silently leave that group on
+        // its count-only extractive summary while siblings are enriched (inconsistent digest). If any
+        // key is absent, discard the whole LLM result and fall back to extractive for ALL groups.
+        const returnedKeys = new Set(parsed.data.groups.map((g) => g.key))
+        const missing = keys.filter((k) => !returnedKeys.has(k))
+        if (missing.length > 0) {
+          this.log.warn(
+            `LLM digest omitted group keys ${JSON.stringify(missing)} (expected ${JSON.stringify(keys)}); using extractive summaries`
+          )
+          return null
+        }
+        return parsed.data
+      }
+      this.log.warn(
+        `LLM digest failed validation; using extractive summaries. error=${parsed.error.message} raw=${out}`
+      )
     } catch (e) {
       if (e instanceof NoChatBackendError) this.log.warn('no chat backend; using extractive digest')
       else this.log.warn('LLM digest error; using extractive summaries', e)

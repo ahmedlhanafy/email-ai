@@ -1070,33 +1070,42 @@ class SearchRepo {
     return rows.map((r) => ({ messageId: asMessageId(r.message_id), distance: r.distance }))
   }
 
-  /** The {backend, embedDim} the vec index was last (re)built with, or null on a fresh DB. */
-  getEmbedState(): { backend: EmbedBackend; embedDim: number } | null {
-    const r = this.db.prepare(`SELECT backend, embed_dim FROM embed_state WHERE id = 1`).get() as
-      | { backend: string | null; embed_dim: number | null }
+  /**
+   * The {backend, embedDim, scheme} the vec index was last (re)built with, or null on a fresh DB.
+   * `scheme` is the prefix/cleaning scheme version; legacy rows (pre-scheme column) read back as 0.
+   */
+  getEmbedState(): { backend: EmbedBackend; embedDim: number; scheme: number } | null {
+    const r = this.db
+      .prepare(`SELECT backend, embed_dim, embed_scheme FROM embed_state WHERE id = 1`)
+      .get() as
+      | { backend: string | null; embed_dim: number | null; embed_scheme: number | null }
       | undefined
     if (!r || !r.backend || r.embed_dim == null) return null
-    return { backend: r.backend as EmbedBackend, embedDim: r.embed_dim }
+    return { backend: r.backend as EmbedBackend, embedDim: r.embed_dim, scheme: r.embed_scheme ?? 0 }
   }
 
-  private setEmbedState(backend: EmbedBackend, embedDim: number): void {
+  private setEmbedState(backend: EmbedBackend, embedDim: number, scheme: number): void {
     this.db
       .prepare(
-        `INSERT INTO embed_state (id, backend, embed_dim) VALUES (1, ?, ?)
-         ON CONFLICT(id) DO UPDATE SET backend=excluded.backend, embed_dim=excluded.embed_dim`
+        `INSERT INTO embed_state (id, backend, embed_dim, embed_scheme) VALUES (1, ?, ?, ?)
+         ON CONFLICT(id) DO UPDATE SET backend=excluded.backend, embed_dim=excluded.embed_dim,
+           embed_scheme=excluded.embed_scheme`
       )
-      .run(backend, embedDim)
+      .run(backend, embedDim, scheme)
   }
 
   /**
-   * Reconcile the vec index with the live embedding backend/dim. If they differ from what's indexed
-   * (or the dim changed), DROP + recreate message_vec at the new dim, clear provenance, reset every
-   * message's has_embedding flag so the indexer re-embeds (resumable, low-priority), and persist the
-   * new active state. Returns true if a rebuild happened. Caller runs this in a transaction.
+   * Reconcile the vec index with the live embedding backend/dim/scheme. If any differs from what's
+   * indexed (backend swap, dim change, OR a prefix/cleaning scheme bump), DROP + recreate message_vec
+   * at the new dim, clear provenance, reset every message's has_embedding flag so the indexer re-embeds
+   * (resumable, low-priority), and persist the new active state. The scheme is included because the
+   * vectors' geometry depends on the doc/query prefixes and body-cleaning — mixing scheme versions in
+   * one index corrupts similarity. Returns true if a rebuild happened. Caller runs this in a tx.
    */
-  reconcileEmbedBackend(backend: EmbedBackend, embedDim: number): boolean {
+  reconcileEmbedBackend(backend: EmbedBackend, embedDim: number, scheme: number): boolean {
     const cur = this.getEmbedState()
-    if (cur && cur.backend === backend && cur.embedDim === embedDim) return false
+    if (cur && cur.backend === backend && cur.embedDim === embedDim && cur.scheme === scheme)
+      return false
 
     this.db.exec(`DROP TABLE IF EXISTS message_vec;`)
     this.db.exec(
@@ -1107,7 +1116,7 @@ class SearchRepo {
     )
     this.db.exec(`DELETE FROM message_vec_meta;`)
     this.db.exec(`UPDATE messages SET has_embedding = 0;`)
-    this.setEmbedState(backend, embedDim)
+    this.setEmbedState(backend, embedDim, scheme)
     return true
   }
 }

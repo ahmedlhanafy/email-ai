@@ -41,7 +41,7 @@ export class CloudProvider implements ChatBackend {
     try {
       if (this.provider === 'anthropic') {
         const res = await fetch('https://api.anthropic.com/v1/models', {
-          headers: { 'x-api-key': this.apiKey, 'anthropic-version': '2023-06-01' },
+          headers: { 'x-api-key': this.apiKey, 'anthropic-version': '2024-06-01' },
           signal: AbortSignal.timeout(4000)
         })
         return res.ok
@@ -85,8 +85,11 @@ export class CloudProvider implements ChatBackend {
       .join('\n\n')
 
     // System is an array of blocks so the large retrieved-context block can be marked cacheable.
+    // ORDER MATTERS: the cacheable context block must come FIRST and be stable across calls — the
+    // cache prefix is matched from the start of the system array. The instruction varies per call,
+    // so it goes second with NO cache_control (putting it first would invalidate the cache prefix
+    // every time and guarantee 0% cache reuse).
     const system: Array<Record<string, unknown>> = []
-    if (instruction) system.push({ type: 'text', text: instruction })
     if (opts?.cacheableContext) {
       system.push({
         type: 'text',
@@ -94,18 +97,19 @@ export class CloudProvider implements ChatBackend {
         cache_control: { type: 'ephemeral' }
       })
     }
+    if (instruction) system.push({ type: 'text', text: instruction })
 
     const res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
       headers: {
         'content-type': 'application/json',
         'x-api-key': this.apiKey,
-        'anthropic-version': '2023-06-01'
+        'anthropic-version': '2024-06-01'
       },
       body: JSON.stringify({
-        model: this.model,
+        model: opts?.modelOverride ?? this.model,
         max_tokens: opts?.maxTokens ?? 1024,
-        temperature: opts?.temperature ?? 0.2,
+        temperature: opts?.temperature ?? 0,
         stream: true,
         ...(system.length > 0 ? { system } : {}),
         messages: turns.length > 0 ? turns : [{ role: 'user', content: '' }]
@@ -124,7 +128,19 @@ export class CloudProvider implements ChatBackend {
       } catch {
         continue
       }
-      if (evt.type === 'content_block_delta' && evt.delta?.type === 'text_delta' && evt.delta.text) {
+      if (evt.type === 'message_start' && evt.message?.usage) {
+        // Surface prompt-cache effectiveness: a non-zero cache_read means the cacheable context
+        // block (placed first) was reused; cache_creation is the one-time cost of writing it.
+        const u = evt.message.usage
+        this.log.debug(
+          `anthropic usage: cache_read=${u.cache_read_input_tokens ?? 0} ` +
+            `cache_creation=${u.cache_creation_input_tokens ?? 0} input=${u.input_tokens ?? 0}`
+        )
+      } else if (
+        evt.type === 'content_block_delta' &&
+        evt.delta?.type === 'text_delta' &&
+        evt.delta.text
+      ) {
         yield { delta: evt.delta.text, done: false }
       } else if (evt.type === 'message_stop') {
         yield { delta: '', done: true }
@@ -163,8 +179,8 @@ export class CloudProvider implements ChatBackend {
         authorization: `Bearer ${this.apiKey}`
       },
       body: JSON.stringify({
-        model: this.model,
-        temperature: opts?.temperature ?? 0.2,
+        model: opts?.modelOverride ?? this.model,
+        temperature: opts?.temperature ?? 0,
         max_tokens: opts?.maxTokens ?? 1024,
         stream: true,
         ...(opts?.json || opts?.jsonSchema ? { response_format: { type: 'json_object' } } : {}),
@@ -240,6 +256,13 @@ interface AnthropicEvent {
   type: string
   delta?: { type?: string; text?: string }
   error?: { message?: string }
+  message?: {
+    usage?: {
+      input_tokens?: number
+      cache_read_input_tokens?: number
+      cache_creation_input_tokens?: number
+    }
+  }
 }
 
 interface OpenAIChunk {

@@ -91,7 +91,7 @@ export class QueryService {
       const messages = this.buildSynthPrompt(question, hits)
       const context = this.buildContext(hits)
       let answer = ''
-      for await (const chunk of this.ai.chatStream(messages, { temperature: 0, cacheableContext: context, ...(signal ? { signal } : {}) })) {
+      for await (const chunk of this.ai.chatStream(messages, { temperature: 0, maxTokens: 400, cacheableContext: context, ...(signal ? { signal } : {}) })) {
         if (chunk.delta) {
           answer += chunk.delta
           onDelta(chunk.delta)
@@ -131,7 +131,7 @@ export class QueryService {
     citations: Citation[]
   ): Promise<AskResult | null> {
     const messages = this.buildSynthPrompt(question, hits)
-    const raw = await this.ai.chat(messages, { temperature: 0, cacheableContext: this.buildContext(hits) })
+    const raw = await this.ai.chat(messages, { temperature: 0, maxTokens: 400, cacheableContext: this.buildContext(hits) })
     const answer = raw.trim()
     if (!answer) return null
 
@@ -162,14 +162,18 @@ export class QueryService {
       {
         role: 'system',
         content:
-          'You answer questions about the user\'s email using ONLY the numbered context provided. ' +
-          'Cite every supporting source inline using its bracket number, e.g. [1] or [2]. ' +
-          'If the context does not contain the answer, say you could not find it in their mail. ' +
-          'Be concise and do not invent facts, senders, dates, or citation numbers.'
+          'You are a precise email assistant. Answer the user\'s question using ONLY the numbered email context provided. You have NO access to training knowledge, general facts, or assumptions — only the numbered context is true.\n\n' +
+          'RULES (violation = failure):\n' +
+          '1. Every factual sentence MUST end with a citation [n]. If you cannot cite a sentence, do not write it.\n' +
+          '2. Cite ONLY numbers that exist in the context. Citing a number not present (e.g. [7] when only [1]-[5] exist) is a hallucination.\n' +
+          '3. Cite with square brackets only: [1], [2]. Never "source 1", "(1)", or a bare trailing number.\n' +
+          '4. Never invent senders, dates, facts, or citation numbers.\n' +
+          '5. If the context does not answer the question, reply exactly: "I could not find that in your mail." and cite nothing.\n' +
+          'Be concise (1-3 sentences). Do not hedge with "it seems" or "probably".'
       },
       {
         role: 'user',
-        content: `Question: ${question}\n\nContext:\n${context}\n\nAnswer (cite sources as [n]):`
+        content: `Question: ${question}\n\nCONTEXT (the ONLY emails you know about):\n---\n${context}\n---\nAnswer (cite [n] after every fact):`
       }
     ]
   }
@@ -178,27 +182,47 @@ export class QueryService {
    * Ground the answer's [n] markers to real retrieved messages. A citation survives ONLY when (a) the
    * answer text actually references it via an in-range [n] marker AND (b) that index maps to a message
    * in the retrieved set — so dropped/hallucinated/out-of-range indices are removed, never fabricated.
-   * When the model cited nothing valid we anchor to the single top retrieved hit (deterministic
-   * fallback) so the UI always has at least one real source to surface.
+   *
+   * When the model cited nothing valid we deliberately return [] (no citation) rather than anchoring a
+   * possibly-wrong top hit: attaching a fabricated source to an answer the model never grounded erodes
+   * trust silently. (The deterministic extractive fallback in {@link extractiveFallback} still anchors
+   * its OWN single top source — that path makes an explicit no-LLM claim about that message, so the
+   * anchor is correct there. The distinction: LLM answer with no valid cite → []; extractive → top hit.)
    */
   private verifyCitations(answer: string, hits: SearchResultItem[], citations: Citation[]): Citation[] {
-    const cited = this.parseCitations(answer, hits.length)
+    const { valid, outOfRange } = this.parseCitations(answer, hits.length)
+    if (outOfRange.length > 0) {
+      // Out-of-range markers are dropped (never fabricated); log them so model drift is diagnosable.
+      this.log.warn(
+        `nl-query answer cited out-of-range markers ${JSON.stringify(outOfRange)} (valid range [1]-[${hits.length}]); dropping them`
+      )
+    }
+    const cited = valid
       .map((n) => citations[n - 1])
       .filter((c): c is Citation => c !== undefined)
-    if (cited.length > 0) return cited
-    return citations.length > 0 ? [citations[0]] : []
+    // No valid citation: prefer no citation over anchoring a possibly-wrong top hit (see doc above).
+    return cited
   }
 
-  /** Parse [n] markers, keeping only in-range, de-duplicated indices (1-based, ascending). */
-  private parseCitations(text: string, count: number): number[] {
+  /**
+   * Parse [n] markers from the answer. Returns de-duplicated in-range indices (`valid`, 1-based
+   * ascending) plus any out-of-range markers (`outOfRange`) so the caller can log model drift.
+   */
+  private parseCitations(text: string, count: number): { valid: number[]; outOfRange: number[] } {
     const seen = new Set<number>()
+    const outOfRange = new Set<number>()
     const re = /\[(\d+)\]/g
     let match: RegExpExecArray | null
     while ((match = re.exec(text)) !== null) {
       const n = Number(match[1])
-      if (Number.isInteger(n) && n >= 1 && n <= count) seen.add(n)
+      if (!Number.isInteger(n)) continue
+      if (n >= 1 && n <= count) seen.add(n)
+      else outOfRange.add(n)
     }
-    return [...seen].sort((a, b) => a - b)
+    return {
+      valid: [...seen].sort((a, b) => a - b),
+      outOfRange: [...outOfRange].sort((a, b) => a - b)
+    }
   }
 
   private extractiveFallback(top: Message, citations: Citation[]): AskResult {

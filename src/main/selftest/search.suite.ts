@@ -11,6 +11,7 @@ import { SyncManager } from '../sync/sync-manager'
 import { OnDeviceAI } from '../ai/ai-service'
 import { SearchService } from '../search/search-service'
 import { EmbeddingIndexer } from '../search/embedding-indexer'
+import { EMBED_SCHEME_VERSION } from '../search/embed-scheme'
 import { Labeler } from '../labeling/labeler'
 import { Suite, assert, assertEqual } from './harness'
 import { parseSearchQuery } from '../search/query-parser'
@@ -238,13 +239,24 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
       state!.backend === 'hash' && state!.embedDim === dim,
       `embed_state mismatch: ${state!.backend}/${state!.embedDim}`
     )
-    // Same backend/dim must be a no-op: no rebuild, embeddings untouched (no silent re-embed churn).
-    const noop = repos.tx(() => repos.search.reconcileEmbedBackend('hash', dim))
+    assert(state!.scheme === EMBED_SCHEME_VERSION, `embed_state scheme mismatch: ${state!.scheme}`)
+    // Same backend/dim/scheme must be a no-op: no rebuild, embeddings untouched (no re-embed churn).
+    const noop = repos.tx(() =>
+      repos.search.reconcileEmbedBackend('hash', dim, EMBED_SCHEME_VERSION)
+    )
     assert(noop === false, 'same-backend reconcile should be a no-op')
     assert(repos.messages.listUnembedded(100).length === 0, 'no-op reconcile must not drop embeddings')
+    // A scheme bump MUST gate a rebuild too (prefix/cleaning change → vec geometry change), exactly
+    // like a dim change, so prefixed and unprefixed vectors never coexist.
+    const schemeRebuilt = repos.tx(() =>
+      repos.search.reconcileEmbedBackend('hash', dim, EMBED_SCHEME_VERSION + 1)
+    )
+    assert(schemeRebuilt === true, 'scheme bump should trigger a rebuild')
     // A dim change MUST gate a rebuild: drop vec table + reset has_embedding so a re-embed is forced
     // (never silently mixing incompatible vectors).
-    const rebuilt = repos.tx(() => repos.search.reconcileEmbedBackend('hash', dim + 1))
+    const rebuilt = repos.tx(() =>
+      repos.search.reconcileEmbedBackend('hash', dim + 1, EMBED_SCHEME_VERSION + 1)
+    )
     assert(rebuilt === true, 'dim change should trigger a rebuild')
     assert(
       repos.messages.listUnembedded(100).length > 0,

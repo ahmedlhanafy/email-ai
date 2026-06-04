@@ -4,6 +4,8 @@ import type { Repositories } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
+import { stripQuotedAndSignature } from '../ai/text-clean'
+import { DOC_EMBED_PREFIX, EMBED_SCHEME_VERSION } from './embed-scheme'
 
 const BATCH = 16
 
@@ -43,12 +45,15 @@ export class EmbeddingIndexer {
       this.log.warn('embed backend probe failed; proceeding with reported capabilities', e)
     }
     const caps = this.ai.capabilities()
+    // Fold the prefix/cleaning scheme version into the reconcile key so a scheme change (not just a
+    // backend/dim change) also triggers a rebuild — mixing prefixed and unprefixed vectors corrupts
+    // similarity, so existing indexes must re-embed when the scheme bumps.
     const rebuilt = this.repos.tx(() =>
-      this.repos.search.reconcileEmbedBackend(caps.embedBackend, caps.embedDim)
+      this.repos.search.reconcileEmbedBackend(caps.embedBackend, caps.embedDim, EMBED_SCHEME_VERSION)
     )
     if (rebuilt) {
       this.log.warn(
-        `embedding backend changed to ${caps.embedBackend}/${caps.embedDim}; rebuilt vec index, re-embedding`
+        `embedding scheme/backend changed to ${caps.embedBackend}/${caps.embedDim}/v${EMBED_SCHEME_VERSION}; rebuilt vec index, re-embedding`
       )
     }
   }
@@ -65,13 +70,19 @@ export class EmbeddingIndexer {
     try {
       while (this.queue.length > 0) {
         const batch = this.queue.splice(0, BATCH)
+        // bge is asymmetric: prefix documents with the retrieval instruction. Gate on the active
+        // backend so the hash fallback (prefix-insensitive) is left untouched.
+        const docPrefix = this.ai.capabilities().embedBackend === 'transformers' ? DOC_EMBED_PREFIX : ''
         const texts: string[] = []
         const ids: MessageId[] = []
         for (const id of batch) {
           const m = this.repos.messages.get(id)
           if (!m) continue
           ids.push(id)
-          texts.push(`${m.subject}\n\n${m.bodyText}`.slice(0, 4000))
+          // Strip quoted reply chains + signatures BEFORE truncation so the 4000-char budget is spent
+          // on real content, not boilerplate that buries the signal and corrupts vec recall.
+          const cleanBody = stripQuotedAndSignature(m.bodyText)
+          texts.push(`${docPrefix}${m.subject}\n\n${cleanBody}`.slice(0, 4000))
         }
         if (ids.length === 0) continue
 

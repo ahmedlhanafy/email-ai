@@ -4,6 +4,7 @@ import type { Repositories } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import type { Logger } from '../core/logger'
 import { parseSearchQuery, hasAnyFilter, type SearchFilters as ParsedFilters } from './query-parser'
+import { QUERY_EMBED_PREFIX } from './embed-scheme'
 
 export interface SearchOptions {
   limit?: number
@@ -107,7 +108,11 @@ export class SearchService {
 
     let vec: Array<{ messageId: string; distance: number }> = []
     try {
-      const [qVec] = await this.ai.embed([text])
+      // bge is asymmetric: embed the QUERY with its own instruction prefix to match the doc-side
+      // prefix. Gate on the active backend so the hash fallback (prefix-insensitive) is left untouched.
+      const qText =
+        this.ai.capabilities().embedBackend === 'transformers' ? `${QUERY_EMBED_PREFIX}${text}` : text
+      const [qVec] = await this.ai.embed([qText])
       if (qVec) {
         const raw = this.repos.search.vecSearch(Array.from(qVec), restrict ? k * 4 : k)
         vec = restrict ? raw.filter((v) => restrict.has(v.messageId)).slice(0, k) : raw

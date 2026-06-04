@@ -339,6 +339,17 @@ const migrations: Migration[] = [
         FROM messages m;
       `)
     }
+  },
+  {
+    version: 7,
+    name: 'embed-scheme-version',
+    up: (db) => {
+      // Add the embedding prefix/cleaning scheme version to the active-state row. The vec geometry now
+      // depends on BGE asymmetric prefixes + body-cleaning, so reconcile must rebuild when the scheme
+      // bumps (not just on backend/dim change). Default 0 marks pre-scheme indexes so the first run
+      // under a non-zero EMBED_SCHEME_VERSION triggers a one-time re-embed.
+      db.exec(`ALTER TABLE embed_state ADD COLUMN embed_scheme INTEGER NOT NULL DEFAULT 0;`)
+    }
   }
 ]
 

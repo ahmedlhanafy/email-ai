@@ -41,6 +41,35 @@ export const SECRET_KEYS: Record<'anthropic' | 'openai', string> = {
   openai: 'ai:openai:key'
 }
 
+/** Conservative fallback when a chat model isn't in CONTEXT_WINDOWS (e.g. small on-device models). */
+const DEFAULT_CONTEXT_WINDOW = 8000
+
+/**
+ * Token context windows by chat model, matched on a substring of the configured model name (so
+ * dated/versioned tags like 'claude-3-5-sonnet-20240620' or 'gpt-4o-mini' resolve). Used to populate
+ * AICapabilities.contextWindow so consumers can size the context they pack into prompts. On-device
+ * Ollama models fall through to DEFAULT_CONTEXT_WINDOW (~8k), which suits the small 3B default.
+ */
+const CONTEXT_WINDOWS: Array<[match: string, window: number]> = [
+  // Anthropic — current 200k context across Haiku/Sonnet/Opus.
+  ['haiku', 200_000],
+  ['sonnet', 200_000],
+  ['opus', 200_000],
+  // OpenAI — per-model context windows.
+  ['gpt-4o', 128_000],
+  ['gpt-4-turbo', 128_000],
+  ['gpt-4', 8_192],
+  ['gpt-3.5-turbo', 16_385]
+]
+
+/** Resolve a model name to its context window via substring match; conservative default otherwise. */
+function contextWindowFor(model: string | null): number {
+  if (!model) return DEFAULT_CONTEXT_WINDOW
+  const m = model.toLowerCase()
+  for (const [match, window] of CONTEXT_WINDOWS) if (m.includes(match)) return window
+  return DEFAULT_CONTEXT_WINDOW
+}
+
 /**
  * Default AI implementation. Embeddings: transformers.js (fallback: deterministic hash) — ALWAYS
  * on-device, never cloud (privacy decision). Chat/labeling/ask/smart-reply: the configured
@@ -94,6 +123,7 @@ export class OnDeviceAI implements AIService {
       embedDim: cfg.embeddingDim,
       embedBackend: this.transformers ? 'transformers' : 'hash',
       chatModel: this.cloud ? cfg.chatModel : cfg.ollamaModel,
+      contextWindow: contextWindowFor(this.cloud ? cfg.chatModel : cfg.ollamaModel),
       chatAvailable: false,
       chatProvider: this.activeProvider,
       supportsStreaming: true,
@@ -121,6 +151,7 @@ export class OnDeviceAI implements AIService {
     this.activeProvider = this.cloud ? this.cloud.kind : 'ollama'
     this.activeBackend = this.cloud ?? this.ollama
     this.caps.chatModel = this.cloud ? cfg.chatModel : cfg.ollamaModel
+    this.caps.contextWindow = contextWindowFor(this.caps.chatModel)
     this.caps.chatProvider = this.activeProvider
     this.caps.supportsTools = this.cloud ? this.cloud.supportsTools : false
     this.caps.hasKey = this.readHasKey(secrets)

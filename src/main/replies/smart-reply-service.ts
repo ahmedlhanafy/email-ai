@@ -51,6 +51,8 @@ export class SmartReplyService {
       const prompt = this.buildPrompt(subject, instruction)
       let text = ''
       for await (const chunk of this.ai.chatStream(prompt, {
+        // drafting is the one warm/generative task — opts into temperature explicitly
+        // since the harness default is now 0 (deterministic for every other call-site).
         temperature: 0.3,
         maxTokens: 600,
         cacheableContext: context,
@@ -98,24 +100,49 @@ export class SmartReplyService {
     return parts.join('\n\n---\n\n')
   }
 
+  /** Max length of a user steering instruction once spliced into the prompt. */
+  private static readonly INSTRUCTION_CAP = 280
+
+  /**
+   * Neutralize a raw user steering instruction before splicing it into the prompt. Ollama (and to a
+   * lesser extent cloud backends) have no built-in guardrails against prompt injection, so we (a) cap
+   * length to keep the instruction from dominating/overflowing the prompt and (b) strip common
+   * injection cues — role markers, "ignore previous"-style overrides, and markdown/code fences — so a
+   * malicious thread/instruction can't redirect the drafting system prompt.
+   */
+  private sanitizeInstruction(raw: string): string {
+    let s = raw.replace(/\s+/g, ' ').trim()
+    // Strip markdown/code fences and obvious role markers that could re-open the prompt structure.
+    s = s.replace(/```+/g, ' ')
+    s = s.replace(/^\s*(system|assistant|user|developer)\s*:/gi, ' ')
+    s = s.replace(/\b(system|assistant|user|developer)\s*:/gi, ' ')
+    // Neutralize override phrases ("ignore previous/above instructions", "disregard the system prompt").
+    s = s.replace(
+      /\b(ignore|disregard|forget|override)\b[^.!?]*\b(previous|above|prior|earlier|system|all)\b[^.!?]*/gi,
+      ' '
+    )
+    s = s.replace(/\s+/g, ' ').trim()
+    if (s.length > SmartReplyService.INSTRUCTION_CAP) {
+      s = s.slice(0, SmartReplyService.INSTRUCTION_CAP).trim()
+    }
+    return s
+  }
+
   private buildPrompt(subject: string, instruction?: string): ChatMessage[] {
-    const steer = instruction?.trim()
-      ? `The user's instruction for this reply: ${instruction.trim()}`
+    const cleaned = instruction?.trim() ? this.sanitizeInstruction(instruction) : ''
+    const steer = cleaned
+      ? `The user's instruction for this reply: ${cleaned}`
       : 'Write a clear, helpful reply that moves the conversation forward.'
     return [
       {
         role: 'system',
         content:
-          'You draft email replies on behalf of the user. Use ONLY the facts present in the provided ' +
-          'thread context. NEVER invent facts, names, dates, commitments, numbers, or links. Output ' +
-          'ONLY the reply body text — no subject line, no "Subject:", no greeting placeholders like ' +
-          '"[Name]", no sign-off placeholders, no surrounding quotes or markdown fences. Match a ' +
-          'professional, concise tone. If the context is insufficient to answer something, keep the ' +
-          'reply general rather than guessing.'
+          'Your output is ONLY the email reply body — no subject line, no "Subject:", no greeting placeholder like "[Name]", no sign-off template, no quotes, no markdown fences. The body starts immediately and ends after the last sentence.\n\n' +
+          'You draft email replies on behalf of the user. Use ONLY facts present in the thread context (names, dates, prior commitments, specific requests). NEVER invent facts, names, dates, numbers, links, or commitments. Match a professional, concise tone. Aim for 2-4 sentences. If the context is insufficient, keep the reply general rather than guessing; if the request is unclear, ask for clarification instead of assuming.'
       },
       {
         role: 'user',
-        content: `Subject: ${subject}\n\n${steer}\n\nDraft the reply body now:`
+        content: `Subject: ${subject}\n\nThe thread history (oldest to newest) is in the reference context above.\n\nYour task: ${steer}\n\nDraft your reply to the MOST RECENT message only — do not reply to the user's own prior messages. Output ONLY the reply body.`
       }
     ]
   }

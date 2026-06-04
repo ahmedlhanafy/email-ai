@@ -10,6 +10,7 @@ import {
 import type { Repositories } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import { NoChatBackendError } from '../ai/types'
+import { stripQuotedAndSignature } from '../ai/text-clean'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
 import { heuristicLabel, type LabelGuess } from './heuristics'
@@ -79,25 +80,34 @@ export class Labeler {
             {
               role: 'system',
               content:
-                'You classify emails into exactly one category. Respond ONLY with JSON ' +
-                '{"label": <one of the categories>, "confidence": <0..1>}. Categories: ' +
-                AI_LABELS.join(', ') +
-                '. "Action needed" = the recipient must do/decide/reply something. ' +
-                '"Awaiting reply" = recipient already replied and waits on the other party. ' +
-                '"FYI" = informational, no action. Be strict.'
+                'You classify emails into exactly ONE category. Respond ONLY with JSON, no markdown, no preamble:\n' +
+                '{"label": "<one category below>", "confidence": <0.0-1.0>}\n\n' +
+                'CATEGORIES (pick the MOST SPECIFIC first):\n' +
+                '1. "Action needed" — recipient MUST do, decide, approve, or reply. Requests, approvals, decisions, deadlines the recipient owns. e.g. "approve the Q3 budget by Friday".\n' +
+                '2. "Awaiting reply" — recipient already acted and now WAITS on the other party. e.g. "pending your sign-off", "we\'re waiting to hear back".\n' +
+                '3. "Meeting" — calendar invite, sync, standup, reschedule. Tag as Meeting even if it has action items. e.g. "1:1 Friday 3pm".\n' +
+                '4. "Receipt" — transactional/automated: order, invoice, payment, password reset. e.g. "Order #123 shipped".\n' +
+                '5. "Newsletter" — bulk/digest/marketing, unsubscribe present. e.g. "weekly digest".\n' +
+                '6. "Social" — casual, personal, social-network notification. e.g. "grab coffee?", LinkedIn notification.\n' +
+                '7. "FYI" — informational only, fits none above, no action required.\n\n' +
+                'DECISION TREE: calendar invite→Meeting; automated/transactional→Receipt; bulk/marketing→Newsletter; personal/social→Social; asks for action/decision/reply→Action needed; recipient replied & waiting→Awaiting reply; else→FYI. Overdue payment→Action needed (not Receipt).\n\n' +
+                'CONFIDENCE: 0.9-1.0 obvious; 0.7-0.8 some ambiguity; 0.5-0.7 you picked most-likely; <0.5 genuinely unsure (still pick one).'
             },
             {
               role: 'user',
-              content: `From: ${m.from.name ?? ''} <${m.from.email}>\nSubject: ${m.subject}\n\n${m.bodyText.slice(0, 1200)}`
+              content: `From: ${m.from.name ?? ''} <${m.from.email}>\nSubject: ${m.subject}\n\n${stripQuotedAndSignature(m.bodyText).slice(0, 1200)}`
             }
           ],
-          { json: true, temperature: 0 }
+          // deterministic single-label classification; tiny JSON output
+          { json: true, temperature: 0, maxTokens: 64 }
         )
         const parsed = labelSchema.safeParse(JSON.parse(out))
         if (parsed.success) {
           return { label: parsed.data.label, confidence: parsed.data.confidence ?? 0.75 }
         }
-        this.log.warn('LLM label failed validation; using heuristic')
+        this.log.warn(
+          `LLM label failed validation; using heuristic. error=${parsed.error.message} raw=${out}`
+        )
       } catch (e) {
         if (e instanceof NoChatBackendError) this.useLLM = false
         else this.log.warn('LLM label error; using heuristic', e)

@@ -8,6 +8,12 @@ export interface AICapabilities {
   embedDim: number
   embedBackend: EmbedBackend
   chatModel: string | null
+  /**
+   * Token context window of the active chat model. Consumers use it to size char/token budgets
+   * for context they pack into prompts (e.g. downscale retrieved-context length on small on-device
+   * models). Defaults conservatively when the model is unknown.
+   */
+  contextWindow: number
   chatAvailable: boolean
   /** Which backend chat() currently resolves to (after fallback). */
   chatProvider: ChatProvider
