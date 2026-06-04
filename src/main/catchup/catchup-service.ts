@@ -137,7 +137,7 @@ export class CatchMeUpService {
               'You write a concise "catch me up" email digest. You are given email groups, each with a key and a few sample messages (subject, sender, snippet).\n\n' +
               'Respond ONLY with JSON, no markdown, no preamble:\n' +
               '{"summary": "<one headline sentence>", "groups": [{"key": "<exact key>", "summary": "<one specific line>"}]}\n\n' +
-              '- "summary": ONE headline (~10 words) on what matters MOST — prioritize urgent action items or unexpected changes. e.g. "3 budget approvals need you, 2 client requests awaiting reply."\n' +
+              '- "summary": a 2-3 sentence editorial "morning brief" lede in a calm, concrete voice. Open with the volume, then call out what needs attention — who is waiting, what is urgent, any deadline. e.g. "Ten messages arrived overnight. Two people are waiting on a reply and two carry real action items, including Priya\'s roadmap sign-off due Thursday. Nothing else is on fire."\n' +
               '- Each group "summary": ONE factual line naming SPECIFIC people/topics, never a bare count. e.g. "Sarah waiting on Q3 budget sign-off, James needs deploy approval." Avoid "multiple items" / "various messages."\n' +
               '- You MUST output a summary for EACH of these EXACT keys (no omissions, no new keys): ' +
               keys.join(', ') +
@@ -151,20 +151,20 @@ export class CatchMeUpService {
             )}`
           }
         ],
-        { json: true, temperature: 0, maxTokens: 256 }
+        { json: true, temperature: 0, maxTokens: 320 }
       )
       const parsed = llmDigestSchema.safeParse(JSON.parse(out))
       if (parsed.success) {
-        // Every input group key must be summarized — a missing key would silently leave that group on
-        // its count-only extractive summary while siblings are enriched (inconsistent digest). If any
-        // key is absent, discard the whole LLM result and fall back to extractive for ALL groups.
+        // Partial merge: keep the LLM headline lede + whatever group summaries it returned; any groups
+        // it omitted (small local models routinely skip sparse groups) simply keep their extractive
+        // one-liner via the caller's per-group merge. Far better than discarding the whole digest — and
+        // its headline, which is the brief's lede — over a few missing keys.
         const returnedKeys = new Set(parsed.data.groups.map((g) => g.key))
         const missing = keys.filter((k) => !returnedKeys.has(k))
         if (missing.length > 0) {
-          this.log.warn(
-            `LLM digest omitted group keys ${JSON.stringify(missing)} (expected ${JSON.stringify(keys)}); using extractive summaries`
+          this.log.debug(
+            `LLM digest omitted ${missing.length}/${keys.length} group keys ${JSON.stringify(missing)}; keeping extractive for those`
           )
-          return null
         }
         return parsed.data
       }
