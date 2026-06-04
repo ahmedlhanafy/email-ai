@@ -29,6 +29,7 @@ function CitationCard({ citation }: { citation: Citation }): JSX.Element {
 }
 
 export function CompanionPane(): JSX.Element {
+  const accounts = useStore((s) => s.accounts)
   const catchup = useStore((s) => s.catchup)
   const chat = useStore((s) => s.chat)
   const chatAsking = useStore((s) => s.chatAsking)
@@ -45,6 +46,12 @@ export function CompanionPane(): JSX.Element {
     undefined,
     { month: 'long', day: 'numeric' }
   )}`
+  const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
+  const briefDate = now.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric'
+  })
 
   const submit = (): void => {
     const q = draft.trim()
@@ -84,47 +91,57 @@ export function CompanionPane(): JSX.Element {
       </div>
 
       <div className="thread">
-        <div className="daystamp">
-          <span>{daystamp}</span>
-        </div>
-
-        <div className="msg bot">
-          <div className="who">Companion</div>
-          <div className="body">
-            {catchup ? (
-              <>
-                <p>{catchup.summary}</p>
-                <div className="brief">
-                  {catchup.groups.map((g) => (
-                    <div className="brief-sec" key={g.key}>
-                      <div className="h">
-                        <span>{g.title}</span>
-                        <span className="n">{g.items.length}</span>
-                      </div>
-                      {g.items.map((item) => (
-                        <button
-                          type="button"
-                          className="btn-reset brief-item"
-                          key={item.messageId}
-                          onClick={() => void openThreadAndSurface(item.threadId)}
-                        >
-                          <span className="b-mark">—</span>
-                          <span className="b-main">
-                            <span className="b-name">{item.from}</span>{' '}
-                            <span className="b-sub">{item.subject}</span>
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+        {catchup ? (
+          <section className="brief-card">
+            <div className="brief-eyebrow">
+              <span>Your morning brief</span>
+              <span className="date">{briefDate}</span>
+            </div>
+            <h1 className="brief-title">
+              Good morning, {firstName}.
+              <br />
+              <em>Here&rsquo;s where things stand.</em>
+            </h1>
+            <p className="brief-lede">{catchup.summary}</p>
+            {catchup.groups.length > 0 ? <hr className="brief-rule" /> : null}
+            <div className="brief">
+              {catchup.groups.map((g) => (
+                <div className="brief-sec" key={g.key}>
+                  <div className="h">
+                    <span>{g.title}</span>
+                    <span className="n">{g.items.length}</span>
+                  </div>
+                  {g.items.map((item) => (
+                    <button
+                      type="button"
+                      className="btn-reset brief-item"
+                      key={item.messageId}
+                      onClick={() => void openThreadAndSurface(item.threadId)}
+                    >
+                      <span className="b-mark">—</span>
+                      <span className="b-main">
+                        <span className="b-name">{item.from}</span>{' '}
+                        <span className="b-sub">{item.subject}</span>
+                      </span>
+                    </button>
                   ))}
                 </div>
-                <p style={{ marginTop: 13 }}>Want me to start anywhere? Ask me below.</p>
-              </>
-            ) : (
-              <p>Catching you up…</p>
-            )}
-          </div>
-        </div>
+              ))}
+            </div>
+          </section>
+        ) : (
+          <>
+            <div className="daystamp">
+              <span>{daystamp}</span>
+            </div>
+            <div className="msg bot">
+              <div className="who">Companion</div>
+              <div className="body">
+                <p>Catching you up…</p>
+              </div>
+            </div>
+          </>
+        )}
 
         {chat.map((turn) =>
           turn.role === 'user' ? (

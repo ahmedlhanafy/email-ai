@@ -311,12 +311,41 @@
   .msg.bot .body p{ margin-bottom:11px; }
   .msg.bot .body p:last-child{ margin-bottom:0; }
 
+  /* ===== Editorial "morning brief" card (catch-up) ===== */
+  .brief-card{
+    background:var(--paper);
+    border:1px solid var(--line-soft);
+    border-radius:13px;
+    padding:24px 24px 12px;
+    margin-bottom:22px;
+    box-shadow:0 1px 2px rgba(0,0,0,.03);
+  }
+  .brief-eyebrow{
+    display:flex; align-items:baseline; justify-content:space-between; gap:12px;
+    font-family:var(--sans);
+    font-size:10px; letter-spacing:.2em; text-transform:uppercase; color:var(--gray-2);
+  }
+  .brief-eyebrow .date{ color:var(--gray-1); letter-spacing:.11em; }
+  .brief-title{
+    font-family:var(--serif); font-weight:400;
+    font-size:27px; line-height:1.14; letter-spacing:-.012em;
+    color:var(--ink); margin-top:15px;
+  }
+  .brief-title em{ font-style:italic; color:var(--ink-2); }
+  .brief-lede{
+    font-family:var(--serif); font-size:16px; line-height:1.6;
+    color:var(--gray-1); margin-top:15px;
+  }
+  .brief-rule{
+    height:1px; background:var(--line); border:none; margin:22px 0 2px;
+  }
+  .window.comp-full .brief-title{ font-size:34px; }
+  .window.comp-full .brief-lede{ font-size:18px; }
+
   /* catch-up brief block */
   .brief{
-    border-top:1px solid var(--line);
-    border-bottom:1px solid var(--line);
-    padding:4px 0 2px 0;
-    margin:4px 0 2px 0;
+    padding:2px 0;
+    margin:2px 0;
   }
   .brief-sec{ padding:13px 0; border-bottom:1px solid var(--line-soft); }
   .brief-sec:last-child{ border-bottom:none; }
