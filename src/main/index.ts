@@ -1,6 +1,7 @@
 import { app, BrowserWindow, shell } from 'electron'
 import { join } from 'path'
 import { resolvePaths } from './core/paths'
+import { loadDotEnv } from './core/load-env'
 import { ConfigStore } from './core/config'
 import { createLogger } from './core/logger'
 import { IpcRegistry } from './ipc/registry'
@@ -141,6 +142,7 @@ let pendingCompose: ParsedMailto | null = null
 let trayController: TrayController | null = null
 
 function buildCoreContainer(): CoreContainer {
+  loadDotEnv()
   const logger = createLogger('main')
   const paths = resolvePaths()
   const config = new ConfigStore()

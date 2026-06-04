@@ -43,7 +43,10 @@ const USER_ID = 'me'
 const OAUTH_SCOPES = [
   'https://www.googleapis.com/auth/gmail.modify',
   'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/userinfo.email'
+  'https://www.googleapis.com/auth/userinfo.email',
+  // Needed for the account's display name — Gmail's users.getProfile returns only the email address,
+  // so we read the human name from the OAuth userinfo endpoint (low-sensitivity, no verification).
+  'https://www.googleapis.com/auth/userinfo.profile'
 ]
 
 /** Gmail system label → well-known folder name. */
@@ -265,9 +268,30 @@ export class GmailProvider implements MailProvider {
     const email = data.emailAddress ?? this.cfg.email
     return {
       email,
-      displayName: this.cfg.displayName,
-      aliases: this.dedupe([email, ...this.cfg.aliases])
+      displayName: await this.resolveDisplayName(email),
+      // Gmail's getProfile only yields the primary address; never echo cfg.aliases here — for a
+      // freshly-added account that's the synthetic `google-<id>@gmail.com` placeholder.
+      aliases: this.dedupe([email])
     }
+  }
+
+  /**
+   * Resolve a human display name. Gmail's getProfile carries no name, so read it from the OAuth
+   * userinfo endpoint (requires the userinfo.profile scope). Falls back to a title-cased email local
+   * part if userinfo is unavailable (older token granted before the scope, or the call fails) — never
+   * to cfg.displayName, which is the synthetic placeholder for a new account.
+   */
+  private async resolveDisplayName(email: string): Promise<string> {
+    try {
+      const auth = this.oauthClient()
+      const oauth2 = google.oauth2({ version: 'v2', auth })
+      const { data } = await this.run('userinfo.get', () => oauth2.userinfo.get())
+      const name = data.name?.trim()
+      if (name) return name
+    } catch (e) {
+      this.log.warn('userinfo name unavailable; deriving display name from email', e)
+    }
+    return nameFromEmail(email)
   }
 
   async backfill(pageToken: string | null): Promise<BackfillPage> {
@@ -805,4 +829,14 @@ export class GmailProvider implements MailProvider {
     })
     return Buffer.from(rfc822, 'utf8').toString('base64url')
   }
+}
+
+/** Derive a readable name from an email local part: "ahmed.elhanafy95" -> "Ahmed Elhanafy95". */
+function nameFromEmail(email: string): string {
+  const local = email.split('@')[0] ?? email
+  const words = local
+    .split(/[._-]+/)
+    .filter(Boolean)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1))
+  return words.join(' ') || email
 }
