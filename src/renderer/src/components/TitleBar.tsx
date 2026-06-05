@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
+import { DevStatusPanel } from './DevStatusPanel'
 
 /** id of the header search input so the global `/` shortcut can focus it. */
 export const SEARCH_INPUT_ID = 'header-search-input'
@@ -7,11 +8,17 @@ export const SEARCH_INPUT_ID = 'header-search-input'
 export function TitleBar(): JSX.Element {
   const companionOpen = useStore((s) => s.companionOpen)
   const setCompanion = useStore((s) => s.setCompanion)
+  const nudges = useStore((s) => s.nudges)
+  const setNudges = useStore((s) => s.setNudges)
   const setSidebar = useStore((s) => s.setSidebar)
   const setCmdk = useStore((s) => s.setCmdk)
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
   const searchActive = useStore((s) => s.search.active)
+  // DEV-ONLY background-process status menu.
+  const devStatus = useStore((s) => s.devStatus)
+  const devPanelOpen = useStore((s) => s.devPanelOpen)
+  const setDevPanel = useStore((s) => s.setDevPanel)
 
   // Local input value (debounced into runSearch). Kept in sync when the store clears the search
   // (e.g. folder switch, opening a result, Esc) so the field empties with the view.
@@ -65,7 +72,7 @@ export function TitleBar(): JSX.Element {
         </button>
       </div>
       <div className={'tb-search' + (searchActive ? ' active' : '')}>
-        <span className="tb-search-ic">⌕</span>
+        <span className="tb-search-ic">Search</span>
         <input
           id={SEARCH_INPUT_ID}
           ref={inputRef}
@@ -89,7 +96,7 @@ export function TitleBar(): JSX.Element {
               inputRef.current?.focus()
             }}
           >
-            ✕
+            ×
           </button>
         ) : (
           <button
@@ -106,6 +113,15 @@ export function TitleBar(): JSX.Element {
       <div className="tb-right">
         <button
           type="button"
+          className="btn-reset tb-nudge"
+          aria-label="Open nudges"
+          onClick={() => setNudges(true)}
+        >
+          Nudges
+          {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}
+        </button>
+        <button
+          type="button"
           className={'btn-reset comp-toggle' + (companionOpen ? '' : ' off')}
           aria-pressed={companionOpen}
           aria-label="Toggle Companion panel"
@@ -113,6 +129,22 @@ export function TitleBar(): JSX.Element {
         >
           <span className="dot"></span>Companion
         </button>
+        {import.meta.env.DEV ? (
+          <span className="dev-status-wrap" style={{ position: 'relative' }}>
+            <button
+              type="button"
+              className="btn-reset dev-status-btn"
+              aria-haspopup="menu"
+              aria-expanded={devPanelOpen}
+              aria-label="Background processes (dev)"
+              title="Background processes (dev)"
+              onClick={() => setDevPanel(!devPanelOpen)}
+            >
+              <span className={'dev-status-dot ' + (devStatus?.overall ?? 'idle')} />
+            </button>
+            {devPanelOpen ? <DevStatusPanel onClose={() => setDevPanel(false)} /> : null}
+          </span>
+        ) : null}
         <span className="tb-day">{weekday}</span>
       </div>
     </div>

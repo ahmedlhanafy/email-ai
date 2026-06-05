@@ -9,7 +9,7 @@ import { DetailPane } from './components/DetailPane'
 import { CompanionPane } from './components/CompanionPane'
 import { SidebarDrawer } from './components/SidebarDrawer'
 import { CommandPalette } from './components/CommandPalette'
-import { SettingsOverlay, NudgesOverlay, ShortcutsOverlay } from './components/Overlays'
+import { SettingsPage, NudgesPage, ShortcutsOverlay } from './components/Overlays'
 import { ComposeOverlay } from './components/ComposeOverlay'
 import { ToastStack } from './components/ToastStack'
 import { ModelDownloadBanner } from './components/ModelDownloadBanner'
@@ -22,6 +22,8 @@ export function App(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const companionOpen = useStore((s) => s.companionOpen)
   const companionFull = useStore((s) => s.companionFull)
+  const settingsOpen = useStore((s) => s.settingsOpen)
+  const nudgesOpen = useStore((s) => s.nudgesOpen)
   const searchActive = useStore((s) => s.search.active)
 
   const init = useStore((s) => s.init)
@@ -35,6 +37,8 @@ export function App(): JSX.Element {
   const onAiChunk = useStore((s) => s.onAiChunk)
   const onAiDone = useStore((s) => s.onAiDone)
   const onModelProgress = useStore((s) => s.onModelProgress)
+  const onDevStatus = useStore((s) => s.onDevStatus)
+  const hydrateCompose = useStore((s) => s.hydrateCompose)
 
   useEffect(() => {
     void init()
@@ -52,6 +56,11 @@ export function App(): JSX.Element {
   useIpcEvent('ai:done', (p) => onAiDone(p))
   // First-run on-device model download progress → non-blocking banner.
   useIpcEvent('ai:modelProgress', (p) => onModelProgress(p))
+  // DEV-ONLY background-process status → title-bar dev menu. The event never fires in a packaged
+  // build, but the handler is dev-gated too for cleanliness.
+  useIpcEvent('dev:status', (p) => {
+    if (import.meta.env.DEV) onDevStatus(p)
+  })
   useIpcEvent('mail:sent', () => {
     if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
   })
@@ -80,6 +89,8 @@ export function App(): JSX.Element {
       ...(p.bodyText !== undefined ? { bodyText: p.bodyText } : {})
     })
   })
+  // A composer popped back in from a detached window — restore its full in-progress state inline.
+  useIpcEvent('compose:hydrate', (p) => hydrateCompose(p.state))
   // App-menu "Settings…" (Cmd+,) — open the settings panel.
   useIpcEvent('app:openSettings', () => {
     useStore.getState().setSettings(true)
@@ -106,13 +117,13 @@ export function App(): JSX.Element {
         if (s.compose) s.closeCompose()
         else if (s.shortcutsOpen) s.setShortcuts(false)
         else if (s.cmdkOpen) s.setCmdk(false)
+        else if (s.settingsOpen) s.setSettings(false)
+        else if (s.nudgesOpen) s.setNudges(false)
         else if (s.search.active) s.clearSearch()
         else if (s.sidebarOpen) s.setSidebar(false)
         else if (s.companionFull) s.setCompanionFull(false)
         else if (s.selected.size > 0) s.clearSelection()
         else if (s.detail) s.closeDetail()
-        else if (s.settingsOpen) s.setSettings(false)
-        else if (s.nudgesOpen) s.setNudges(false)
       }
     }
     window.addEventListener('keydown', handler)
@@ -149,22 +160,28 @@ export function App(): JSX.Element {
   }
 
   const windowClass = 'window' + (companionFull ? ' comp-full' : '')
+  // Settings/Nudges take over the content area as full pages; the floating Companion steps aside.
+  const pageOpen = settingsOpen || nudgesOpen
 
   return (
     <div className={windowClass}>
       <TitleBar />
-      <div className="panes">
-        {searchActive ? <SearchResultsPane /> : <InboxPane />}
-        <ResizeHandle />
-        <DetailPane />
-      </div>
-      <aside className={'companion' + (companionOpen ? '' : ' hidden')}>
+      {settingsOpen ? (
+        <SettingsPage />
+      ) : nudgesOpen ? (
+        <NudgesPage />
+      ) : (
+        <div className="panes">
+          {searchActive ? <SearchResultsPane /> : <InboxPane />}
+          <ResizeHandle />
+          <DetailPane />
+        </div>
+      )}
+      <aside className={'companion' + (companionOpen && !pageOpen ? '' : ' hidden')}>
         <CompanionPane />
       </aside>
       <SidebarDrawer />
       <CommandPalette />
-      <SettingsOverlay />
-      <NudgesOverlay />
       <ShortcutsOverlay />
       <ComposeOverlay />
       <ToastStack />

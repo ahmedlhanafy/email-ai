@@ -119,6 +119,7 @@ export function ModalCard({
 }
 
 const CLOSE_STYLE: React.CSSProperties = {
+  fontFamily: 'var(--sans)',
   fontSize: 12.5,
   color: 'var(--gray-1)',
   marginTop: 22,
