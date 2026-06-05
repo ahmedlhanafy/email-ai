@@ -12,7 +12,7 @@ import { familyOf, DEFAULT_AI_LABELS, type Account } from '@shared/domain/model'
 
 export async function storageSuite(log: Logger): Promise<Suite> {
   const s = new Suite('storage', log)
-  const dbFile = join(tmpdir(), `email-ai-selftest-${ulid()}.db`)
+  const dbFile = join(tmpdir(), `lumen-selftest-${ulid()}.db`)
   const db = openDatabase(dbFile, log)
   const dim = 8
 

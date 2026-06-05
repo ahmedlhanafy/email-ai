@@ -6,7 +6,7 @@ import type { DB } from '../storage/db'
 import type { Logger } from '../core/logger'
 
 /** Stable AppUserModelID — Windows uses this for taskbar grouping + notification attribution. */
-export const APP_USER_MODEL_ID = 'com.emailai.app'
+export const APP_USER_MODEL_ID = 'com.lumen.app'
 
 /**
  * Set the Windows AppUserModelID. No-op on other platforms. Must run early (before any window or

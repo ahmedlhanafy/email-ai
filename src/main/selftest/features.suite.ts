@@ -27,7 +27,7 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:features')
   const s = new Suite('features', log)
 
-  const dbFile = join(tmpdir(), `email-ai-features-${ulid()}.db`)
+  const dbFile = join(tmpdir(), `lumen-features-${ulid()}.db`)
   const db = openDatabase(dbFile, log)
   runMigrations(db, { embeddingDim: c.config.get().embeddingDim }, log)
   const repos = new Repositories(db)

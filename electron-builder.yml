@@ -1,5 +1,5 @@
-appId: com.emailai.app
-productName: email-ai
+appId: com.lumen.app
+productName: Lumen
 directories:
   output: dist
   buildResources: build
@@ -67,7 +67,7 @@ mac:
 publish:
   provider: generic
   # TODO(user): replace with your real update feed base URL (must serve latest-mac.yml + the .zip).
-  url: https://REPLACE_ME.example.com/email-ai/updates
+  url: https://REPLACE_ME.example.com/lumen/updates
 dmg:
   # Standard drag-to-Applications layout.
   contents:

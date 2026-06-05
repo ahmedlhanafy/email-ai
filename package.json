@@ -1,7 +1,8 @@
 {
-  "name": "email-ai",
+  "name": "lumen",
+  "productName": "Lumen",
   "version": "0.1.0",
-  "description": "Local-first, on-device AI email client (Electron + React + TS)",
+  "description": "Lumen — local-first, on-device AI email client (Electron + React + TS)",
   "main": "out/main/index.js",
   "author": "Ahmed Elhanafy",
   "license": "MIT",

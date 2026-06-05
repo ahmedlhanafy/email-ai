@@ -22,7 +22,7 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:search')
   const s = new Suite('search+label', log)
 
-  const dbFile = join(tmpdir(), `email-ai-search-${ulid()}.db`)
+  const dbFile = join(tmpdir(), `lumen-search-${ulid()}.db`)
   const db = openDatabase(dbFile, log)
   runMigrations(db, { embeddingDim: c.config.get().embeddingDim }, log)
   const repos = new Repositories(db)

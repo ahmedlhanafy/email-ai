@@ -94,7 +94,7 @@ async function promptRestart(version: string, log: Logger): Promise<void> {
       defaultId: 0,
       cancelId: 1,
       title: 'Update ready',
-      message: version ? `email-ai ${version} is ready to install.` : 'An update is ready to install.',
+      message: version ? `Lumen ${version} is ready to install.` : 'An update is ready to install.',
       detail: 'The app will restart to finish installing.'
     })
     if (response === 0) {

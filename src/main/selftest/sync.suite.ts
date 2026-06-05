@@ -20,7 +20,7 @@ export async function syncSuite(c: CoreContainer): Promise<Suite> {
   const log = c.logger.child('selftest:sync')
   const s = new Suite('sync', log)
 
-  const dbFile = join(tmpdir(), `email-ai-sync-${ulid()}.db`)
+  const dbFile = join(tmpdir(), `lumen-sync-${ulid()}.db`)
   const db = openDatabase(dbFile, log)
   runMigrations(db, { embeddingDim: c.config.get().embeddingDim }, log)
   const repos = new Repositories(db)

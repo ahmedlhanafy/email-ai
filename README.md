@@ -1,4 +1,4 @@
-# email-ai
+# Lumen
 
 A local-first, **on-device** AI email client. Electron + React + TypeScript. All AI (embeddings,
 labeling, natural-language answers, digests) runs on your machine — nothing leaves the device.

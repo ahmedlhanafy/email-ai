@@ -22,7 +22,7 @@ export function resolvePaths(): AppPaths {
   return {
     userData,
     dataDir,
-    dbFile: join(dataDir, 'email-ai.db'),
+    dbFile: join(dataDir, 'lumen.db'),
     modelCache,
     logDir
   }
