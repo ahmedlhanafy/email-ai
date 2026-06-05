@@ -5,8 +5,8 @@ import DOMPurify from 'dompurify'
  *
  * Email HTML is hostile: it may carry tracking pixels, scripts, event handlers and
  * remote resources. We render it inside a sandboxed <iframe srcdoc> (see EmailBody),
- * but defense-in-depth means we still sanitize the markup with DOMPurify first and
- * neutralize remote images by default so opening a message never phones home.
+ * but defense-in-depth means we still sanitize the markup with DOMPurify first. Remote
+ * images render by default; callers can pass allowRemoteImages=false to strip them.
  */
 
 /** Attributes that can pull a remote resource we want to block until the user opts in. */
@@ -25,8 +25,9 @@ let hookInstalled = false
 
 /**
  * Install a one-time DOMPurify hook that rewrites remote resource URLs to data-* holds
- * when `window.__loadRemoteImages` is false. Because DOMPurify runs synchronously and we
- * toggle the flag immediately around each call, this stays per-call deterministic.
+ * when the module-scoped `loadRemoteImages` flag (set immediately before each sanitize call
+ * and reset after) is false. Because DOMPurify runs synchronously, this stays per-call
+ * deterministic.
  */
 function ensureHook(): void {
   if (hookInstalled) return

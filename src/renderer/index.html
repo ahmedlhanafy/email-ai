@@ -5,17 +5,17 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <!--
       Strict CSP for the app shell. Scripts are restricted to our own bundle ('self').
-      The email body is rendered inside a sandboxed <iframe srcdoc> (no allow-scripts,
-      no allow-same-origin) so it cannot execute JS or inherit app privileges regardless
-      of this policy. 'unsafe-inline' for style-src is required because the app uses inline
-      styles and Google Fonts CSS; img-src data:/blob: covers type icons and the
-      auto-sized iframe payload. No remote img-src here keeps trackers out of the shell.
+      The email body is rendered inside a sandboxed <iframe srcdoc> (allow-same-origin but
+      NOT allow-scripts) so sender JS can never run. Because a srcdoc document inherits the
+      parent's CSP, img-src must include https: here for remote email images to load — the
+      effective policy is the intersection of this and the iframe's own meta CSP. 'unsafe-inline'
+      for style-src is required because the app uses inline styles and Google Fonts CSS.
     -->
     <meta
       http-equiv="Content-Security-Policy"
-      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; connect-src 'self'; frame-src 'self' data:; child-src 'self' data:; object-src 'none'; base-uri 'none'"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob: https:; connect-src 'self'; frame-src 'self' data:; child-src 'self' data:; object-src 'none'; base-uri 'none'"
     />
-    <title>Companion — Mail</title>
+    <title>Lumen</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link
