@@ -64,27 +64,32 @@ export class SnoozeEngine {
   sweepOnce(now: number = Date.now()): void {
     const due = this.repos.threads.listDueSnoozed(now)
     for (const threadId of due) {
-      const thread = this.repos.threads.get(threadId)
-      this.repos.tx(() => {
-        this.repos.threads.unsnooze(threadId)
-        // Return the thread to the inbox so it re-surfaces where the user expects it.
-        this.repos.threads.setThreadFolder(threadId, 'inbox')
-      })
-      this.emitThreadChangeset(threadId)
-      const subject = thread?.subject ?? 'A snoozed conversation'
-      const n = this.repos.nudges.upsert({
-        kind: 'snooze_returned',
-        title: 'Back in your inbox',
-        detail: subject,
-        // Scope dedupe to this snooze return; once dismissed it can re-raise on a future return.
-        dedupeKey: `snooze_return:${threadId}`,
-        threadId
-      })
-      if (n) {
-        this.bus.emit('nudge:new', n)
-        if (this.config.get().notificationsEnabled && !this.inQuietHours()) {
-          this.notifier.show('Back in your inbox', subject, { threadId })
+      // Isolate each thread: a poison thread must not starve the successors behind it.
+      try {
+        const thread = this.repos.threads.get(threadId)
+        this.repos.tx(() => {
+          this.repos.threads.unsnooze(threadId)
+          // Return the thread to the inbox so it re-surfaces where the user expects it.
+          this.repos.threads.setThreadFolder(threadId, 'inbox')
+        })
+        this.emitThreadChangeset(threadId)
+        const subject = thread?.subject ?? 'A snoozed conversation'
+        const n = this.repos.nudges.upsert({
+          kind: 'snooze_returned',
+          title: 'Back in your inbox',
+          detail: subject,
+          // Scope dedupe to this snooze return; once dismissed it can re-raise on a future return.
+          dedupeKey: `snooze_return:${threadId}`,
+          threadId
+        })
+        if (n) {
+          this.bus.emit('nudge:new', n)
+          if (this.config.get().notificationsEnabled && !this.inQuietHours()) {
+            this.notifier.show('Back in your inbox', subject, { threadId })
+          }
         }
+      } catch (err) {
+        this.log.error(`snooze sweep failed for thread ${threadId}`, err)
       }
     }
     if (due.length > 0) this.log.info(`snooze sweep returned ${due.length} thread(s)`)

@@ -60,7 +60,14 @@ export class TrayController {
     if (total === this.lastBadge) return
     this.lastBadge = total
     try {
-      app.setBadgeCount(total)
+      const ok = app.setBadgeCount(total)
+      // DIAGNOSTIC: also try the macOS-native dock badge path to compare against setBadgeCount.
+      if (process.platform === 'darwin' && app.dock) {
+        app.dock.setBadge(total > 0 ? String(total) : '')
+        this.log.info('dock badge', { total, ok, dockBadge: app.dock.getBadge() })
+      } else {
+        this.log.info('badge set', { total, ok })
+      }
     } catch (e) {
       this.log.warn('setBadgeCount failed', e)
     }
