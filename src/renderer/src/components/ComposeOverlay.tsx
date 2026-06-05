@@ -1,7 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '../store'
 import { RichTextEditor } from './RichTextEditor'
-import type { ComposeAttachment } from '@shared/ipc/contract'
+import { RecipientField } from './RecipientField'
+import { htmlToPlainText } from './richText'
+import type { ComposeAttachment, ComposeAssistKind } from '@shared/ipc/contract'
 import type { AccountId } from '@shared/domain/ids'
 
 const overlayCard: React.CSSProperties = {
@@ -17,7 +19,7 @@ const overlayCard: React.CSSProperties = {
   background: 'var(--paper)',
   border: '1px solid var(--line)',
   borderRadius: 14,
-  boxShadow: '0 28px 80px rgba(0,0,0,.28)',
+  boxShadow: 'var(--drawer-shadow)',
   zIndex: 91
 }
 
@@ -99,6 +101,26 @@ const ghostBtn: React.CSSProperties = {
   cursor: 'pointer'
 }
 
+const assistBarStyle: React.CSSProperties = {
+  display: 'flex',
+  alignItems: 'center',
+  flexWrap: 'wrap',
+  gap: 6,
+  padding: '10px 0 8px'
+}
+
+const assistBtn: React.CSSProperties = {
+  fontFamily: 'var(--sans)',
+  fontSize: 11.5,
+  fontWeight: 500,
+  color: 'var(--ink)',
+  background: 'var(--paper)',
+  border: '1px solid var(--line)',
+  borderRadius: 7,
+  padding: '4px 10px',
+  cursor: 'pointer'
+}
+
 function readFileAsBase64(file: File): Promise<ComposeAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -123,19 +145,33 @@ const MODE_TITLE: Record<string, string> = {
   forward: 'Forward'
 }
 
-export function ComposeOverlay(): JSX.Element | null {
+const ASSIST_LABEL: Record<ComposeAssistKind, string> = {
+  generate: 'Write with AI',
+  improve: 'Improve',
+  shorten: 'Shorten',
+  formal: 'Formal',
+  friendly: 'Friendly',
+  grammar: 'Fix grammar'
+}
+
+export function ComposeOverlay({ windowed }: { windowed?: boolean }): JSX.Element | null {
   const compose = useStore((s) => s.compose)
   const accounts = useStore((s) => s.accounts)
   const composeBusy = useStore((s) => s.composeBusy)
   const composeError = useStore((s) => s.composeError)
   const updateCompose = useStore((s) => s.updateCompose)
   const closeCompose = useStore((s) => s.closeCompose)
+  const popOutCompose = useStore((s) => s.popOutCompose)
+  const popInCompose = useStore((s) => s.popInCompose)
   const saveDraft = useStore((s) => s.saveDraft)
   const send = useStore((s) => s.send)
   const discardDraft = useStore((s) => s.discardDraft)
   const draftReply = useStore((s) => s.draftReply)
   const draftingReply = useStore((s) => s.draftingReply)
   const aiStatus = useStore((s) => s.aiStatus)
+  const composeAssist = useStore((s) => s.composeAssist)
+  const composeAssisting = useStore((s) => s.composeAssisting)
+  const composeAssistKind = useStore((s) => s.composeAssistKind)
 
   const fileRef = useRef<HTMLInputElement>(null)
   const saveTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -179,26 +215,74 @@ export function ComposeOverlay(): JSX.Element | null {
 
   const aliases = accounts.find((a) => a.id === compose.accountId)?.aliases ?? []
 
+  const bodyEmpty = htmlToPlainText(compose.bodyHtml).trim().length === 0
+  const fallbackTip = aiStatus && !aiStatus.chatAvailable
+  const rewriteTip = fallbackTip
+    ? 'Uses a templated fallback (no chat backend reachable)'
+    : undefined
+
+  const runAssist = (kind: ComposeAssistKind): void => {
+    if (composeAssisting) return
+    if (kind === 'generate') {
+      const answer = window.prompt('What should this email say?', '')
+      if (answer === null) return
+      void composeAssist('generate', answer)
+      return
+    }
+    void composeAssist(kind)
+  }
+
   const onAttach = async (files: FileList | null): Promise<void> => {
     if (!files || files.length === 0) return
     const added = await Promise.all(Array.from(files).map(readFileAsBase64))
     updateCompose({ attachments: [...compose.attachments, ...added] })
   }
 
+  const windowedCard: React.CSSProperties = {
+    position: 'static',
+    transform: 'none',
+    width: '100%',
+    maxWidth: 'none',
+    height: '100vh',
+    maxHeight: 'none',
+    display: 'flex',
+    flexDirection: 'column',
+    background: 'var(--paper)',
+    border: 'none',
+    borderRadius: 0,
+    boxShadow: 'none',
+    zIndex: 'auto'
+  }
+
   return (
     <>
-      <div className="scrim show" style={{ zIndex: 90 }} onClick={() => void closeCompose()}></div>
-      <div style={overlayCard}>
-        <div style={headStyle}>
+      {windowed ? null : (
+        <div
+          className="scrim show"
+          style={{ zIndex: 90 }}
+          onClick={() => void closeCompose()}
+        ></div>
+      )}
+      <div style={windowed ? windowedCard : overlayCard}>
+        <div style={headStyle} className={windowed ? 'compose-win-head' : undefined}>
           <div style={titleStyle}>{MODE_TITLE[compose.mode] ?? 'New message'}</div>
-          <button
-            type="button"
-            className="btn-reset"
-            style={{ fontSize: 12.5, color: 'var(--gray-1)' }}
-            onClick={() => void closeCompose()}
-          >
-            Close
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              style={ghostBtn}
+              onClick={() => void (windowed ? popInCompose() : popOutCompose())}
+            >
+              {windowed ? 'Return to main window' : 'Open in new window'}
+            </button>
+            <button
+              type="button"
+              className="btn-reset"
+              style={{ fontSize: 12.5, color: 'var(--gray-1)' }}
+              onClick={() => void closeCompose()}
+            >
+              Close
+            </button>
+          </div>
         </div>
 
         <div style={bodyScroll}>
@@ -219,44 +303,40 @@ export function ComposeOverlay(): JSX.Element | null {
             </div>
           ) : null}
 
-          <div style={rowStyle}>
-            <label style={labelStyle}>To</label>
-            <input
-              style={fieldInput}
-              value={compose.to}
-              placeholder="name@example.com, …"
-              onChange={(e) => updateCompose({ to: e.target.value })}
-            />
-            {!compose.showCcBcc ? (
-              <button
-                type="button"
-                className="btn-reset"
-                style={{ fontSize: 11.5, color: 'var(--gray-1)' }}
-                onClick={() => updateCompose({ showCcBcc: true })}
-              >
-                Cc/Bcc
-              </button>
-            ) : null}
-          </div>
+          <RecipientField
+            label="To"
+            value={compose.to}
+            placeholder="name@example.com, …"
+            accountId={compose.accountId}
+            onChange={(to) => updateCompose({ to })}
+            right={
+              !compose.showCcBcc ? (
+                <button
+                  type="button"
+                  className="btn-reset"
+                  style={{ fontSize: 11.5, color: 'var(--gray-1)' }}
+                  onClick={() => updateCompose({ showCcBcc: true })}
+                >
+                  Cc/Bcc
+                </button>
+              ) : null
+            }
+          />
 
           {compose.showCcBcc ? (
             <>
-              <div style={rowStyle}>
-                <label style={labelStyle}>Cc</label>
-                <input
-                  style={fieldInput}
-                  value={compose.cc}
-                  onChange={(e) => updateCompose({ cc: e.target.value })}
-                />
-              </div>
-              <div style={rowStyle}>
-                <label style={labelStyle}>Bcc</label>
-                <input
-                  style={fieldInput}
-                  value={compose.bcc}
-                  onChange={(e) => updateCompose({ bcc: e.target.value })}
-                />
-              </div>
+              <RecipientField
+                label="Cc"
+                value={compose.cc}
+                accountId={compose.accountId}
+                onChange={(cc) => updateCompose({ cc })}
+              />
+              <RecipientField
+                label="Bcc"
+                value={compose.bcc}
+                accountId={compose.accountId}
+                onChange={(bcc) => updateCompose({ bcc })}
+              />
             </>
           ) : null}
 
@@ -267,6 +347,49 @@ export function ComposeOverlay(): JSX.Element | null {
               value={compose.subject}
               onChange={(e) => updateCompose({ subject: e.target.value })}
             />
+          </div>
+
+          <div style={assistBarStyle}>
+            <button
+              type="button"
+              style={{ ...assistBtn, opacity: composeAssisting ? 0.5 : 1 }}
+              disabled={composeAssisting}
+              title={
+                fallbackTip
+                  ? 'Generate a new draft (templated fallback — no chat backend reachable)'
+                  : 'Describe the email and let AI draft it'
+              }
+              onClick={() => runAssist('generate')}
+            >
+              {ASSIST_LABEL.generate}
+            </button>
+            {(['improve', 'shorten', 'formal', 'friendly', 'grammar'] as ComposeAssistKind[]).map(
+              (kind) => (
+                <button
+                  key={kind}
+                  type="button"
+                  style={{ ...assistBtn, opacity: composeAssisting || bodyEmpty ? 0.5 : 1 }}
+                  disabled={composeAssisting || bodyEmpty}
+                  title={rewriteTip}
+                  onClick={() => runAssist(kind)}
+                >
+                  {ASSIST_LABEL[kind]}
+                </button>
+              )
+            )}
+            {composeAssisting ? (
+              <span
+                style={{
+                  fontSize: 11,
+                  color: 'var(--gray-1)',
+                  fontStyle: 'italic',
+                  marginLeft: 4
+                }}
+              >
+                Working…
+                {composeAssistKind ? ` (${ASSIST_LABEL[composeAssistKind]})` : ''}
+              </span>
+            ) : null}
           </div>
 
           <RichTextEditor

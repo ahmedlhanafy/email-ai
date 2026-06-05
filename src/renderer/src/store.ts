@@ -6,13 +6,20 @@ import type {
   Thread,
   Message,
   Label,
+  AiLabelDef,
   Draft,
   DraftMode,
   EmailAddress,
   ProviderFamily,
   WellKnownFolder
 } from '@shared/domain/model'
-import type { ComposeAttachment } from '@shared/ipc/contract'
+import type {
+  ComposeAttachment,
+  ContactSuggestion,
+  ComposeAssistKind,
+  ComposeHandoff,
+  DevStatusSnapshot
+} from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus, ChangeSet } from '@shared/domain/events'
 import type { AICapabilities, ChatProvider } from '@shared/domain/ai'
@@ -220,6 +227,19 @@ function removeThreadAndAdvance(
   }
 }
 
+/**
+ * True when this renderer IS a detached compose window (route '#compose'). The main process sets
+ * window.__composeWindow on these. Such a window closes itself once its message is sent/discarded.
+ */
+function isComposeWindow(): boolean {
+  return !!(window as unknown as { __composeWindow?: boolean }).__composeWindow
+}
+
+/** Close the detached compose window once its message is sent or discarded (no-op in the main window). */
+function closeComposeWindowIfDetached(): void {
+  if (isComposeWindow()) window.close()
+}
+
 function fmtAddr(a: EmailAddress): string {
   return a.name ? `${a.name} <${a.email}>` : a.email
 }
@@ -249,6 +269,8 @@ interface AppState {
   view: View
   accounts: Account[]
   labels: Label[]
+  /** The user-editable AI classification taxonomy (labels with kind='category'). */
+  aiLabels: AiLabelDef[]
   threads: Thread[]
   /**
    * Active well-known folder scope (Inbox/Sent/…). Drives mail:listThreads folder filtering.
@@ -276,6 +298,14 @@ interface AppState {
   aiStatus: AICapabilities | null
   /** First-run on-device AI model-download banner state (see ModelDownloadState). */
   modelDownload: ModelDownloadState
+  /**
+   * DEV-ONLY: latest background-process status snapshot ('dev:status' event), or null until the first
+   * 'dev:getStatus' seed/event arrives. Drives the dev status menu in the title bar. Never populated
+   * in a packaged build (the event never fires and the seed is dev-gated).
+   */
+  devStatus: DevStatusSnapshot | null
+  /** DEV-ONLY: whether the title-bar dev background-process dropdown is open. */
+  devPanelOpen: boolean
   /** Renderer-safe settings view (settings:get), or null until first load. */
   settings: SettingsView | null
   /** True while a settings:get/set round-trip is in flight (drives the panel's busy state). */
@@ -303,6 +333,12 @@ interface AppState {
   draftRunId: string | null
   /** true while an ai:draftReply suggestion is streaming into the composer. */
   draftingReply: boolean
+  /** runId of the in-flight ai:composeAssist stream, else null. Deltas for stale runIds are dropped. */
+  composeAssistRunId: string | null
+  /** true while an ai:composeAssist (generate/rewrite) result is streaming into the composer. */
+  composeAssisting: boolean
+  /** the kind of the in-flight compose-assist run (generate/improve/…), else null. Drives per-button busy UI. */
+  composeAssistKind: ComposeAssistKind | null
   // Companion-layout UI state
   companionOpen: boolean
   companionFull: boolean
@@ -337,9 +373,9 @@ interface AppState {
   setSettings: (on: boolean) => void
   setNudges: (on: boolean) => void
   addAccount: (provider: ProviderFamily) => Promise<void>
+  reconnectAccount: (accountId: AccountId) => Promise<void>
   removeAccount: (accountId: AccountId) => Promise<void>
   closeDetail: () => void
-  setSurfaced: (ids: ThreadId[]) => void
   openThreadAndSurface: (id: ThreadId) => Promise<void>
   setInboxWidth: (w: number) => void
   setView: (v: View) => void
@@ -370,6 +406,12 @@ interface AppState {
   archiveThread: (id: ThreadId) => Promise<void>
   /** Trash a thread, advancing selection. Toast w/ undo. */
   trashThread: (id: ThreadId) => Promise<void>
+  /** Permanently delete a thread (not undoable), advancing selection. */
+  deleteThread: (id: ThreadId) => Promise<void>
+  /** Mark a thread as spam, advancing selection. Toast w/ undo. */
+  markSpam: (id: ThreadId) => Promise<void>
+  /** Move a thread out of spam back to the inbox, advancing selection. Toast w/ undo. */
+  notSpam: (id: ThreadId) => Promise<void>
   /** Move a thread to a well-known folder, advancing selection. Toast w/ undo. */
   moveThread: (id: ThreadId, folder: WellKnownFolder) => Promise<void>
   /** Snooze a thread until `untilMs` (epoch ms). Optimistically removes it from the inbox. */
@@ -390,6 +432,20 @@ interface AppState {
   setShortcuts: (on: boolean) => void
   downloadAttachment: (messageId: MessageId, attachmentId: string) => Promise<void>
   createFilter: (name: string) => Promise<void>
+  // ---- AI labels (dynamic classification taxonomy) ----
+  /** Load the AI label taxonomy (aiLabels:list). Called on boot + when Settings opens. */
+  loadAiLabels: () => Promise<void>
+  /** Create a new AI category, then refresh aiLabels + labels (sidebar/badges). */
+  createAiLabel: (input: { name: string; description: string; color: string }) => Promise<void>
+  /** Patch an AI category (name/description/color/sortOrder), then refresh aiLabels + labels. */
+  updateAiLabel: (
+    id: LabelId,
+    patch: { name?: string; description?: string; color?: string; sortOrder?: number }
+  ) => Promise<void>
+  /** Delete an AI category, then refresh aiLabels + labels. */
+  deleteAiLabel: (id: LabelId) => Promise<void>
+  /** Fire-and-forget re-run of classification over existing mail (aiLabels:reclassify). */
+  reclassifyMail: () => Promise<void>
   applyLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
   removeLabel: (messageId: MessageId, labelId: LabelId) => Promise<void>
   /**
@@ -413,6 +469,7 @@ interface AppState {
   onAskDone: (p: { runId: string; citations: Citation[]; usedLLM: boolean; noEvidence: boolean }) => void
   loadCatchup: () => Promise<void>
   loadNudges: () => Promise<void>
+  refreshNudges: () => Promise<void>
   dismissNudge: (id: string) => Promise<void>
   loadReminders: () => Promise<void>
   createReminder: (title: string, dueAt: number) => Promise<void>
@@ -440,9 +497,20 @@ interface AppState {
    * body into it via ai:draftReply. Editable before send. `instruction` is an optional one-liner.
    */
   draftReply: (threadId: ThreadId, instruction?: string) => Promise<void>
-  /** ai:draftReply delta for `runId`; appended to the open compose body iff it's the live draft run. */
+  /**
+   * Mine recent senders/recipients for autocomplete (contacts:search). Thin invoke; returns [] on an
+   * empty/blank query or any error. `accountIds` narrows the scope; the limit is fixed at 8.
+   */
+  searchContacts: (query: string, accountIds?: AccountId[]) => Promise<ContactSuggestion[]>
+  /**
+   * AI compose assist for ANY open compose: generate a fresh body (from `instruction`) or rewrite the
+   * current body (improve/shorten/formal/friendly/grammar). Snapshots+clears the body then streams the
+   * result in via ai:composeAssist (reusing ai:chunk/ai:done). No-op when the composer is closed.
+   */
+  composeAssist: (kind: ComposeAssistKind, instruction?: string) => Promise<void>
+  /** ai:draftReply / ai:composeAssist delta for `runId`; appended to the open compose body iff live. */
   onAiChunk: (p: { runId: string; delta: string }) => void
-  /** ai:draftReply terminal event; clears the drafting flag for the live run. */
+  /** ai:draftReply / ai:composeAssist terminal event; clears the matching streaming flag for the run. */
   onAiDone: (p: { runId: string; text: string }) => void
   // ---- compose ----
   /** Open the composer for a new message (mode='new') or with a reply/forward/draft prefill. */
@@ -453,6 +521,15 @@ interface AppState {
   updateCompose: (patch: Partial<ComposeState>) => void
   /** Close the composer without saving/deleting. */
   closeCompose: () => void
+  /**
+   * Restore a full in-progress compose directly from a handoff snapshot (bypasses the new-window
+   * guard so it always renders inline in whichever window receives the 'compose:hydrate' event).
+   */
+  hydrateCompose: (state: ComposeHandoff) => void
+  /** Pop the current inline composer out into a detached window (compose:popOut), then clear it here. */
+  popOutCompose: () => Promise<void>
+  /** Hand the current (detached-window) draft back to the main window inline, then close this window. */
+  popInCompose: () => Promise<void>
   /** Persist the current compose form via mail:saveDraft; returns the saved draft id. */
   saveDraft: () => Promise<string | null>
   /** Queue the current compose form via mail:send, then close + refresh. */
@@ -473,6 +550,10 @@ interface AppState {
   }) => void
   /** User dismissed the first-run model-download banner (hide + suppress for the session). */
   dismissModelDownload: () => void
+  /** DEV-ONLY: adopt a pushed 'dev:status' snapshot (or seed result). No-op in prod (never fires). */
+  onDevStatus: (s: DevStatusSnapshot) => void
+  /** DEV-ONLY: open/close the title-bar dev background-process dropdown. */
+  setDevPanel: (open: boolean) => void
   /** Manually trigger an update check (Settings button); results surface via toast. */
   checkForUpdates: () => Promise<void>
 }
@@ -496,6 +577,7 @@ export const useStore = create<AppState>((set, get) => ({
   view: 'mail',
   accounts: [],
   labels: [],
+  aiLabels: [],
   threads: [],
   activeFolder: 'inbox',
   snoozedView: false,
@@ -509,6 +591,8 @@ export const useStore = create<AppState>((set, get) => ({
   syncStatuses: [],
   aiStatus: null,
   modelDownload: EMPTY_MODEL_DOWNLOAD,
+  devStatus: null,
+  devPanelOpen: false,
   settings: null,
   settingsBusy: false,
   nudges: [],
@@ -525,6 +609,9 @@ export const useStore = create<AppState>((set, get) => ({
   askRunId: null,
   draftRunId: null,
   draftingReply: false,
+  composeAssistRunId: null,
+  composeAssisting: false,
+  composeAssistKind: null,
   companionOpen: true,
   companionFull: false,
   sidebarOpen: false,
@@ -552,11 +639,17 @@ export const useStore = create<AppState>((set, get) => ({
       get().refreshAiStatus(),
       get().loadReminders(),
       get().loadCatchup(),
-      get().loadSettings()
+      get().loadSettings(),
+      get().loadAiLabels()
     ])
     // Details is open by default: preview the most recent thread (without marking it read).
     const first = get().threads[0]
     if (first) await get().selectThread(first.id, false)
+    // DEV-ONLY: seed the background-process status menu once. Stripped from packaged builds; live
+    // updates thereafter arrive via the 'dev:status' event (subscribed in App.tsx).
+    if (import.meta.env.DEV) {
+      invoke('dev:getStatus', {}).then(get().onDevStatus).catch(() => {})
+    }
   },
 
   setCompanion(on) {
@@ -572,7 +665,10 @@ export const useStore = create<AppState>((set, get) => ({
     set({ cmdkOpen: on })
   },
   setSettings(on) {
-    if (on) void get().loadSettings()
+    if (on) {
+      void get().loadSettings()
+      void get().loadAiLabels()
+    }
     set({ settingsOpen: on, sidebarOpen: false })
   },
   setNudges(on) {
@@ -600,6 +696,22 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  async reconnectAccount(accountId) {
+    if (get().addingAccount) return
+    // Reuse the add-in-flight flag so the Accounts UI disables its buttons during the consent flow.
+    set({ addingAccount: 'google', accountError: null })
+    try {
+      await invoke('accounts:reauth', { accountId })
+      const accounts = await invoke('mail:listAccounts', {})
+      set({ accounts })
+      await get().refreshThreads()
+    } catch (e) {
+      set({ accountError: e instanceof Error ? e.message : String(e) })
+    } finally {
+      set({ addingAccount: null })
+    }
+  },
+
   async removeAccount(accountId) {
     set({ accountError: null })
     try {
@@ -619,9 +731,6 @@ export const useStore = create<AppState>((set, get) => ({
 
   closeDetail() {
     set({ detail: null, selectedThreadId: null })
-  },
-  setSurfaced(ids) {
-    set({ surfaced: ids })
   },
   async openThreadAndSurface(id) {
     set({ surfaced: [id] })
@@ -724,6 +833,8 @@ export const useStore = create<AppState>((set, get) => ({
   async selectThread(id, markRead = true) {
     set({ selectedThreadId: id })
     const detail = await invoke('mail:getThread', { threadId: id })
+    // Guard against a race where the user moved on before this resolved.
+    if (get().selectedThreadId !== id) return
     set({ detail })
     if (markRead && detail.thread.unreadCount > 0) {
       // Single thread-granular call (not a per-message loop). Optimistically zero the unread
@@ -852,6 +963,40 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const { undoToken } = await invoke('mail:trashThread', { threadId: id })
       get().pushToast({ level: 'success', message: 'Moved to Trash', undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async deleteThread(id) {
+    // Permanent delete — no undoToken (not undoable).
+    removeThreadAndAdvance(set, get, id)
+    try {
+      await invoke('mail:deleteThread', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Deleted' })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async markSpam(id) {
+    removeThreadAndAdvance(set, get, id)
+    try {
+      const { undoToken } = await invoke('mail:markSpam', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Marked as spam', undoToken })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().refreshThreads()
+    }
+  },
+
+  async notSpam(id) {
+    removeThreadAndAdvance(set, get, id)
+    try {
+      const { undoToken } = await invoke('mail:notSpam', { threadId: id })
+      get().pushToast({ level: 'success', message: 'Not spam', undoToken })
     } catch (e) {
       get().pushToast({ level: 'error', message: errMsg(e) })
       void get().refreshThreads()
@@ -1024,12 +1169,53 @@ export const useStore = create<AppState>((set, get) => ({
     set({ labels })
   },
 
+  // ---- AI labels ----
+  async loadAiLabels() {
+    const aiLabels = await invoke('aiLabels:list', {})
+    set({ aiLabels })
+  },
+
+  async createAiLabel(input) {
+    await invoke('aiLabels:create', input)
+    // Refresh both the AI taxonomy (Settings) and the full label list (sidebar group + badge colors).
+    const [aiLabels, labels] = await Promise.all([
+      invoke('aiLabels:list', {}),
+      invoke('mail:listLabels', {})
+    ])
+    set({ aiLabels, labels })
+  },
+
+  async updateAiLabel(id, patch) {
+    await invoke('aiLabels:update', { id, ...patch })
+    const [aiLabels, labels] = await Promise.all([
+      invoke('aiLabels:list', {}),
+      invoke('mail:listLabels', {})
+    ])
+    set({ aiLabels, labels })
+  },
+
+  async deleteAiLabel(id) {
+    await invoke('aiLabels:delete', { id })
+    const [aiLabels, labels] = await Promise.all([
+      invoke('aiLabels:list', {}),
+      invoke('mail:listLabels', {})
+    ])
+    set({ aiLabels, labels })
+  },
+
+  async reclassifyMail() {
+    // Fire-and-forget: re-classification runs on the main side; progress arrives via 'labels:assigned'.
+    await invoke('aiLabels:reclassify', {})
+    get().pushToast({ level: 'info', message: 'Re-labeling your mail…' })
+  },
+
   async applyLabel(messageId, labelId) {
     await invoke('mail:assignLabel', { messageId, labelId })
     const sel = get().selectedThreadId
     if (sel) {
       const detail = await invoke('mail:getThread', { threadId: sel })
-      set({ detail })
+      // Guard against a race where the user moved on before this resolved.
+      if (get().selectedThreadId === sel) set({ detail })
     }
     void get().refreshThreads()
   },
@@ -1039,7 +1225,8 @@ export const useStore = create<AppState>((set, get) => ({
     const sel = get().selectedThreadId
     if (sel) {
       const detail = await invoke('mail:getThread', { threadId: sel })
-      set({ detail })
+      // Guard against a race where the user moved on before this resolved.
+      if (get().selectedThreadId === sel) set({ detail })
     }
     void get().refreshThreads()
   },
@@ -1203,6 +1390,12 @@ export const useStore = create<AppState>((set, get) => ({
 
   async loadNudges() {
     const nudges = await invoke('nudges:list', {})
+    set({ nudges })
+  },
+
+  async refreshNudges() {
+    // Re-run the detectors in main, then adopt the recomputed set (vs loadNudges which only re-reads).
+    const nudges = await invoke('nudges:refresh', {})
     set({ nudges })
   },
 
@@ -1372,8 +1565,53 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  async searchContacts(query, accountIds) {
+    if (!query.trim()) return []
+    try {
+      return await invoke('contacts:search', {
+        query,
+        ...(accountIds && accountIds.length ? { accountIds } : {}),
+        limit: 8
+      })
+    } catch {
+      return []
+    }
+  },
+
+  async composeAssist(kind, instruction) {
+    const compose = get().compose
+    if (!compose) return
+    // One assist run at a time; supersede any prior (settling) run server-side.
+    if (get().composeAssisting) return
+    const prev = get().composeAssistRunId
+    if (prev) void invoke('ai:cancel', { runId: prev }).catch(() => {})
+    // Derive the plain-text source body from the editor HTML BEFORE we clear it — rewrite kinds need
+    // the current body as input; 'generate' ignores it but we capture it the same way.
+    const bodyText = compose.bodyHtml ? htmlToPlainText(compose.bodyHtml) : compose.bodyText
+    // Clear the body so the streamed result writes into a clean slate (the user can still edit).
+    // onAiChunk re-derives bodyHtml from the running bodyText each delta, mirroring the draftReply path.
+    get().updateCompose({ bodyText: '', bodyHtml: '' })
+    set({ composeAssisting: true, composeAssistKind: kind })
+    try {
+      const { runId } = await invoke('ai:composeAssist', {
+        kind,
+        ...(instruction && instruction.trim() ? { instruction: instruction.trim() } : {}),
+        subject: compose.subject,
+        bodyText,
+        to: compose.to,
+        threadId: compose.threadId
+      })
+      set({ composeAssistRunId: runId })
+    } catch (e) {
+      set({ composeAssisting: false, composeAssistRunId: null, composeAssistKind: null })
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
   onAiChunk({ runId, delta }) {
-    if (runId !== get().draftRunId) return
+    // Route the delta to whichever streaming run owns it (draft reply or compose assist). Both append
+    // plain text into the compose body and mirror it into bodyHtml; stale runIds are dropped.
+    if (runId !== get().draftRunId && runId !== get().composeAssistRunId) return
     set((s) => {
       if (!s.compose) return {}
       const bodyText = s.compose.bodyText + delta
@@ -1383,11 +1621,31 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   onAiDone({ runId }) {
-    if (runId !== get().draftRunId) return
-    set({ draftingReply: false, draftRunId: null })
+    if (runId === get().draftRunId) {
+      set({ draftingReply: false, draftRunId: null })
+    } else if (runId === get().composeAssistRunId) {
+      set({ composeAssisting: false, composeAssistRunId: null, composeAssistKind: null })
+    }
   },
 
   openCompose(mode, prefill) {
+    // When the user prefers a detached composer, a brand-new compose opens in a SEPARATE window via
+    // the main process (compose:openWindow) instead of the in-app overlay. Guard against recursion:
+    // a window already AT the #compose route renders inline (it IS the detached composer).
+    if (
+      mode === 'new' &&
+      get().settings?.composeInNewWindow &&
+      !(window as unknown as { __composeWindow?: boolean }).__composeWindow
+    ) {
+      void invoke('compose:openWindow', {
+        ...(prefill?.to ? { to: prefill.to } : {}),
+        ...(prefill?.cc ? { cc: prefill.cc } : {}),
+        ...(prefill?.bcc ? { bcc: prefill.bcc } : {}),
+        ...(prefill?.subject ? { subject: prefill.subject } : {}),
+        ...(prefill?.bodyText ? { bodyText: prefill.bodyText } : {})
+      }).catch((e) => get().pushToast({ level: 'error', message: errMsg(e) }))
+      return
+    }
     const accounts = get().accounts
     const accountId =
       prefill?.accountId ?? get().compose?.accountId ?? accounts[0]?.id
@@ -1459,10 +1717,52 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   closeCompose() {
-    // If an AI draft is streaming into this composer, cancel it server-side (stop wasting tokens).
+    // If an AI draft or compose-assist run is streaming into this composer, cancel it server-side.
     const runId = get().draftRunId
     if (runId) void invoke('ai:cancel', { runId }).catch(() => {})
-    set({ compose: null, composeBusy: false, composeError: null, draftingReply: false, draftRunId: null })
+    const assistRunId = get().composeAssistRunId
+    if (assistRunId) void invoke('ai:cancel', { runId: assistRunId }).catch(() => {})
+    set({
+      compose: null,
+      composeBusy: false,
+      composeError: null,
+      draftingReply: false,
+      draftRunId: null,
+      composeAssisting: false,
+      composeAssistRunId: null,
+      composeAssistKind: null
+    })
+    // A detached compose window has nothing left to show — close it.
+    closeComposeWindowIfDetached()
+  },
+
+  hydrateCompose(state) {
+    // Restore the full compose snapshot verbatim (ComposeHandoff is structurally identical to
+    // ComposeState). This BYPASSES openCompose's new-window routing so a handed-off draft always
+    // renders inline in whichever window received the 'compose:hydrate' event.
+    set({
+      compose: state as unknown as ComposeState,
+      composeBusy: false,
+      composeError: null,
+      ready: true
+    })
+  },
+
+  async popOutCompose() {
+    const c = get().compose
+    if (!c) return
+    // The autosaved draft persists; draftId travels in the state so the new window keeps editing it.
+    await invoke('compose:popOut', { state: c })
+    // Clear this (inline, main) composer now that the detached window owns the draft.
+    get().closeCompose()
+  },
+
+  async popInCompose() {
+    const c = get().compose
+    if (!c) return
+    await invoke('compose:popIn', { state: c })
+    // We're the detached window; close after handing the draft back to the main window.
+    window.close()
   },
 
   async saveDraft() {
@@ -1516,6 +1816,8 @@ export const useStore = create<AppState>((set, get) => ({
         ...(c.inReplyToMessageId ? { inReplyToMessageId: c.inReplyToMessageId } : {})
       })
       set({ compose: null, composeBusy: false, composeError: null })
+      // A detached compose window has done its job — close it (the main window stays put).
+      closeComposeWindowIfDetached()
       await get().refreshThreads()
       if (get().activeFolder === 'drafts') await get().loadDrafts()
     } catch (e) {
@@ -1532,6 +1834,8 @@ export const useStore = create<AppState>((set, get) => ({
     if (targetId) await invoke('mail:deleteDraft', { id: targetId })
     if (composeOpen && (!id || id === get().compose?.draftId)) {
       set({ compose: null, composeBusy: false, composeError: null })
+      // A detached compose window has discarded its draft — close it.
+      closeComposeWindowIfDetached()
     }
     if (get().activeFolder === 'drafts') await get().loadDrafts()
   },
@@ -1595,6 +1899,14 @@ export const useStore = create<AppState>((set, get) => ({
 
   dismissModelDownload() {
     set((s) => ({ modelDownload: { ...s.modelDownload, visible: false, dismissed: true } }))
+  },
+
+  onDevStatus(s) {
+    set({ devStatus: s })
+  },
+
+  setDevPanel(open) {
+    set({ devPanelOpen: open })
   },
 
   async checkForUpdates() {
