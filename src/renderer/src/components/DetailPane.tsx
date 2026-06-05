@@ -1,13 +1,14 @@
+import { useState } from 'react'
 import { useStore } from '../store'
 import { invoke } from '../ipc/client'
 import { EmailBody } from './EmailBody'
 import { SnoozeButton } from './SnoozeMenu'
 import { replyPrefill, replyAllPrefill, forwardPrefill } from './util'
-import type { Message, Attachment } from '@shared/domain/model'
+import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
+import type { Message, MessageLabel, Attachment, WellKnownFolder } from '@shared/domain/model'
 
-function aiLabelName(message: Message): string | null {
-  const ai = message.labels.find((l) => l.source === 'ai')
-  return ai ? ai.name : null
+function aiLabel(message: Message): MessageLabel | null {
+  return message.labels.find((l) => l.source === 'ai') ?? null
 }
 
 function formatSize(bytes: number): string {
@@ -24,14 +25,14 @@ function formatSize(bytes: number): string {
 
 function attachmentIcon(mimeType: string): string {
   const m = (mimeType || '').toLowerCase()
-  if (m.startsWith('image/')) return '🖼'
-  if (m === 'application/pdf') return '📄'
-  if (m.startsWith('audio/')) return '🎵'
-  if (m.startsWith('video/')) return '🎬'
-  if (m.includes('zip') || m.includes('compressed') || m.includes('tar')) return '🗜'
-  if (m.includes('spreadsheet') || m.includes('excel') || m.includes('csv')) return '📊'
-  if (m.includes('word') || m.includes('document')) return '📝'
-  return '📎'
+  if (m.startsWith('image/')) return 'image'
+  if (m === 'application/pdf') return 'PDF'
+  if (m.startsWith('audio/')) return 'audio'
+  if (m.startsWith('video/')) return 'video'
+  if (m.includes('zip') || m.includes('compressed') || m.includes('tar')) return 'archive'
+  if (m.includes('spreadsheet') || m.includes('excel') || m.includes('csv')) return 'sheet'
+  if (m.includes('word') || m.includes('document')) return 'doc'
+  return 'file'
 }
 
 export function DetailPane(): JSX.Element {
@@ -42,8 +43,13 @@ export function DetailPane(): JSX.Element {
   const setFlags = useStore((s) => s.setFlags)
   const archiveThread = useStore((s) => s.archiveThread)
   const trashThread = useStore((s) => s.trashThread)
+  const deleteThread = useStore((s) => s.deleteThread)
+  const markSpam = useStore((s) => s.markSpam)
+  const notSpam = useStore((s) => s.notSpam)
+  const moveThread = useStore((s) => s.moveThread)
   const snoozeThread = useStore((s) => s.snoozeThread)
   const applyLabel = useStore((s) => s.applyLabel)
+  const removeLabel = useStore((s) => s.removeLabel)
   const downloadAttachment = useStore((s) => s.downloadAttachment)
   const openCompose = useStore((s) => s.openCompose)
   const draftReply = useStore((s) => s.draftReply)
@@ -54,7 +60,6 @@ export function DetailPane(): JSX.Element {
       <section className="detail" style={{ display: 'flex' }}>
         <div className="detail-empty">
           <div className="detail-empty-inner">
-            <div className="de-mark">✉</div>
             <p>Select a conversation to read it here.</p>
           </div>
         </div>
@@ -67,6 +72,7 @@ export function DetailPane(): JSX.Element {
   const threadId = detail.thread.id
   // Reply targets the latest message in the thread (last rendered).
   const lastMessage = detail.messages[detail.messages.length - 1]
+  const inSpam = lastMessage?.folder === 'spam'
 
   const onReply = (): void => {
     if (lastMessage) openCompose('reply', replyPrefill(lastMessage, threadSubject))
@@ -126,18 +132,51 @@ export function DetailPane(): JSX.Element {
           <button type="button" className="btn-reset" onClick={() => void trashThread(threadId)}>
             Trash
           </button>
+          <button
+            type="button"
+            className="btn-reset"
+            title="Delete permanently"
+            onClick={() => void deleteThread(threadId)}
+          >
+            Delete
+          </button>
+          <button
+            type="button"
+            className="btn-reset"
+            onClick={() => void (inSpam ? notSpam(threadId) : markSpam(threadId))}
+          >
+            {inSpam ? 'Not spam' : 'Mark as spam'}
+          </button>
+          <MoveButton align="right" onPick={(folder) => void moveThread(threadId, folder)} />
           <SnoozeButton align="right" onPick={(untilMs) => void snoozeThread(threadId, untilMs)} />
         </div>
       </div>
 
       <div className="detail-scroll">
         {detail.messages.map((m, i) => {
-          const label = aiLabelName(m)
-          const labelClass = 'd-label' + (label === 'Action needed' ? ' action' : '')
+          const label = aiLabel(m)
+          const labelClass = 'd-label' + (label?.name === 'Action needed' ? ' action' : '')
           const fromName = m.from.name || m.from.email
           return (
-            <div key={m.id} style={i > 0 ? { marginTop: 40 } : undefined}>
-              {label ? <div className={labelClass}>{label}</div> : null}
+            <div key={m.id} className="d-message">
+              {label ? (
+                <div
+                  className={labelClass}
+                  style={
+                    label.color ? ({ ['--dot']: label.color } as React.CSSProperties) : undefined
+                  }
+                >
+                  {label.name}
+                  <button
+                    type="button"
+                    className="btn-reset d-label-x"
+                    title="Remove label"
+                    onClick={() => void removeLabel(m.id, label.labelId)}
+                  >
+                    ×
+                  </button>
+                </div>
+              ) : null}
               <h1 className="d-subj">{i === 0 ? threadSubject : m.subject || threadSubject}</h1>
               <div className="d-meta">
                 <div className="d-from">
@@ -171,7 +210,7 @@ export function DetailPane(): JSX.Element {
                       if (id) void applyLabel(m.id, id as Message['labels'][number]['labelId'])
                       e.currentTarget.value = ''
                     }}
-                    style={{ fontSize: 12, color: 'var(--gray-1)' }}
+                    className="d-label-select"
                   >
                     <option value="">+ label</option>
                     {userLabels.map((l) => (
@@ -186,7 +225,6 @@ export function DetailPane(): JSX.Element {
               <EmailBody
                 bodyHtml={m.bodyHtml}
                 bodyText={m.bodyText.trim().length > 0 ? m.bodyText : m.snippet}
-                messageId={m.id}
               />
               {m.attachments.length > 0 ? (
                 <AttachmentList
@@ -204,6 +242,58 @@ export function DetailPane(): JSX.Element {
         </button>
       </div>
     </section>
+  )
+}
+
+/** Folders a thread can be moved into from the detail bar (sent/drafts aren't move targets). */
+const MOVE_TARGETS = WELL_KNOWN_FOLDERS.filter(
+  (f) => f !== 'sent' && f !== 'drafts'
+) as readonly WellKnownFolder[]
+
+/**
+ * Stateful "Move to" trigger + popover, mirroring SnoozeButton: a btn-reset trigger that toggles a
+ * small menu of WellKnownFolder targets. Picking a folder fires onPick and closes.
+ */
+function MoveButton({
+  onPick,
+  align = 'left'
+}: {
+  onPick: (folder: WellKnownFolder) => void
+  align?: 'left' | 'right'
+}): JSX.Element {
+  const [open, setOpen] = useState(false)
+  return (
+    <span className="snooze-wrap" style={{ position: 'relative' }}>
+      <button
+        type="button"
+        className="btn-reset"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={(e: React.MouseEvent) => {
+          e.stopPropagation()
+          setOpen((v) => !v)
+        }}
+      >
+        Move to
+      </button>
+      {open ? (
+        <div className={'snooze-menu ' + align} onClick={(e) => e.stopPropagation()}>
+          {MOVE_TARGETS.map((f) => (
+            <button
+              key={f}
+              type="button"
+              className="snooze-opt"
+              onClick={() => {
+                onPick(f)
+                setOpen(false)
+              }}
+            >
+              <span className="so-label">{f}</span>
+            </button>
+          ))}
+        </div>
+      ) : null}
+    </span>
   )
 }
 
