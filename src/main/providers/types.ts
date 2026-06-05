@@ -36,6 +36,12 @@ export interface NormalizedMessage {
   isStarred: boolean
   /** primary placement: a well-known folder name, or a provider folder/label name */
   folder: string
+  /**
+   * Secondary well-known folder placements beyond `folder`, for providers whose model lets a message
+   * live in several folders at once (e.g. Gmail mail-to-self is in both SENT and INBOX). Optional;
+   * defaults to none.
+   */
+  extraFolders?: string[]
   /** provider-native label names (Gmail labels / Graph categories) */
   labels: string[]
   attachments: Attachment[]

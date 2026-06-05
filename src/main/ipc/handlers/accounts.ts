@@ -42,6 +42,52 @@ export function registerAccountsHandlers(c: AppContainer): void {
       c.logger.error(`initial backfill failed for ${account.email}`, e)
     )
 
+    // Attach the live watcher (poll + IMAP IDLE) NOW — startWatching() already ran at boot before this
+    // account existed, so without this the account would backfill once and then never be polled for new
+    // mail until the next restart. The syncAccount 'syncing' guard prevents overlap with the backfill above.
+    c.sync.watchAccount(cfg.id, mailProvider)
+
+    return account
+  })
+
+  c.registry.handle('accounts:reauth', async ({ accountId }) => {
+    const existing = repos.accounts.get(accountId)
+    if (!existing) throw new Error('account not found')
+
+    // Re-run interactive signIn() for the SAME account id — refreshes the stored token and grants any
+    // newly-required scopes (e.g. the IMAP mail.google.com scope). providerFor returns the live cached
+    // provider instance, so its already-running watcher (poll + IMAP) keeps going; the IMAP listener
+    // picks up the new token on its next reconnect. We deliberately do NOT re-backfill: the existing
+    // cursor drives incremental sync, so the account's already-synced mail is preserved.
+    const cfg: MailAccountConfig = {
+      id: existing.id,
+      kind: existing.kind,
+      email: existing.email,
+      displayName: existing.displayName,
+      aliases: existing.aliases
+    }
+    const mailProvider = c.providers.providerFor(cfg)
+    const profile = await mailProvider.signIn()
+
+    repos.accounts.upsert({
+      id: existing.id,
+      kind: existing.kind,
+      family: familyOf(existing.kind),
+      email: profile.email,
+      displayName: profile.displayName,
+      aliases: profile.aliases,
+      signature: existing.signature,
+      createdAt: existing.createdAt
+    })
+    const account = repos.accounts.get(existing.id)
+    if (!account) throw new Error('failed to persist account')
+
+    // Kick an immediate incremental sync (existing cursor); the live watcher already covers ongoing
+    // syncs, so we don't re-attach it (that would duplicate the poll/IMAP).
+    void c.sync.syncAccount(cfg.id, mailProvider).catch((e) =>
+      c.logger.error(`reauth sync failed for ${account.email}`, e)
+    )
+
     return account
   })
 

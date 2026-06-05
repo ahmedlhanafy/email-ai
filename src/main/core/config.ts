@@ -37,6 +37,8 @@ export interface AppConfig {
   notificationsEnabled: boolean
   /** UI theme preference; 'system' follows the OS. Persisted here for the renderer to read on boot. */
   theme: ThemePreference
+  /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
+  composeInNewWindow: boolean
   logLevel: 'silly' | 'debug' | 'info' | 'warn' | 'error'
 }
 
@@ -51,6 +53,7 @@ const DEFAULTS: AppConfig = {
   quietHours: { start: 22 * 60, end: 8 * 60, enabled: true },
   notificationsEnabled: true,
   theme: 'system',
+  composeInNewWindow: false,
   logLevel: 'info'
 }
 
@@ -103,7 +106,8 @@ export class ConfigStore {
       embeddingDim: c.embeddingDim,
       quietHours: { ...c.quietHours },
       notificationsEnabled: c.notificationsEnabled,
-      theme: c.theme
+      theme: c.theme,
+      composeInNewWindow: c.composeInNewWindow
     }
   }
 

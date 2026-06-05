@@ -73,7 +73,11 @@ export class SyncManager {
     this.syncing.add(accountId)
     try {
       const state = this.repos.syncState.get(accountId)
-      if (!state?.cursor) {
+      // Route to backfill for a fresh account (no cursor) OR a backfill still in progress (phase
+      // 'backfill') — the latter now carries an anchor cursor but isn't finished, so we must RESUME it
+      // (backfill reads the saved pageToken) rather than prematurely switching to incremental and
+      // leaving the older pages unfetched. Once backfill flips phase to 'incremental', we stay there.
+      if (!state?.cursor || state.phase === 'backfill') {
         await provider.connect()
         await this.backfill(accountId, provider)
       } else {
@@ -145,11 +149,21 @@ export class SyncManager {
   /** Start push watchers for all accounts; a signal triggers an incremental sync. */
   startWatching(): void {
     for (const { cfg, provider } of this.providers.all()) {
-      const unwatch = provider.watch(() => {
-        void this.syncAccount(cfg.id, provider).catch((e) => this.log.error('watch sync failed', e))
-      })
-      this.unwatchers.push(unwatch)
+      this.watchAccount(cfg.id, provider)
     }
+  }
+
+  /**
+   * Attach a live push watcher (poll + IMAP IDLE) for a SINGLE account, wiring its signal to an
+   * incremental sync. Used by startWatching() at boot AND by the runtime account-add path: an account
+   * signed in after boot isn't covered by the startup startWatching() (it didn't exist yet), so
+   * without this it would backfill once and then never be polled for new mail until the next restart.
+   */
+  watchAccount(accountId: AccountId, provider: MailProvider): void {
+    const unwatch = provider.watch(() => {
+      void this.syncAccount(accountId, provider).catch((e) => this.log.error('watch sync failed', e))
+    })
+    this.unwatchers.push(unwatch)
   }
 
   /**
@@ -164,12 +178,20 @@ export class SyncManager {
     provider: MailProvider,
     isResync = false
   ): Promise<void> {
+    // Resume a normal backfill from its last checkpoint: a mailbox too big to walk in one shot (rate
+    // limits, or an app restart) must make forward progress each cycle instead of restarting from page
+    // 1 forever — the bug that left huge mailboxes perpetually backfilling and never persisting a
+    // cursor (so incremental sync never engaged and new mail stopped flowing). A full resync always
+    // restarts from scratch because its tombstone sweep needs the COMPLETE set of surviving ids.
+    const resumed = isResync ? null : this.repos.syncState.get(accountId)
+    let pageToken: string | null = resumed?.pageToken ?? null
+    let finalCursor: ProviderCursor | null = resumed?.cursor ? asCursor(resumed.cursor) : null
+    let cursorSaved = Boolean(resumed?.cursor)
+
     this.repos.syncState.save(accountId, { phase: 'backfill' })
     this.bus.emit('sync:progress', { accountId, phase: 'backfill', done: 0, total: null })
 
-    let pageToken: string | null = null
     let done = 0
-    let finalCursor: ProviderCursor | null = null
     // Mark phase of mark-and-sweep: every provider id the server still has, captured during the resync.
     const seen = new Set<string>()
 
@@ -181,9 +203,23 @@ export class SyncManager {
       const { items, version } = this.commitBatch(accountId, page.messages.map((m) => ({ upsert: m })), false)
       done += page.messages.length
       if (items.length) this.publish({ accountId, mailboxVersion: version, items })
-      this.bus.emit('sync:progress', { accountId, phase: 'backfill', done, total: null })
       pageToken = page.nextPageToken
-      if (page.cursor) finalCursor = page.cursor
+      // Persist the delta anchor (captured at backfill START) the moment we first have it, so
+      // incremental can take over and pull new mail even before this big backfill finishes.
+      if (page.cursor && !cursorSaved) {
+        finalCursor = page.cursor
+        cursorSaved = true
+      }
+      // Checkpoint forward progress so the next cycle RESUMES here instead of re-walking from page 1.
+      // Skipped for a resync, whose tombstone sweep requires an all-or-nothing single-pass walk.
+      if (!isResync) {
+        this.repos.syncState.save(accountId, {
+          cursor: cursorSaved ? finalCursor : undefined,
+          phase: 'backfill',
+          pageToken
+        })
+      }
+      this.bus.emit('sync:progress', { accountId, phase: 'backfill', done, total: null })
     } while (pageToken)
 
     this.repos.syncState.save(accountId, {
@@ -250,7 +286,8 @@ export class SyncManager {
         : ({ upsert: ch.message! } as const)
     )
     const { items, version } = this.commitBatch(accountId, ops, true, res.cursor)
-    if (items.length) this.publish({ accountId, mailboxVersion: version, items })
+    // Mark live so the labeler prioritizes these freshly-arrived messages ahead of any backfill backlog.
+    if (items.length) this.publish({ accountId, mailboxVersion: version, items, live: true })
     this.log.info(`incremental ${accountId}: ${items.length} changes`)
   }
 

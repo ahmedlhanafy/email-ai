@@ -20,6 +20,7 @@ export function toUpsertInput(accountId: AccountId, m: NormalizedMessage): Upser
     isRead: m.isRead,
     isStarred: m.isStarred,
     folder: m.folder,
+    extraFolders: m.extraFolders,
     providerLabels: m.labels,
     attachments: m.attachments
   }

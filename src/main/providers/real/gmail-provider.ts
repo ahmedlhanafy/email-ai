@@ -25,6 +25,7 @@ import type { Logger } from '../../core/logger'
 import { htmlToText } from './html-to-text'
 import { buildMimeMessage, generateMessageId } from './mime-builder'
 import { withRetry } from '../retry'
+import { ImapIdleListener } from './imap-idle'
 
 /**
  * Real Gmail adapter (Gmail API via googleapis). Implemented but INACTIVE until OAuth credentials
@@ -40,14 +41,39 @@ const BACKFILL_PAGE_SIZE = 25
 const POLL_INTERVAL_MS = 30_000
 const USER_ID = 'me'
 
-const OAUTH_SCOPES = [
-  'https://www.googleapis.com/auth/gmail.modify',
-  'https://www.googleapis.com/auth/gmail.send',
-  'https://www.googleapis.com/auth/userinfo.email',
-  // Needed for the account's display name — Gmail's users.getProfile returns only the email address,
-  // so we read the human name from the OAuth userinfo endpoint (low-sensitivity, no verification).
-  'https://www.googleapis.com/auth/userinfo.profile'
-]
+/**
+ * Opt-in flag for IMAP IDLE instant-push. OFF by default because it requires the RESTRICTED
+ * `https://mail.google.com/` scope: requesting it forces Google's consent screen to register the
+ * scope + allowlist the user as a test user (or pass restricted-scope verification), otherwise Google
+ * BLOCKS the consent before redirecting back to the loopback — which breaks sign-in entirely. So we
+ * only request the scope (and only start the IMAP listener) when the operator has set up the console
+ * and flips GMAIL_IMAP_IDLE=1. When off, sign-in uses the original narrow scopes and the 30s REST
+ * poll delivers mail (just not sub-second).
+ *
+ * Read at CALL TIME, never at module load: loadDotEnv() runs later (in app.whenReady()), so a
+ * module-level const would always see undefined and silently disable IMAP even with the flag set.
+ */
+const imapIdleEnabled = (): boolean => process.env.GMAIL_IMAP_IDLE === '1'
+
+/**
+ * OAuth scopes requested at sign-in. The restricted mail.google.com scope is appended only when IMAP
+ * IDLE is opted in. Computed per call (not a module const) so it reflects the .env loaded at runtime.
+ */
+function oauthScopes(): string[] {
+  return [
+    'https://www.googleapis.com/auth/gmail.modify',
+    'https://www.googleapis.com/auth/gmail.send',
+    'https://www.googleapis.com/auth/userinfo.email',
+    // Needed for the account's display name — Gmail's users.getProfile returns only the email address,
+    // so we read the human name from the OAuth userinfo endpoint (low-sensitivity, no verification).
+    'https://www.googleapis.com/auth/userinfo.profile',
+    // Full-mailbox scope Gmail REQUIRES for IMAP/XOAUTH2, used only by the IMAP IDLE wake signal (no
+    // mail is fetched over IMAP). RESTRICTED scope → requested ONLY when IMAP IDLE is opted in, so it
+    // never blocks the consent flow for the default poll-only setup. signIn() uses prompt:'consent',
+    // so flipping the flag + re-signing-in picks it up.
+    ...(imapIdleEnabled() ? ['https://mail.google.com/'] : [])
+  ]
+}
 
 /** Gmail system label → well-known folder name. */
 const FOLDER_BY_LABEL: Record<string, string> = {
@@ -105,6 +131,10 @@ export class GmailProvider implements MailProvider {
   private oauth: OAuth2Client | null = null
   private gmail: gmail_v1.Gmail | null = null
   private pollTimer: ReturnType<typeof setInterval> | null = null
+  /** IMAP IDLE wake signal (optimization on top of the poll); null until watch() starts it. */
+  private imap: ImapIdleListener | null = null
+  /** Resolved real Gmail address for IMAP auth — cfg.email may be a synthetic placeholder. */
+  private imapUser: string | null = null
 
   constructor(
     private cfg: MailAccountConfig,
@@ -187,7 +217,7 @@ export class GmailProvider implements MailProvider {
       const authUrl = auth.generateAuthUrl({
         access_type: 'offline',
         prompt: 'consent',
-        scope: OAUTH_SCOPES,
+        scope: oauthScopes(),
         redirect_uri: redirectUri,
         state
       })
@@ -328,16 +358,18 @@ export class GmailProvider implements MailProvider {
       messages.push(this.normalize(full.data))
     }
 
-    // The anchor is only meaningful (and only returned) on the final page. For page 2+ we re-read
-    // the profile so the final page still carries a valid anchor; we prefer the start anchor when
-    // available (first page also happened to be the last).
+    // Emit the delta anchor as EARLY as possible. On the first page we captured the historyId BEFORE
+    // listing, so return it now — the sync engine persists it immediately and can switch to incremental
+    // even if this (possibly huge) backfill is interrupted before the final page. For a resumed walk
+    // (no start anchor in this call) we still backstop the final page with the current historyId so the
+    // cursor is never left empty.
     let cursor: ProviderCursor | null = null
-    if (nextPageToken === null) {
+    if (anchorHistoryId) {
+      cursor = this.encodeCursor({ historyId: anchorHistoryId })
+    } else if (nextPageToken === null) {
       const historyId =
-        anchorHistoryId ??
         (await this.run('getProfile', () => gmail.users.getProfile({ userId: USER_ID }))).data
-          .historyId ??
-        null
+          .historyId ?? null
       if (historyId) cursor = this.encodeCursor({ historyId })
     }
 
@@ -426,6 +458,7 @@ export class GmailProvider implements MailProvider {
 
   watch(onSignal: () => void): () => void {
     // Signal-only desktop poll. We never fetch here; the sync engine reacts by calling changesSince.
+    // This poll is the CORRECTNESS guarantee and stays at 30s regardless of IMAP.
     this.pollTimer = setInterval(() => {
       try {
         onSignal()
@@ -433,10 +466,57 @@ export class GmailProvider implements MailProvider {
         this.log.error('watch onSignal threw', e)
       }
     }, POLL_INTERVAL_MS)
+
+    // OPTIMIZATION (opt-in via GMAIL_IMAP_IDLE=1): layer IMAP IDLE push on top of the poll so new mail
+    // feels instant. On any IDLE 'exists' it calls the SAME onSignal() the poll uses → a normal
+    // changesSince() sync. Pure best-effort: if IMAP can't connect it fails-soft to the poll and never
+    // throws here. Skipped entirely when the flag is off (the default), so we never request the
+    // restricted scope that would block the consent flow.
+    if (imapIdleEnabled()) {
+      this.imap = new ImapIdleListener({
+        auth: () => this.imapAuth(),
+        onSignal,
+        log: this.log.child('imap')
+      })
+      this.imap.start()
+    }
+
     return () => {
       if (this.pollTimer) clearInterval(this.pollTimer)
       this.pollTimer = null
+      this.imap?.stop()
+      this.imap = null
     }
+  }
+
+  /**
+   * Produce credentials for the IMAP IDLE listener: the REAL Gmail address (cfg.email may be a
+   * synthetic `google-<id>@gmail.com` placeholder) plus a FRESH OAuth access token. Called on every
+   * (re)connect because access tokens expire ~1h; the OAuth2Client auto-refreshes via the stored
+   * refresh_token, and the 'tokens' listener (oauthClient) persists the refreshed token.
+   */
+  private async imapAuth(): Promise<{ user: string; accessToken: string }> {
+    // Resolve and cache the real address once. Only cache a REAL resolved address — if getProfile
+    // yields no emailAddress, fall back to the cfg.email placeholder for this call WITHOUT caching,
+    // so a later call can retry resolution rather than pinning the placeholder forever.
+    if (!this.imapUser) {
+      const gmail = await this.client()
+      const { data } = await this.run('getProfile', () =>
+        gmail.users.getProfile({ userId: USER_ID })
+      )
+      if (data.emailAddress) this.imapUser = data.emailAddress
+      else return { user: this.cfg.email, accessToken: await this.freshAccessToken() }
+    }
+    return { user: this.imapUser, accessToken: await this.freshAccessToken() }
+  }
+
+  /** Mint a fresh OAuth access token (auto-refreshed from the stored refresh_token). */
+  private async freshAccessToken(): Promise<string> {
+    const auth = this.oauthClient()
+    auth.setCredentials(this.loadStoredTokens() ?? {})
+    const { token } = await auth.getAccessToken()
+    if (!token) throw new Error('no access token')
+    return token
   }
 
   // ---------------------------------------------------------------------------
@@ -588,6 +668,8 @@ export class GmailProvider implements MailProvider {
   dispose(): void {
     if (this.pollTimer) clearInterval(this.pollTimer)
     this.pollTimer = null
+    this.imap?.stop()
+    this.imap = null
   }
 
   // ---------------------------------------------------------------------------
@@ -673,9 +755,22 @@ export class GmailProvider implements MailProvider {
       isRead: !labelIds.includes('UNREAD'),
       isStarred: labelIds.includes('STARRED'),
       folder: this.resolveFolder(labelIds),
+      extraFolders: this.extraFolders(labelIds),
       labels: this.userLabels(labelIds),
       attachments
     }
+  }
+
+  /**
+   * Secondary placements beyond the primary folder. Gmail labels are a set, not a single folder: a
+   * message you send to yourself carries BOTH SENT and INBOX, and resolveFolder collapses that to the
+   * higher-precedence 'sent'. Without surfacing the second placement the message would never appear in
+   * the inbox. So whenever INBOX is present but isn't the primary folder, add 'inbox' as an extra
+   * placement — letting storage file the message in both Sent and Inbox, matching Gmail's own UI.
+   */
+  private extraFolders(labelIds: string[]): string[] {
+    if (labelIds.includes('INBOX') && this.resolveFolder(labelIds) !== 'inbox') return ['inbox']
+    return []
   }
 
   private resolveDate(msg: gmail_v1.Schema$Message, headers: gmail_v1.Schema$MessagePartHeader[]): number {
