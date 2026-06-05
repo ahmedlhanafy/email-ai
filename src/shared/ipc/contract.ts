@@ -8,6 +8,7 @@ import type {
   Thread,
   Message,
   Label,
+  AiLabelDef,
   Draft,
   DraftMode,
   EmailAddress,
@@ -17,15 +18,13 @@ import type {
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities } from '../domain/ai'
 import type { SearchResponse } from '../domain/search'
-import type { AskResult, Citation } from '../domain/ask'
+import type { Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
 import type { SettingsView, SettingsPatch } from '../domain/settings'
 
 // Request/response channels (renderer -> main, awaited).
 export interface IpcRequestMap {
-  'app:ping': { req: { ts: number }; res: { pong: true; ts: number; version: string } }
-
   // ---- mail (Phase 2) ----
   'mail:listAccounts': { req: Record<string, never>; res: Account[] }
 
@@ -33,6 +32,12 @@ export interface IpcRequestMap {
   // 'accounts:list' is intentionally NOT defined: 'mail:listAccounts' already covers it.
   /** Interactive add: construct provider, signIn(), persist account + tokens, kick off backfill. */
   'accounts:add': { req: { provider: ProviderFamily }; res: Account }
+  /**
+   * Interactive re-sign-in for an EXISTING account: re-runs the OAuth consent (e.g. to grant a newly
+   * required scope or recover an expired token), keeping the account's id + already-synced mail and
+   * cursor. No backfill — the existing cursor drives incremental sync.
+   */
+  'accounts:reauth': { req: { accountId: AccountId }; res: Account }
   /** Dispose provider, delete account (+ cascade messages/threads/labels/sync_state), emit changeset. */
   'accounts:remove': { req: { accountId: AccountId }; res: { ok: true } }
   'mail:listThreads': {
@@ -60,7 +65,6 @@ export interface IpcRequestMap {
 
   // ---- sync (Phase 2) ----
   'sync:trigger': { req: Record<string, never>; res: { ok: true } }
-  'sync:status': { req: Record<string, never>; res: SyncStatus[] }
 
   // ---- ai (Phase 3) ----
   'ai:status': { req: Record<string, never>; res: AICapabilities }
@@ -99,9 +103,8 @@ export interface IpcRequestMap {
   }
 
   // ---- natural-language ask (Phase 5) ----
-  'ask:query': { req: { question: string; accountIds?: AccountId[] }; res: AskResult }
   /**
-   * Streaming variant of 'ask:query'. Returns a `runId` immediately; the grounded answer then streams
+   * Streaming grounded ask. Returns a `runId` immediately; the grounded answer then streams
    * as 'ask:chunk' { runId, delta } events and terminates with a single 'ask:done' { runId, ... }.
    * Citations are grounded against the retrieved set: every cited source corresponds to an in-range
    * [n] marker the answer actually emitted, mapped to a real retrieved message (dropped/hallucinated
@@ -135,6 +138,41 @@ export interface IpcRequestMap {
    */
   'ai:cancel': { req: { runId: string }; res: { ok: true } }
 
+  // ---- contacts (compose autocomplete) ----
+  /**
+   * Autocomplete recipient suggestions mined from existing mail (no contacts table): every address
+   * seen in from/to/cc across stored messages, aggregated by lowercased email with a frequency count,
+   * the most-recent `lastSeen` timestamp, and a representative display name. `query` matches the email
+   * or name (case-insensitive substring); `accountIds` scopes the search; `limit` caps the result
+   * (default 8). Ordered by frequency desc, then recency.
+   */
+  'contacts:search': {
+    req: { query: string; accountIds?: AccountId[]; limit?: number }
+    res: ContactSuggestion[]
+  }
+
+  // ---- compose assist (Phase 6) ----
+  /**
+   * AI compose assist: generate or rewrite a compose body. Returns a `runId` immediately; the result
+   * streams as 'ai:chunk' { runId, delta } events and terminates with 'ai:done' { runId, text } (the
+   * full accumulated body), exactly like 'ai:draftReply'. `kind` selects the operation (generate a new
+   * body from `instruction`, or rewrite the given `bodyText`: improve/shorten/formal/friendly/grammar).
+   * `subject`/`to` give the model light context. The model is told to output ONLY the body and never
+   * fabricate facts. Cancel via 'ai:cancel'. With no LLM it falls back (a short template for 'generate',
+   * the unchanged body for the rewrite kinds). Stale runIds must be ignored.
+   */
+  'ai:composeAssist': {
+    req: {
+      kind: ComposeAssistKind
+      instruction?: string
+      subject?: string
+      bodyText: string
+      to?: string
+      threadId?: ThreadId | null
+    }
+    res: { runId: string }
+  }
+
   // ---- catch-me-up (Phase 6) ----
   'catchup:get': { req: { accountIds?: AccountId[]; sinceHours?: number }; res: Digest }
 
@@ -154,6 +192,9 @@ export interface IpcRequestMap {
   'reminders:complete': { req: { id: string }; res: { ok: true } }
   'reminders:snooze': { req: { id: string; untilMs: number }; res: { ok: true } }
   'nudges:list': { req: Record<string, never>; res: Nudge[] }
+  /** Re-run the heartbeat detectors on demand (action-needed mail, due reminders), then return the
+   *  refreshed active set. Backs the Nudges page Refresh button — nudges:list only re-reads. */
+  'nudges:refresh': { req: Record<string, never>; res: Nudge[] }
   'nudges:dismiss': { req: { id: string }; res: { ok: true } }
 
   // ---- write-back (Phase 2/7) ----
@@ -165,6 +206,20 @@ export interface IpcRequestMap {
   'mail:removeLabel': { req: { messageId: MessageId; labelId: LabelId }; res: { ok: true } }
   /** create a custom user filter (label). */
   'labels:create': { req: { name: string; color?: string | null }; res: Label }
+
+  // ---- AI labels (dynamic classification taxonomy) ----
+  'aiLabels:list': { req: Record<string, never>; res: AiLabelDef[] }
+  'aiLabels:create': {
+    req: { name: string; description: string; color: string }
+    res: AiLabelDef
+  }
+  'aiLabels:update': {
+    req: { id: LabelId; name?: string; description?: string; color?: string; sortOrder?: number }
+    res: AiLabelDef
+  }
+  'aiLabels:delete': { req: { id: LabelId }; res: { ok: true } }
+  /** fire-and-forget; progress arrives via existing 'labels:assigned' events */
+  'aiLabels:reclassify': { req: Record<string, never>; res: { ok: true } }
 
   // ---- compose / send / drafts (Phase 2/WS3) ----
   /**
@@ -211,6 +266,42 @@ export interface IpcRequestMap {
     }
     res: Draft
   }
+  /**
+   * Open a fresh compose in a SEPARATE top-level window (used when the user prefers a detached
+   * composer over the in-app overlay). The main process creates the window, loads the renderer at the
+   * `#compose` route, and once it's loaded sends 'compose:new' with the (optional) prefill to THAT
+   * window only. Resolves once the window is created.
+   */
+  'compose:openWindow': {
+    req: {
+      to?: EmailAddress[]
+      cc?: EmailAddress[]
+      bcc?: EmailAddress[]
+      subject?: string
+      bodyText?: string
+    }
+    res: { ok: true }
+  }
+  /**
+   * Pop an in-progress inline compose OUT into a new detached top-level window. The main process
+   * creates the window and, once loaded, sends 'compose:hydrate' with the full handoff state to THAT
+   * window only. The originating (inline) window clears its compose afterward; the autosaved draft
+   * persists and `draftId` travels in the state so editing continues on the same draft.
+   */
+  'compose:popOut': { req: { state: ComposeHandoff }; res: { ok: true } }
+  /**
+   * Pop a detached compose window's in-progress draft back IN to the main window inline. The main
+   * process focuses/restores the main window and sends 'compose:hydrate' with the full handoff state
+   * to it; the detached window closes after handing the draft back.
+   */
+  'compose:popIn': { req: { state: ComposeHandoff }; res: { ok: true } }
+  /**
+   * Sent by a detached compose window once its renderer has mounted and registered its
+   * 'compose:new'/'compose:hydrate' listeners. The main process buffers that window's pending
+   * prefill/hydrate payload at creation and flushes it only on this signal — closing the race where
+   * 'did-finish-load' (DOM load) can fire before React mounts and a pushed payload would be lost.
+   */
+  'compose:ready': { req: Record<string, never>; res: { ok: true } }
   'mail:listDrafts': { req: { accountIds?: AccountId[] }; res: Draft[] }
   'mail:getDraft': { req: { id: string }; res: Draft }
   /** Delete a draft locally and, if it was synced, from the provider. */
@@ -283,8 +374,6 @@ export interface IpcRequestMap {
    * Returns the refreshed view.
    */
   'settings:set': { req: { patch: SettingsPatch }; res: SettingsView }
-  /** Read a per-account signature (null when unset / account unknown). */
-  'settings:getSignature': { req: { accountId: AccountId }; res: { signature: string | null } }
   /** Set (or clear, with null) a per-account signature. */
   'settings:setSignature': {
     req: { accountId: AccountId; signature: string | null }
@@ -302,7 +391,48 @@ export interface IpcRequestMap {
     req: Record<string, never>
     res: { ok: boolean; reason?: 'unsupported' | 'disabled' | 'error' }
   }
+
+  // ---- dev status menu (dev-only) ----
+  /** Pull the current background-process snapshot for the dev status menu. Empty snapshot in prod. */
+  'dev:getStatus': { req: Record<string, never>; res: DevStatusSnapshot }
 }
+
+/** One background/async process surfaced in the dev status menu. */
+export interface DevProcess {
+  id: 'sync' | 'embeddings' | 'labeling' | 'model' | 'outbox'
+  label: string /* human label, e.g. 'Mail sync', 'Embeddings', 'Labeling', 'AI model', 'Outbox' */
+  state: 'idle' | 'running' | 'error' | 'done'
+  detail: string /* one-line human detail, e.g. 'Backfill 1200 / 4000' or 'Indexed 320, 18 pending' */
+  /** 0..1 fraction when known (drives a progress bar); omit when unknown */
+  progress?: number
+  /** cumulative counter when relevant (e.g. labels assigned this session) */
+  count?: number
+  /** epoch millis of last update (current wall-clock time) */
+  updatedAt: number
+}
+
+/** Full snapshot pushed to the renderer dev menu. */
+export interface DevStatusSnapshot {
+  /** stable order: sync, embeddings, labeling, model, outbox */
+  processes: DevProcess[]
+  /** drives the title-bar icon color */
+  overall: 'idle' | 'running' | 'error'
+}
+
+/**
+ * A recipient autocomplete suggestion mined from existing mail (no contacts table). `frequency` is how
+ * many stored messages referenced this address (from/to/cc); `lastSeen` is the most-recent such message
+ * date (epoch ms). `name` is a representative display name (may be absent if every occurrence was bare).
+ */
+export interface ContactSuggestion {
+  email: string
+  name?: string
+  frequency: number
+  lastSeen: number
+}
+
+/** The compose-assist operations. 'generate' writes a new body from an instruction; the rest rewrite. */
+export type ComposeAssistKind = 'generate' | 'improve' | 'shorten' | 'formal' | 'friendly' | 'grammar'
 
 /** Attachment payload the renderer sends with a compose/send request (base64 bytes inline). */
 export interface ComposeAttachment {
@@ -310,6 +440,28 @@ export interface ComposeAttachment {
   mimeType: string
   /** base64-encoded bytes */
   data: string
+}
+
+/**
+ * A full, serializable snapshot of an in-progress compose, handed between windows for pop-out/pop-in.
+ * Structurally identical to the renderer's ComposeState; carried by 'compose:popOut'/'compose:popIn'
+ * and delivered to the receiving window via 'compose:hydrate'. `draftId` travels with it so the same
+ * autosaved draft keeps being edited across the handoff.
+ */
+export interface ComposeHandoff {
+  draftId: string | null
+  accountId: AccountId
+  mode: 'new' | 'reply' | 'forward'
+  threadId: ThreadId | null
+  inReplyToMessageId: MessageId | null
+  to: string
+  cc: string
+  bcc: string
+  showCcBcc: boolean
+  subject: string
+  bodyText: string
+  bodyHtml: string
+  attachments: ComposeAttachment[]
 }
 
 // Event channels (main -> renderer, fire-and-forget broadcast).
@@ -357,6 +509,12 @@ export interface IpcEventMap {
     subject?: string
     bodyText?: string
   }
+  /**
+   * Restore a full in-progress compose in a specific window (pop-out/pop-in). Sent targeted (NOT
+   * broadcast) to the intended window only: the freshly-created detached window for a pop-out, or the
+   * focused main window for a pop-in. The renderer hydrates its compose state directly from `state`.
+   */
+  'compose:hydrate': { state: ComposeHandoff }
   /** Open the settings panel. Emitted by the application menu "Settings…" item (Cmd+,). */
   'app:openSettings': Record<string, never>
   /** Focus the search input. Emitted by the application menu "Search" item (Cmd+F). */
@@ -394,10 +552,12 @@ export interface IpcEventMap {
     /** aggregate percent 0..100 (best-effort; omitted until known) */
     pct?: number
   }
+  /**
+   * Dev-only: a throttled live snapshot of what AI/background work is happening (mail sync,
+   * embeddings, labeling, AI model, outbox), aggregated from the in-process EventBus and pushed at
+   * most ~4×/sec. Emitted only in unpackaged/dev builds; the renderer's dev status menu reads it.
+   */
+  'dev:status': DevStatusSnapshot
 }
 
 export type IpcChannel = keyof IpcRequestMap
-export type IpcEvent = keyof IpcEventMap
-
-export type IpcRequest<C extends IpcChannel> = IpcRequestMap[C]['req']
-export type IpcResponse<C extends IpcChannel> = IpcRequestMap[C]['res']

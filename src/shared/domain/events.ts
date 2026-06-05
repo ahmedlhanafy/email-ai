@@ -14,6 +14,12 @@ export interface ChangeSet {
   accountId: AccountId
   mailboxVersion: number
   items: ChangeSetItem[]
+  /**
+   * True for incremental (real-time) batches; absent/false for bulk backfill pages. Lets the labeler
+   * prioritize freshly-arrived mail over a large startup backlog instead of starving it at the tail
+   * of one shared queue.
+   */
+  live?: boolean
 }
 
 export interface SyncProgress {

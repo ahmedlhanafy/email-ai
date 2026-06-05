@@ -65,6 +65,10 @@ export interface Label {
   kind: LabelKind
   color: string | null
   wellKnown: WellKnown | null
+  /** Free-text classification hint for AI categories; null for non-AI labels. */
+  description: string | null
+  /** Display/ordering rank within its group (lower = earlier). */
+  sortOrder: number
 }
 
 export interface MessageLabel {
@@ -157,9 +161,22 @@ export const AI_LABELS = [
   'Social'
 ] as const
 
-export type AiLabelName = (typeof AI_LABELS)[number]
+/**
+ * AI labels are now a DYNAMIC, user-editable taxonomy, so a category name is just a string.
+ * (The AI_LABELS tuple + AI_LABEL_COLORS record below are kept verbatim for heuristics.ts's
+ * offline fallback to the 7 built-ins.)
+ */
+export type AiLabelName = string
 
-export const AI_LABEL_COLORS: Record<AiLabelName, string> = {
+/**
+ * The fixed catch-all category. Always present, seeded last, and protected from deletion: every
+ * message the classifier can't place into a more specific category lands here, so the taxonomy is
+ * never left without a valid target. Referenced by name (case-insensitive) wherever the labeler or
+ * repo needs to resolve the fallback.
+ */
+export const OTHER_AI_LABEL_NAME = 'Other'
+
+export const AI_LABEL_COLORS: Record<(typeof AI_LABELS)[number], string> = {
   'Action needed': '#e5484d',
   'Awaiting reply': '#f5a623',
   FYI: '#6e7681',
@@ -168,3 +185,72 @@ export const AI_LABEL_COLORS: Record<AiLabelName, string> = {
   Meeting: '#4a9eff',
   Social: '#db61a2'
 }
+
+/** A user-editable AI classification label, backed by a labels row (kind='category'). */
+export interface AiLabelDef {
+  id: LabelId
+  name: string
+  description: string
+  color: string
+  sortOrder: number
+  builtin: boolean
+}
+
+/**
+ * The 7 built-in AI categories, in seed order, each with the description the LLM uses to classify.
+ * Colors derive from AI_LABEL_COLORS.
+ */
+export const DEFAULT_AI_LABELS: ReadonlyArray<{
+  name: string
+  color: string
+  description: string
+}> = [
+  {
+    name: 'Action needed',
+    color: AI_LABEL_COLORS['Action needed'],
+    description:
+      'Recipient must do, decide, approve, or reply. Requests, approvals, decisions, deadlines the recipient owns. e.g. approve the Q3 budget by Friday.'
+  },
+  {
+    name: 'Awaiting reply',
+    color: AI_LABEL_COLORS['Awaiting reply'],
+    description:
+      'Recipient already acted and now waits on the other party. e.g. pending your sign-off, we are waiting to hear back.'
+  },
+  {
+    name: 'Meeting',
+    color: AI_LABEL_COLORS.Meeting,
+    description:
+      'Calendar invite, sync, standup, or reschedule. Tag as Meeting even if it has action items. e.g. 1:1 Friday 3pm.'
+  },
+  {
+    name: 'Receipt',
+    color: AI_LABEL_COLORS.Receipt,
+    description:
+      'Transactional or automated: order, invoice, payment, password reset. e.g. Order #123 shipped.'
+  },
+  {
+    name: 'Newsletter',
+    color: AI_LABEL_COLORS.Newsletter,
+    description:
+      'Bulk digest or marketing email; an unsubscribe link is usually present. e.g. weekly digest.'
+  },
+  {
+    name: 'Social',
+    color: AI_LABEL_COLORS.Social,
+    description:
+      'Casual, personal, or social-network notification. e.g. grab coffee?, a LinkedIn notification.'
+  },
+  {
+    name: 'FYI',
+    color: AI_LABEL_COLORS.FYI,
+    description: 'Informational only, fits no other category, no action required.'
+  },
+  {
+    // Fixed catch-all (see OTHER_AI_LABEL_NAME): the explicit target when nothing else fits directly.
+    // Seeded last so it sorts to the end of the taxonomy.
+    name: OTHER_AI_LABEL_NAME,
+    color: '#8b949e',
+    description: 'None of the other categories fit directly. The catch-all fallback.'
+  }
+]

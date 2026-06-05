@@ -33,6 +33,8 @@ export interface SettingsView {
   quietHours: QuietHours
   notificationsEnabled: boolean
   theme: ThemePreference
+  /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
+  composeInNewWindow: boolean
 }
 
 /**
