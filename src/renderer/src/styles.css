@@ -755,19 +755,38 @@
 
   /* ---- HTML email (sandboxed iframe) ---- */
   .d-html{ max-width:660px; }
-  /* The email renders on a fixed light surface in BOTH themes (sender markup isn't safely
-     invertible) — so the white surface is intentional and theme-independent; do NOT bind to
-     --paper. The frame around it is a theme-aware card (hairline ring via --line, which flips
-     light/dark) so the page reads as a distinct block in either mode. Height is driven by the
-     iframe's reported content height, so overflow:hidden never clips. */
+  /* In LIGHT mode the email renders on a fixed white surface (sender markup isn't safely invertible);
+     do NOT bind to --paper. In DARK mode the iframe force-inverts to a dark page, so the frame must
+     read as a dark slab (#161618, matching the iframe html bg) rather than a bright white card. The
+     frame is a theme-aware card (hairline ring via --line, which flips light/dark) so the page reads
+     as a distinct block in either mode. Height is driven by the iframe's reported content height, so
+     overflow:hidden never clips. */
   .d-html-frame{
     width:100%; max-width:660px; border:none; background:#ffffff;
     display:block; overflow:hidden; border-radius:10px;
     box-shadow:0 0 0 1px var(--line), 0 1px 3px rgba(0,0,0,.05);
   }
   :root[data-theme="dark"] .d-html-frame{
+    background:#161618; /* matches iframe html bg (--paper) — frame + content read as one dark page */
     box-shadow:0 0 0 1px var(--line), 0 2px 16px rgba(0,0,0,.4);
   }
+
+  /* Gmail-style '•••' toggle revealing the collapsed quoted reply-chain. The iframe is script-free,
+     so the control lives in the React parent; a quiet pill in the editorial vocabulary (matches
+     .d-att / .d-reply). Tokens flip light/dark automatically — no dark override needed. */
+  /* button.d-quote-toggle (not bare .d-quote-toggle) so it outweighs the later .btn-reset rule, which
+     would otherwise strip the pill's background/border/padding via source-order tie-break. */
+  button.d-quote-toggle{
+    display:block; margin-top:10px;
+    font-family:var(--sans); font-size:13px; line-height:1; letter-spacing:.12em;
+    color:var(--gray-1); background:var(--sunken);
+    border:1px solid var(--line); border-radius:9px; padding:3px 12px;
+    cursor:pointer; -webkit-app-region:no-drag;
+    transition:border-color .15s ease, color .15s ease;
+  }
+  button.d-quote-toggle:hover{ color:var(--ink); border-color:var(--gray-3); }
+  /* In the plain-text path the toggle sits inside a pre-wrap block; give it room above. */
+  .d-body-text .d-quote-toggle{ margin-top:14px; }
   .d-label-select{ font-family:var(--sans); font-size:12px; color:var(--gray-1); }
 
   /* ---- Attachments ---- */

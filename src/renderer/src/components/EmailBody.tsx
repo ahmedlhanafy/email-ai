@@ -1,5 +1,24 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { sanitizeEmailHtml } from './emailHtml'
+import { splitHtmlQuote, splitTextQuote } from './quotedBody'
+
+/**
+ * Reactively tracks the app theme. EmailBody renders into an <iframe srcdoc> (not via CSS vars), so
+ * it can't pick up `:root[data-theme="dark"]` from the host stylesheet — it must read the attribute
+ * and rebuild srcDoc when it flips. A MutationObserver on <html data-theme> drives that.
+ */
+function useIsDark(): boolean {
+  const read = (): boolean => document.documentElement.dataset.theme === 'dark'
+  const [isDark, setIsDark] = useState(read)
+  useEffect(() => {
+    const root = document.documentElement
+    const obs = new MutationObserver(() => setIsDark(read()))
+    obs.observe(root, { attributes: true, attributeFilter: ['data-theme'] })
+    setIsDark(read())
+    return () => obs.disconnect()
+  }, [])
+  return isDark
+}
 
 interface EmailBodyProps {
   /** Sanitized-then-rendered HTML body, when present. */
@@ -14,7 +33,7 @@ interface EmailBodyProps {
  * blocks it, and DOMPurify strips it for defense-in-depth). Same-origin is granted only so the host
  * can read the document to size the frame — with scripts disabled the email can't exploit that.
  */
-function buildSrcDoc(innerHtml: string): string {
+function buildSrcDoc(innerHtml: string, isDark: boolean): string {
   return `<!doctype html><html><head><meta charset="utf-8" />
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data: cid: blob: https:; style-src 'unsafe-inline'; font-src data:" />
 <base target="_blank" />
@@ -32,7 +51,19 @@ function buildSrcDoc(innerHtml: string): string {
   img,video{ max-width:100%; height:auto; }
   table{ max-width:100%; }
   a{ color:#1a1a1a; }
-</style></head><body>${innerHtml}</body></html>`
+</style>${
+    isDark
+      ? `<style>
+  /* FORCE DARK: user explicitly chose force-dark email bodies. Invert the whole document with a root
+     filter, then counter-invert real media so photos/logos/branding stay ~correct. The root filter
+     inverts the element's OWN painted background, so we feed the PRE-invert value #e9e9e7 — it lands
+     on our dark --paper (#161618) after the flip; base text (#1a1a1a) inverts to light. Branded mail
+     may look slightly off — accepted tradeoff. Pure CSS (no scripts in the frame). */
+  html{ background:#e9e9e7; filter:invert(1) hue-rotate(180deg); }
+  img,video,picture,[style*="background-image"],[background]{ filter:invert(1) hue-rotate(180deg); }
+</style>`
+      : ''
+  }</head><body>${innerHtml}</body></html>`
 }
 
 /**
@@ -46,14 +77,24 @@ function buildSrcDoc(innerHtml: string): string {
 export function EmailBody({ bodyHtml, bodyText }: EmailBodyProps): JSX.Element {
   const [height, setHeight] = useState(40)
   const iframeRef = useRef<HTMLIFrameElement | null>(null)
+  // Collapsed by default; one expander shared by whichever path renders (HTML or plain text).
+  const [expanded, setExpanded] = useState(false)
+  const isDark = useIsDark()
 
-  // Remote images always load — they're sanitized and confined to the sandboxed iframe.
-  const sanitized = useMemo(() => {
+  // Remote images always load — they're sanitized and confined to the sandboxed iframe. The split
+  // runs on the SANITIZED fragment so detection sees the same markup the iframe will render.
+  const parts = useMemo(() => {
     if (bodyHtml == null || bodyHtml.trim() === '') return null
-    return sanitizeEmailHtml(bodyHtml, true)
+    const s = sanitizeEmailHtml(bodyHtml, true)
+    return splitHtmlQuote(s.html)
   }, [bodyHtml])
+  const textParts = useMemo(() => splitTextQuote(bodyText), [bodyText])
 
-  const srcDoc = useMemo(() => (sanitized ? buildSrcDoc(sanitized.html) : null), [sanitized])
+  const srcDoc = useMemo(() => {
+    if (!parts) return null
+    const inner = parts.quoted && expanded ? parts.main + parts.quoted : parts.main
+    return buildSrcDoc(inner, isDark)
+  }, [parts, expanded, isDark])
 
   // Auto-size to content. Because the frame is same-origin (without allow-scripts) we can read its
   // document directly: measure on load, then observe the body so late reflow — web fonts, or images
@@ -94,7 +135,7 @@ export function EmailBody({ bodyHtml, bodyText }: EmailBodyProps): JSX.Element {
     }
   }, [srcDoc])
 
-  if (srcDoc != null && sanitized != null) {
+  if (srcDoc != null && parts != null) {
     return (
       <div className="d-html">
         <iframe
@@ -105,10 +146,36 @@ export function EmailBody({ bodyHtml, bodyText }: EmailBodyProps): JSX.Element {
           srcDoc={srcDoc}
           style={{ height }}
         />
+        {parts.quoted ? (
+          <button
+            type="button"
+            className="btn-reset d-quote-toggle"
+            aria-expanded={expanded}
+            title={expanded ? 'Hide quoted text' : 'Show quoted text'}
+            onClick={() => setExpanded((v) => !v)}
+          >
+            •••
+          </button>
+        ) : null}
       </div>
     )
   }
 
   // Plain-text fallback: preserve whitespace/newlines.
-  return <div className="d-body d-body-text">{bodyText}</div>
+  return (
+    <div className="d-body d-body-text">
+      {textParts.quoted ? (expanded ? bodyText : textParts.main) : bodyText}
+      {textParts.quoted ? (
+        <button
+          type="button"
+          className="btn-reset d-quote-toggle"
+          aria-expanded={expanded}
+          title={expanded ? 'Hide quoted text' : 'Show quoted text'}
+          onClick={() => setExpanded((v) => !v)}
+        >
+          •••
+        </button>
+      ) : null}
+    </div>
+  )
 }
