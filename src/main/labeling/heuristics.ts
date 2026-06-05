@@ -51,6 +51,6 @@ export function heuristicLabel(m: Message): LabelGuess {
     return { label: 'FYI', confidence: 0.55 }
   }
   // friendly note from a person → Social, else FYI
-  if (fromName && !from.includes('no-reply')) return { label: 'FYI', confidence: 0.5 }
+  if (fromName && !from.includes('no-reply')) return { label: 'Social', confidence: 0.5 }
   return { label: 'FYI', confidence: 0.5 }
 }
