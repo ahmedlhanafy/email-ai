@@ -60,7 +60,6 @@ export function SidebarDrawer(): JSX.Element {
   const createFilter = useStore((s) => s.createFilter)
   const setNudges = useStore((s) => s.setNudges)
   const setSettings = useStore((s) => s.setSettings)
-  const openCompose = useStore((s) => s.openCompose)
 
   const account = accounts[0]
   // Strip provider/mock suffix like "Ahmed (Gmail · mock)" → "Ahmed" for a clean header.
@@ -78,7 +77,13 @@ export function SidebarDrawer(): JSX.Element {
         !WELL_KNOWN_ALIASES.has(l.name.trim().toLowerCase())
     )
   )
-  const aiLabels = dedupeByName(labels.filter((l) => l.kind === 'system' || l.kind === 'user'))
+  // AI Labels group reflects the dynamic AI taxonomy (kind='category') ordered by sortOrder, plus any
+  // user-defined filter labels. Category labels carry their own color (rendered as the row dot).
+  const aiLabels = dedupeByName(
+    labels
+      .filter((l) => l.kind === 'category' || l.kind === 'user')
+      .sort((a, b) => a.sortOrder - b.sortOrder)
+  )
 
   const countFor = (name: string): number =>
     threads.filter((t) => t.labels.some((l) => l.name === name)).length
@@ -99,11 +104,8 @@ export function SidebarDrawer(): JSX.Element {
       <aside className={'sidebar' + (sidebarOpen ? ' open' : '')}>
         <div className="sb-acct">
           <div className="now">
-            <div>
-              <div className="nm">{accountName}</div>
-              <div className="em">{account?.email ?? ''}</div>
-            </div>
-            <div className="chev">▾</div>
+            <div className="nm">{accountName}</div>
+            <div className="em">{account?.email ?? ''}</div>
           </div>
         </div>
 
@@ -168,7 +170,16 @@ export function SidebarDrawer(): JSX.Element {
                     key={l.id}
                     onClick={() => pickLabel(l.name)}
                   >
-                    <span>{l.name}</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8 }}>
+                      {l.color ? (
+                        <span
+                          aria-hidden="true"
+                          className="sb-dot"
+                          style={{ background: l.color }}
+                        />
+                      ) : null}
+                      {l.name}
+                    </span>
                     {ct > 0 ? <span className="ct">{ct}</span> : null}
                   </button>
                 )
@@ -188,16 +199,6 @@ export function SidebarDrawer(): JSX.Element {
         </nav>
 
         <div className="sb-foot">
-          <button
-            type="button"
-            className="btn-reset sb-item"
-            onClick={() => {
-              openCompose('new')
-              setSidebar(false)
-            }}
-          >
-            <span>Compose</span>
-          </button>
           <button type="button" className="btn-reset sb-item" onClick={() => setNudges(true)}>
             <span>Nudges</span>
             {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}

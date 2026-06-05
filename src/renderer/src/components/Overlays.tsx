@@ -1,7 +1,9 @@
 import { useEffect, useState } from 'react'
 import { useStore } from '../store'
 import { ModalCard } from './ModalCard'
-import type { ProviderFamily } from '@shared/domain/model'
+import { SNOOZE_PRESETS, fmtWhen } from './snooze'
+import type { ProviderFamily, AiLabelDef } from '@shared/domain/model'
+import { OTHER_AI_LABEL_NAME } from '@shared/domain/model'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId, AccountId } from '@shared/domain/ids'
 import type { ChatProvider } from '@shared/domain/ai'
@@ -24,23 +26,58 @@ const addBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 }
 
-export function SettingsOverlay(): JSX.Element | null {
-  const settingsOpen = useStore((s) => s.settingsOpen)
+type SettingsTab = 'accounts' | 'appearance' | 'notifications' | 'ai' | 'labels' | 'general'
+
+const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
+  { id: 'accounts', label: 'Accounts' },
+  { id: 'appearance', label: 'Appearance' },
+  { id: 'notifications', label: 'Notifications' },
+  { id: 'ai', label: 'AI · chat' },
+  { id: 'labels', label: 'AI labels' },
+  { id: 'general', label: 'General' }
+]
+
+export function SettingsPage(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const settings = useStore((s) => s.settings)
-
-  if (!settingsOpen) return null
+  const [tab, setTab] = useState<SettingsTab>('accounts')
 
   return (
-    <ModalCard title="Settings" onClose={() => setSettings(false)} width={520}>
-      <div style={{ fontSize: 13.5, color: 'var(--ink-2)', lineHeight: 1.6 }}>
-        <AccountsSection />
-        <AppearanceSection settings={settings} />
-        <NotificationsSection settings={settings} />
-        <AiSettingsSection />
-        <GeneralSection settings={settings} />
+    <div className="page">
+      <div className="page-inner page-inner--settings">
+        <div className="page-head">
+          <button type="button" className="btn-reset page-back" onClick={() => setSettings(false)}>
+            ← Back
+          </button>
+          <div className="crumb">Preferences</div>
+          <h1>Settings</h1>
+          <p className="lede">Accounts, appearance, notifications, and the AI behind your mail.</p>
+        </div>
+        <div className="set-layout">
+          <nav className="set-nav" aria-label="Settings sections">
+            {SETTINGS_TABS.map((t) => (
+              <button
+                key={t.id}
+                type="button"
+                className={tab === t.id ? 'on' : ''}
+                aria-current={tab === t.id ? 'page' : undefined}
+                onClick={() => setTab(t.id)}
+              >
+                {t.label}
+              </button>
+            ))}
+          </nav>
+          <div className="set-content">
+            {tab === 'accounts' ? <AccountsSection /> : null}
+            {tab === 'appearance' ? <AppearanceSection settings={settings} /> : null}
+            {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
+            {tab === 'ai' ? <AiSettingsSection /> : null}
+            {tab === 'labels' ? <AiLabelsSection /> : null}
+            {tab === 'general' ? <GeneralSection settings={settings} /> : null}
+          </div>
+        </div>
       </div>
-    </ModalCard>
+    </div>
   )
 }
 
@@ -50,6 +87,7 @@ function AccountsSection(): JSX.Element {
   const addingAccount = useStore((s) => s.addingAccount)
   const accountError = useStore((s) => s.accountError)
   const addAccount = useStore((s) => s.addAccount)
+  const reconnectAccount = useStore((s) => s.reconnectAccount)
   const removeAccount = useStore((s) => s.removeAccount)
 
   const busy = addingAccount !== null
@@ -58,7 +96,10 @@ function AccountsSection(): JSX.Element {
     <section className="set-section">
       <div className="set-h">Accounts</div>
       {accounts.map((a) => (
-        <SignatureField key={a.id} accountId={a.id} displayName={a.displayName} email={a.email} signature={a.signature} busy={busy} onRemove={() => {
+        <SignatureField key={a.id} accountId={a.id} displayName={a.displayName} email={a.email} signature={a.signature} busy={busy} onReconnect={() => {
+          if (busy) return
+          void reconnectAccount(a.id)
+        }} onRemove={() => {
           if (busy) return
           if (window.confirm(`Remove ${a.email}? Its mail will be deleted from this device.`))
             void removeAccount(a.id)
@@ -95,6 +136,7 @@ function SignatureField({
   email,
   signature,
   busy,
+  onReconnect,
   onRemove
 }: {
   accountId: AccountId
@@ -102,6 +144,7 @@ function SignatureField({
   email: string
   signature: string | null
   busy: boolean
+  onReconnect: () => void
   onRemove: () => void
 }): JSX.Element {
   const setSignature = useStore((s) => s.setSignature)
@@ -120,16 +163,29 @@ function SignatureField({
         <span>
           <b>{displayName}</b> · {email}
         </span>
-        <button
-          type="button"
-          className="btn-reset"
-          disabled={busy}
-          aria-label={`Remove account ${email}`}
-          style={{ fontSize: 12, color: busy ? 'var(--gray-2)' : 'var(--gray-1)' }}
-          onClick={onRemove}
-        >
-          Remove
-        </button>
+        <span style={{ display: 'flex', gap: 12 }}>
+          <button
+            type="button"
+            className="btn-reset"
+            disabled={busy}
+            aria-label={`Reconnect account ${email}`}
+            title="Re-sign-in (e.g. to grant new permissions) without losing synced mail"
+            style={{ fontSize: 12, color: busy ? 'var(--gray-2)' : 'var(--gray-1)' }}
+            onClick={onReconnect}
+          >
+            Reconnect
+          </button>
+          <button
+            type="button"
+            className="btn-reset"
+            disabled={busy}
+            aria-label={`Remove account ${email}`}
+            style={{ fontSize: 12, color: busy ? 'var(--gray-2)' : 'var(--gray-1)' }}
+            onClick={onRemove}
+          >
+            Remove
+          </button>
+        </span>
       </div>
       <div className="set-field" style={{ marginTop: 8, marginBottom: 0 }}>
         <label className="set-label" htmlFor={`sig-${accountId}`}>
@@ -189,7 +245,7 @@ function AppearanceSection({ settings }: { settings: SettingsView | null }): JSX
   return (
     <section className="set-section">
       <div className="set-h">Appearance</div>
-      <div className="set-field" style={{ marginBottom: 0 }}>
+      <div className="set-field">
         <label className="set-label" id="theme-label">
           Theme
         </label>
@@ -206,6 +262,16 @@ function AppearanceSection({ settings }: { settings: SettingsView | null }): JSX
             </button>
           ))}
         </div>
+      </div>
+      <div className="set-field" style={{ marginBottom: 0 }}>
+        <label className="set-check">
+          <input
+            type="checkbox"
+            checked={settings?.composeInNewWindow ?? false}
+            onChange={(e) => void saveSettings({ composeInNewWindow: e.target.checked })}
+          />
+          Open new messages in a separate window
+        </label>
       </div>
     </section>
   )
@@ -615,6 +681,184 @@ function AiSettingsSection(): JSX.Element {
   )
 }
 
+/** A neutral default for a freshly-added AI label (sensible name/description/color). */
+const NEW_AI_LABEL = {
+  name: 'New label',
+  description: 'Describe the kind of mail this label should catch.',
+  color: '#6e7681' // Default swatch color; users can customize per-label
+}
+
+/**
+ * AI Labels section of Settings: the user-editable classification taxonomy. Each row is a color
+ * swatch + name + description + Delete; the model reads the descriptions to sort incoming mail.
+ * Edits persist on blur (mirroring the Ollama on-blur pattern). "Re-label inbox" re-runs the model
+ * over existing mail on demand; ordinary edits already apply to new mail automatically.
+ */
+function AiLabelsSection(): JSX.Element {
+  const aiLabels = useStore((s) => s.aiLabels)
+  const createAiLabel = useStore((s) => s.createAiLabel)
+  const reclassifyMail = useStore((s) => s.reclassifyMail)
+  const pushToast = useStore((s) => s.pushToast)
+  const [busy, setBusy] = useState(false)
+  const [reclassifying, setReclassifying] = useState(false)
+
+  const onAdd = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      // createAiLabel throws on a duplicate name (NULL account_id defeats the table UNIQUE guard).
+      await createAiLabel(NEW_AI_LABEL)
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onReclassify = (): void => {
+    if (
+      reclassifying ||
+      !window.confirm(
+        'Re-label your inbox now? This re-runs the AI over existing mail using the current labels. Your manual labels are left untouched.'
+      )
+    )
+      return
+    void reclassifyMail()
+    // Reclassify is fire-and-forget (progress streams via labels:assigned). Briefly lock the button
+    // so a double-click can't enqueue the whole mailbox twice.
+    setReclassifying(true)
+    setTimeout(() => setReclassifying(false), 4000)
+  }
+
+  return (
+    <section className="set-section">
+      <div className="set-h">AI Labels</div>
+      <p className="set-hint" style={{ marginTop: 0, marginBottom: 14 }}>
+        These descriptions tell the AI how to sort your mail — each message gets the single best match.
+        Changes apply to new mail automatically; use “Re-label inbox” to re-sort existing mail.
+      </p>
+
+      <div className="ai-labels">
+        {aiLabels.map((l) => (
+          <AiLabelRow key={l.id} label={l} />
+        ))}
+      </div>
+
+      <div style={{ display: 'flex', gap: 8, marginTop: 14 }}>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void onAdd()}
+          style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
+        >
+          {busy ? 'Adding…' : '+ Add label'}
+        </button>
+        <button
+          type="button"
+          disabled={reclassifying}
+          onClick={onReclassify}
+          style={{ ...addBtnStyle, opacity: reclassifying ? 0.55 : 1, cursor: reclassifying ? 'default' : 'pointer' }}
+        >
+          {reclassifying ? 'Re-labeling…' : 'Re-label inbox'}
+        </button>
+      </div>
+    </section>
+  )
+}
+
+/**
+ * One editable AI-label row: color swatch + name input + description textarea + Delete. Edits are
+ * held in local draft state and persisted on blur (only when actually changed), so we don't write
+ * on every keystroke. Re-seeds when the upstream def changes (e.g. after a refresh).
+ */
+function AiLabelRow({ label }: { label: AiLabelDef }): JSX.Element {
+  const updateAiLabel = useStore((s) => s.updateAiLabel)
+  const deleteAiLabel = useStore((s) => s.deleteAiLabel)
+  const pushToast = useStore((s) => s.pushToast)
+  const [name, setName] = useState(label.name)
+  const [description, setDescription] = useState(label.description)
+  const [color, setColor] = useState(label.color)
+  // The fixed "Other" catch-all can be recolored but never renamed or deleted (it's the classifier's
+  // guaranteed fallback target).
+  const isFixed = label.name.toLowerCase() === OTHER_AI_LABEL_NAME.toLowerCase()
+
+  useEffect(() => {
+    setName(label.name)
+    setDescription(label.description)
+    setColor(label.color)
+  }, [label.name, label.description, label.color])
+
+  const onDelete = (): void => {
+    if (window.confirm(`Delete the “${label.name}” label? Mail tagged with it will lose this label.`))
+      void deleteAiLabel(label.id)
+  }
+
+  return (
+    <div className="ai-label-row">
+      <input
+        type="color"
+        aria-label={`Color for ${label.name}`}
+        className="ai-label-swatch"
+        value={color}
+        onChange={(e) => setColor(e.target.value)}
+        onBlur={() => {
+          if (color !== label.color) void updateAiLabel(label.id, { color })
+        }}
+      />
+      <div className="ai-label-main">
+        <input
+          type="text"
+          aria-label="Label name"
+          value={name}
+          placeholder="Label name"
+          readOnly={isFixed}
+          onChange={(e) => setName(e.target.value)}
+          onBlur={() => {
+            if (isFixed) return
+            const trimmed = name.trim()
+            if (trimmed && trimmed !== label.name) {
+              // Revert + surface the error if the rename is rejected (e.g. a duplicate name).
+              updateAiLabel(label.id, { name: trimmed }).catch((e) => {
+                setName(label.name)
+                pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+              })
+            } else setName(label.name)
+          }}
+          style={{ ...aiInputStyle, fontWeight: 600 }}
+        />
+        <textarea
+          aria-label={`Description for ${label.name}`}
+          value={description}
+          placeholder="What kind of mail should this catch?"
+          onChange={(e) => setDescription(e.target.value)}
+          onBlur={() => {
+            if (description !== label.description) void updateAiLabel(label.id, { description })
+          }}
+          className="set-textarea"
+          style={{ marginTop: 6, minHeight: 56 }}
+        />
+      </div>
+      {isFixed ? (
+        <span
+          title="The Other category is fixed and can't be deleted"
+          style={{ fontSize: 12, color: 'var(--gray-1)', alignSelf: 'flex-start', opacity: 0.6 }}
+        >
+          Fixed
+        </span>
+      ) : (
+        <button
+          type="button"
+          className="btn-reset"
+          aria-label={`Delete ${label.name} label`}
+          style={{ fontSize: 12, color: 'var(--gray-1)', alignSelf: 'flex-start' }}
+          onClick={onDelete}
+        >
+          Delete
+        </button>
+      )}
+    </div>
+  )
+}
+
 const SHORTCUTS: Array<{ keys: string; label: string }> = [
   { keys: 'j / k', label: 'Move selection down / up' },
   { keys: '↵ / o', label: 'Open conversation' },
@@ -670,23 +914,33 @@ const NUDGE_KIND_LABEL: Record<NudgeKind, string> = {
   snooze_returned: 'Back in Inbox'
 }
 
-const actionStyle: React.CSSProperties = { color: 'var(--ink)', fontSize: 12.5 }
-const mutedActionStyle: React.CSSProperties = { color: 'var(--gray-1)', fontSize: 12.5 }
-
-export function NudgesOverlay(): JSX.Element | null {
-  const nudgesOpen = useStore((s) => s.nudgesOpen)
+export function NudgesPage(): JSX.Element {
   const nudges = useStore((s) => s.nudges)
   const reminders = useStore((s) => s.reminders)
   const setNudges = useStore((s) => s.setNudges)
   const dismissNudge = useStore((s) => s.dismissNudge)
   const completeReminder = useStore((s) => s.completeReminder)
   const snoozeReminder = useStore((s) => s.snoozeReminder)
+  const createReminder = useStore((s) => s.createReminder)
   const openThreadAndSurface = useStore((s) => s.openThreadAndSurface)
+  const refreshNudges = useStore((s) => s.refreshNudges)
+  const loadReminders = useStore((s) => s.loadReminders)
+  const [refreshing, setRefreshing] = useState(false)
 
-  if (!nudgesOpen) return null
+  const refresh = async (): Promise<void> => {
+    setRefreshing(true)
+    try {
+      // refreshNudges re-runs the detectors in main (surfaces newly-arrived action mail / due
+      // reminders); loadReminders re-reads the reminder list. Together they refresh both panels.
+      await Promise.all([refreshNudges(), loadReminders()])
+    } finally {
+      setRefreshing(false)
+    }
+  }
 
   // Show pending + snoozed (rescheduled); completed reminders fall off the list.
   const liveReminders = reminders.filter((r) => r.status !== 'done')
+  const empty = nudges.length === 0 && liveReminders.length === 0
 
   const openThread = (threadId: ThreadId | null): void => {
     if (threadId) void openThreadAndSurface(threadId)
@@ -694,90 +948,150 @@ export function NudgesOverlay(): JSX.Element | null {
   }
 
   return (
-    <ModalCard title="Nudges" onClose={() => setNudges(false)}>
-      {nudges.length === 0 ? (
-        <div style={{ fontSize: 13.5, color: 'var(--gray-1)' }}>Nothing needs you right now.</div>
-      ) : (
-        nudges.map((n) => (
-          <div key={n.id} style={{ padding: '12px 0', borderBottom: '1px solid var(--line-soft)' }}>
-            <div
-              style={{
-                fontSize: 10,
-                letterSpacing: '.12em',
-                textTransform: 'uppercase',
-                color: 'var(--gray-2)',
-                marginBottom: 4
-              }}
-            >
-              {NUDGE_KIND_LABEL[n.kind]}
-            </div>
-            <div style={{ fontSize: 14, fontWeight: 600, color: 'var(--ink)' }}>{n.title}</div>
-            <div style={{ fontSize: 13, color: 'var(--gray-1)', marginTop: 3 }}>{n.detail}</div>
-            <div style={{ display: 'flex', gap: 16, marginTop: 8 }}>
+    <div className="page">
+      <div className="page-inner">
+        <div className="page-head">
+          <button type="button" className="btn-reset page-back" onClick={() => setNudges(false)}>
+            ← Back
+          </button>
+          <div className="crumb">Needs you</div>
+          <h1>Nudges</h1>
+          <p className="lede">Threads quietly waiting on you, and the reminders you set for yourself.</p>
+          <button
+            type="button"
+            className="btn-reset page-refresh"
+            onClick={() => void refresh()}
+            disabled={refreshing}
+          >
+            {refreshing ? 'Refreshing…' : '↻ Refresh'}
+          </button>
+        </div>
+
+        {empty ? <p className="page-empty">Nothing needs you right now.</p> : null}
+
+        {nudges.map((n) => (
+          <div className="nudge" key={n.id}>
+            <div className="kind">{NUDGE_KIND_LABEL[n.kind]}</div>
+            <div className="n-title">{n.title}</div>
+            <div className="n-detail">{n.detail}</div>
+            <div className="n-actions">
               {n.threadId ? (
-                <button type="button" className="btn-reset" style={actionStyle} onClick={() => openThread(n.threadId)}>
+                <button type="button" className="btn-reset primary" onClick={() => openThread(n.threadId)}>
                   Open thread
                 </button>
               ) : null}
-              <button type="button" className="btn-reset" style={mutedActionStyle} onClick={() => void dismissNudge(n.id)}>
+              <button type="button" className="btn-reset" onClick={() => void dismissNudge(n.id)}>
                 Dismiss
               </button>
             </div>
           </div>
-        ))
-      )}
+        ))}
 
-      {liveReminders.length > 0 ? (
-        <>
-          <div
-            style={{
-              fontSize: 10.5,
-              letterSpacing: '.14em',
-              textTransform: 'uppercase',
-              color: 'var(--gray-2)',
-              margin: '18px 0 8px'
-            }}
-          >
-            Reminders
-          </div>
-          {liveReminders.map((r) => {
-            const fired = r.firedAt != null
-            return (
-              <div key={r.id} style={{ padding: '10px 0', borderBottom: '1px solid var(--line-soft)' }}>
-                <div style={{ fontSize: 13, color: 'var(--ink-2)' }}>
-                  <b>{r.title}</b> · {new Date(r.dueAt).toLocaleString()}
-                  {fired ? (
-                    <span style={{ marginLeft: 8, color: 'var(--gray-2)', fontSize: 11.5 }}>fired</span>
-                  ) : null}
-                </div>
-                <div style={{ display: 'flex', gap: 16, marginTop: 7 }}>
-                  {r.threadId ? (
-                    <button type="button" className="btn-reset" style={actionStyle} onClick={() => openThread(r.threadId)}>
-                      Open thread
-                    </button>
-                  ) : null}
-                  <button type="button" className="btn-reset" style={actionStyle} onClick={() => void completeReminder(r.id)}>
-                    Complete
-                  </button>
-                  <button
-                    type="button"
-                    className="btn-reset"
-                    style={mutedActionStyle}
-                    onClick={() => {
-                      // Reschedule the reminder: +1h default, or a custom local datetime.
-                      const next = promptReminderSnooze()
-                      if (next != null) void snoozeReminder(r.id, next)
-                    }}
-                  >
-                    Snooze
-                  </button>
-                </div>
+        {/* Reminders section always shows its header + a "New reminder" affordance so a first
+            reminder can be created even when the list is empty. */}
+        <div className="page-subhead">Reminders</div>
+        <NewReminderRow onCreate={createReminder} />
+        {liveReminders.map((r) => {
+          const fired = r.firedAt != null
+          return (
+            <div className="nudge" key={r.id}>
+              <div className="n-title">{r.title}</div>
+              <div className="n-detail">
+                {new Date(r.dueAt).toLocaleString()}
+                {fired ? ' · fired' : ''}
               </div>
-            )
-          })}
-        </>
-      ) : null}
-    </ModalCard>
+              <div className="n-actions">
+                {r.threadId ? (
+                  <button type="button" className="btn-reset primary" onClick={() => openThread(r.threadId)}>
+                    Open thread
+                  </button>
+                ) : null}
+                <button type="button" className="btn-reset primary" onClick={() => void completeReminder(r.id)}>
+                  Complete
+                </button>
+                <button
+                  type="button"
+                  className="btn-reset"
+                  onClick={() => {
+                    // Reschedule the reminder: +1h default, or a custom local datetime.
+                    const next = promptReminderSnooze()
+                    if (next != null) void snoozeReminder(r.id, next)
+                  }}
+                >
+                  Snooze
+                </button>
+              </div>
+            </div>
+          )
+        })}
+      </div>
+    </div>
+  )
+}
+
+// Due-time choices for a new reminder: the named SNOOZE_PRESETS that resolve to a concrete time
+// (the "Custom…" preset returns null from .at(), so it's dropped here to keep the form inline).
+const REMINDER_WHEN = SNOOZE_PRESETS.filter((p) => p.at(new Date()) != null)
+
+/**
+ * Inline "New reminder" composer for the Reminders panel: a title input + a relative due-time picker
+ * (reusing SNOOZE_PRESETS) + Add. createReminder already refreshes the list via loadReminders, so a
+ * successful add surfaces the reminder without extra wiring. Defaults to "Tomorrow" (9am).
+ */
+function NewReminderRow({ onCreate }: { onCreate: (title: string, dueAt: number) => Promise<void> }): JSX.Element {
+  const [title, setTitle] = useState('')
+  const [when, setWhen] = useState('tomorrow')
+  const [busy, setBusy] = useState(false)
+
+  const onAdd = async (): Promise<void> => {
+    const trimmed = title.trim()
+    const dueAt = REMINDER_WHEN.find((p) => p.key === when)?.at(new Date())
+    if (!trimmed || dueAt == null) return
+    setBusy(true)
+    try {
+      await onCreate(trimmed, dueAt)
+      setTitle('')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div className="nudge" style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+      <input
+        type="text"
+        aria-label="Reminder title"
+        value={title}
+        placeholder="Remind me to…"
+        disabled={busy}
+        onChange={(e) => setTitle(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter') void onAdd()
+        }}
+        style={{ ...aiInputStyle, flex: 1, minWidth: 160 }}
+      />
+      <select
+        aria-label="Remind when"
+        value={when}
+        disabled={busy}
+        onChange={(e) => setWhen(e.target.value)}
+        style={{ ...aiInputStyle, width: 'auto', cursor: busy ? 'default' : 'pointer' }}
+      >
+        {REMINDER_WHEN.map((p) => (
+          <option key={p.key} value={p.key}>
+            {p.label} · {fmtWhen(p.at(new Date()) as number)}
+          </option>
+        ))}
+      </select>
+      <button
+        type="button"
+        disabled={busy || !title.trim()}
+        onClick={() => void onAdd()}
+        style={{ ...addBtnStyle, opacity: busy || !title.trim() ? 0.55 : 1, cursor: busy || !title.trim() ? 'default' : 'pointer' }}
+      >
+        {busy ? 'Adding…' : 'Add'}
+      </button>
+    </div>
   )
 }
 

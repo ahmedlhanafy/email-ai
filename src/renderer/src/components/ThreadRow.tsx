@@ -68,7 +68,14 @@ export function ThreadRow({
         onChange={() => toggleSelect(thread.id)}
         aria-label="Select conversation"
       />
-      {primary ? <div className={'label ' + variant}>{primary.name}</div> : null}
+      {primary ? (
+        <div
+          className={'label ' + variant}
+          style={primary.color ? ({ ['--dot']: primary.color } as React.CSSProperties) : undefined}
+        >
+          {primary.name}
+        </div>
+      ) : null}
       <span className="cite-tag">↗ cited in chat</span>
       <div className="mail-actions" onClick={(e) => e.stopPropagation()}>
         {snoozedView ? (
