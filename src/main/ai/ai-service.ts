@@ -14,7 +14,7 @@ import {
   type EmbedBackend
 } from './types'
 import { HashEmbedder } from './embedder-hash'
-import { TransformersEmbedder } from './embedder-transformers'
+import { WorkerEmbedder } from './embedder-worker'
 import { OllamaClient } from './ollama-client'
 import { CloudProvider } from './cloud-provider'
 
@@ -79,7 +79,8 @@ function contextWindowFor(model: string | null): number {
  */
 export class OnDeviceAI implements AIService {
   private hash: HashEmbedder
-  private transformers: TransformersEmbedder | null
+  /** Off-main-thread transformers.js embedder (utility process); null once it fails -> hash fallback. */
+  private transformers: WorkerEmbedder | null
   private ollama: OllamaClient
   /** The configured cloud backend, if chatProvider is cloud AND a key exists. Null otherwise. */
   private cloud: CloudProvider | null
@@ -106,7 +107,7 @@ export class OnDeviceAI implements AIService {
     this.transformers =
       opts?.embedBackend === 'hash'
         ? null
-        : new TransformersEmbedder(cfg.embeddingModel, paths.modelCache, log, (p) =>
+        : new WorkerEmbedder(cfg.embeddingModel, paths.modelCache, log, (p) =>
             this.onModelProgress?.(p)
           )
     this.ollama = new OllamaClient(cfg.ollamaBaseUrl, cfg.ollamaModel, log)
@@ -251,5 +252,14 @@ export class OnDeviceAI implements AIService {
 
   private setEmbedBackend(b: EmbedBackend): void {
     this.caps.embedBackend = b
+  }
+
+  /**
+   * Tear down owned background resources on app quit — specifically the embedding utility process, so
+   * it doesn't linger after the main window closes. Safe to call when embeddings fell back to hash
+   * (transformers is null). Chat backends are stateless HTTP clients and need no teardown.
+   */
+  dispose(): void {
+    this.transformers?.dispose?.()
   }
 }

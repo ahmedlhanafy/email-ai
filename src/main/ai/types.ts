@@ -80,6 +80,12 @@ export interface AIService {
    * restart.
    */
   reconfigure(cfg: AppConfig, secrets: SecretStore): Promise<boolean>
+
+  /**
+   * Release owned background resources on app quit (e.g. the embedding utility process). Optional:
+   * not every implementation owns a worker. Called from main's before-quit teardown.
+   */
+  dispose?(): void
 }
 
 /**
