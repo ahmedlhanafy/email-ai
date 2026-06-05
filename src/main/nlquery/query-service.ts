@@ -228,7 +228,7 @@ export class QueryService {
   private extractiveFallback(top: Message, citations: Citation[]): AskResult {
     return {
       answer: `The most relevant message is "${top.subject}" from ${top.from.name ?? top.from.email}.`,
-      citations,
+      citations: citations.slice(0, 1),
       usedLLM: false,
       noEvidence: false
     }

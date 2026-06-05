@@ -106,6 +106,30 @@ export function registerAiHandlers(c: AppContainer): void {
     return { runId }
   })
 
+  // Compose assist (generate/improve/shorten/formal/friendly/grammar): same streaming wiring as
+  // ai:draftReply — return {runId}, stream 'ai:chunk' deltas, terminate with 'ai:done' {runId,text}.
+  c.registry.handle('ai:composeAssist', ({ kind, instruction, subject, bodyText, to }) => {
+    const runId = randomUUID()
+    const ctrl = new AbortController()
+    runs.set(runId, ctrl)
+    void (async () => {
+      try {
+        const result = await c.composeAssist.draftStream(
+          { kind, instruction, subject, bodyText, to },
+          (delta) => c.bus.emit('ai:chunk', { runId, delta }),
+          ctrl.signal
+        )
+        c.bus.emit('ai:done', { runId, text: result.text })
+      } catch (e) {
+        if (!ctrl.signal.aborted) c.logger.error('ai:composeAssist failed', e)
+        c.bus.emit('ai:done', { runId, text: '' })
+      } finally {
+        runs.delete(runId)
+      }
+    })()
+    return { runId }
+  })
+
   // Cancel an in-flight ask/draft run by runId: aborts the backend HTTP request so it stops consuming
   // tokens. Idempotent + safe for unknown/stale runIds (no-op). The aborted producer emits its own
   // terminal done event, so we don't synthesize one here.
