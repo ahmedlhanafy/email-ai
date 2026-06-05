@@ -37,6 +37,7 @@ export function CompanionPane(): JSX.Element {
   const setCompanionFull = useStore((s) => s.setCompanionFull)
   const setCompanion = useStore((s) => s.setCompanion)
   const sendChat = useStore((s) => s.sendChat)
+  const clearChat = useStore((s) => s.clearChat)
   const openThreadAndSurface = useStore((s) => s.openThreadAndSurface)
 
   const [draft, setDraft] = useState('')
@@ -68,6 +69,17 @@ export function CompanionPane(): JSX.Element {
           <h2>Beside your mail</h2>
           <div className="comp-head-right">
             <span className="status">{chatAsking ? 'thinking…' : 'caught up'}</span>
+            {chat.length > 0 ? (
+              <button
+                type="button"
+                className="btn-reset comp-expand"
+                aria-label="New chat"
+                title="New chat"
+                onClick={() => clearChat()}
+              >
+                New chat
+              </button>
+            ) : null}
             <button
               type="button"
               className="btn-reset comp-expand"
@@ -75,7 +87,7 @@ export function CompanionPane(): JSX.Element {
               title={companionFull ? 'Collapse' : 'Expand'}
               onClick={() => setCompanionFull(!companionFull)}
             >
-              {companionFull ? '⤡' : '⤢'}
+              {companionFull ? 'Collapse' : 'Expand'}
             </button>
             <button
               type="button"

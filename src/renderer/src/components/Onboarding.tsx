@@ -21,6 +21,7 @@ const titleStyle: React.CSSProperties = {
 }
 
 const subStyle: React.CSSProperties = {
+  fontFamily: 'var(--serif)',
   fontSize: 13.5,
   color: 'var(--gray-1)',
   lineHeight: 1.6,
@@ -87,7 +88,7 @@ export function Onboarding(): JSX.Element {
               >
                 <span
                   style={{
-                    fontFamily: 'var(--serif)',
+                    fontFamily: 'var(--sans)',
                     fontWeight: 600,
                     color: 'var(--gray-1)'
                   }}
@@ -101,7 +102,7 @@ export function Onboarding(): JSX.Element {
         </div>
 
         {accountError ? (
-          <div className="set-status-bad" style={{ marginTop: 18, fontSize: 12.5 }}>
+          <div className="set-status-bad" style={{ marginTop: 18, fontSize: 12.5, color: 'var(--danger)' }}>
             {accountError}
           </div>
         ) : null}

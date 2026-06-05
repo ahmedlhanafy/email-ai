@@ -33,12 +33,12 @@ export function ModelDownloadBanner(): JSX.Element | null {
         maxWidth: 460,
         padding: '10px 14px',
         background: 'var(--paper, #fff)',
-        border: '1px solid var(--line, #e3e3e3)',
+        border: '1px solid var(--line, #e8e8e8)',
         borderRadius: 10,
         boxShadow: '0 6px 24px rgba(0,0,0,0.12)',
         fontFamily: 'var(--sans)',
         fontSize: 12.5,
-        color: 'var(--ink, #1a1a1a)'
+        color: 'var(--ink, #111111)'
       }}
     >
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, minWidth: 240 }}>
@@ -48,7 +48,7 @@ export function ModelDownloadBanner(): JSX.Element | null {
           style={{
             height: 4,
             borderRadius: 4,
-            background: 'var(--line, #e3e3e3)',
+            background: 'var(--line, #e8e8e8)',
             overflow: 'hidden'
           }}
         >
@@ -56,7 +56,7 @@ export function ModelDownloadBanner(): JSX.Element | null {
             style={{
               height: '100%',
               width: pct !== null ? `${pct}%` : '40%',
-              background: 'var(--accent, #3b6ef5)',
+              background: 'var(--ink)',
               borderRadius: 4,
               transition: 'width 0.3s ease',
               // Indeterminate hint when we don't have a percent yet.
@@ -64,7 +64,7 @@ export function ModelDownloadBanner(): JSX.Element | null {
             }}
           />
         </div>
-        <span style={{ color: 'var(--ink-2, #6b6b6b)', fontSize: 11.5 }}>
+        <span style={{ color: 'var(--ink-2, #1a1a1a)', fontSize: 11.5 }}>
           Search and labeling keep working while this finishes.
         </span>
       </div>
@@ -79,7 +79,7 @@ export function ModelDownloadBanner(): JSX.Element | null {
           cursor: 'pointer',
           fontSize: 16,
           lineHeight: 1,
-          color: 'var(--ink-2, #6b6b6b)'
+          color: 'var(--ink-2, #1a1a1a)'
         }}
       >
         ×

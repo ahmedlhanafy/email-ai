@@ -140,7 +140,6 @@ export function CommandPalette(): JSX.Element | null {
                           close()
                         }}
                       >
-                        <span className="ic">✉</span>
                         <div className="main">
                           <div className="t">
                             <b>{m.from.name || m.from.email}</b> — {m.subject || '(no subject)'}
@@ -163,7 +162,6 @@ export function CommandPalette(): JSX.Element | null {
                       onMouseMove={() => setSel(i)}
                       onClick={() => ask(q)}
                     >
-                      <span className="ic">↗</span>
                       <div className="main">
                         <div className="t">Ask the companion about “{q}”</div>
                       </div>
@@ -185,7 +183,6 @@ export function CommandPalette(): JSX.Element | null {
                       onMouseMove={() => setSel(i)}
                       onClick={() => ask(s)}
                     >
-                      <span className="ic">↗</span>
                       <div className="main">
                         <div className="t">{s}</div>
                       </div>
@@ -211,7 +208,6 @@ export function CommandPalette(): JSX.Element | null {
                         close()
                       }}
                     >
-                      <span className="ic">›</span>
                       <div className="main">
                         <div className="t">{nav.t}</div>
                       </div>

@@ -9,6 +9,11 @@
     --paper:#ffffff;
     --sunken:#fafafa;
     --highlight:#f4f4f2;
+    /* window chrome: native-style traffic light dots */
+    --traffic-light:#e0e0e0;
+    /* monochrome label dot grays (chrome, not user data) */
+    --label-dot-emphasis:#9a9a9a;
+    --label-dot-dark:#7a7a7a;
     /* app backdrop behind the window card */
     --backdrop:#e9e9e7;
     /* text/icon color that sits on an --ink-filled surface (buttons, bubbles, toasts, bulkbar) */
@@ -26,6 +31,9 @@
     --on-ink-faint:rgba(255,255,255,.7);
     /* focus ring color for keyboard :focus-visible */
     --focus:#2563eb;
+    /* sidebar drawer: backdrop scrim + floating-panel elevation */
+    --scrim:rgba(20,20,20,.16);
+    --drawer-shadow:0 0 50px rgba(0,0,0,.10);
     --serif:'Newsreader', Georgia, serif;
     --sans:'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
   }
@@ -42,6 +50,9 @@
     --paper:#161618;
     --sunken:#1d1d20;
     --highlight:#26262a;
+    --traffic-light:#3a3a3d;
+    --label-dot-emphasis:#8a8a8a;
+    --label-dot-dark:#6a6a6a;
     --backdrop:#0e0e10;
     /* on an --ink-filled surface the ink is now near-white, so text on it must be dark */
     --on-ink:#161618;
@@ -54,6 +65,8 @@
     --on-ink-fill:rgba(0,0,0,.18);
     --on-ink-faint:rgba(0,0,0,.6);
     --focus:#5b8cff;
+    --scrim:rgba(0,0,0,.55);
+    --drawer-shadow:0 0 60px rgba(0,0,0,.55);
   }
 
   *{ box-sizing:border-box; margin:0; padding:0; }
@@ -97,8 +110,11 @@
   .titlebar .menu-btn,
   .titlebar .tb-search,
   .titlebar .comp-toggle{ -webkit-app-region:no-drag; }
+  /* Detached compose window header: drag region + clear the macOS traffic lights. */
+  .compose-win-head{ -webkit-app-region:drag; padding-left:84px !important; }
+  .compose-win-head button, .compose-win-head select, .compose-win-head input{ -webkit-app-region:no-drag; }
   .traffic{ display:flex; gap:8px; }
-  .traffic span{ width:11px; height:11px; border-radius:50%; background:#e0e0e0; }
+  .traffic span{ width:11px; height:11px; border-radius:50%; background:var(--traffic-light); }
   .titlebar .app{
     flex:1; text-align:center;
     font-family:var(--serif);
@@ -181,13 +197,13 @@
   .mail .label::before{
     content:""; display:inline-block;
     width:5px; height:5px; border-radius:50%;
-    background:var(--gray-3);
+    background:var(--dot, var(--gray-3));
   }
   /* label emphasis variants — all monochrome/muted */
   .mail .label.action{ color:var(--ink); font-weight:600; }
   .mail .label.action::before{ background:var(--ink); }
-  .mail .label.awaiting::before{ background:#9a9a9a; }
-  .mail .label.meeting::before{ background:#7a7a7a; }
+  .mail .label.awaiting::before{ background:var(--label-dot-emphasis); }
+  .mail .label.meeting::before{ background:var(--label-dot-dark); }
 
   .mail .row{
     display:flex; align-items:baseline; gap:12px;
@@ -492,7 +508,15 @@
   }
   .tb-search-clear:hover{ color:var(--ink); }
 
-  .tb-right{ display:flex; align-items:center; gap:16px; flex:1; justify-content:flex-end; }
+  .tb-right{ display:flex; align-items:center; gap:18px; flex:1; justify-content:flex-end; }
+  .tb-nudge{
+    display:inline-flex; align-items:baseline; gap:6px;
+    font-size:11.5px; color:var(--gray-1); cursor:pointer; user-select:none;
+  }
+  .tb-nudge:hover{ color:var(--ink); }
+  .tb-nudge .ct{
+    font-size:10px; color:var(--gray-2); font-variant-numeric:tabular-nums; letter-spacing:.02em;
+  }
   .comp-toggle{
     display:inline-flex; align-items:center; gap:7px;
     font-size:11.5px; color:var(--gray-1); cursor:pointer; user-select:none;
@@ -503,12 +527,65 @@
   .comp-toggle.off .dot{ background:var(--gray-3); }
   .tb-day{ font-size:11.5px; color:var(--gray-2); }
 
+  /* ============ Dev background-process status menu (dev-only) ============ */
+  .dev-status-wrap{ -webkit-app-region:no-drag; display:inline-flex; }
+  .dev-status-btn{
+    display:inline-flex; align-items:center; justify-content:center;
+    padding:4px; cursor:pointer; border-radius:6px;
+  }
+  .dev-status-btn:hover{ background:var(--sunken); }
+  .dev-status-dot{
+    width:8px; height:8px; border-radius:50%; flex:0 0 auto;
+    background:var(--gray-3); display:inline-block;
+  }
+  .dev-status-dot.idle{ background:var(--gray-3); }
+  .dev-status-dot.running{ background:var(--focus); animation:dev-pulse 1.2s ease-in-out infinite; }
+  .dev-status-dot.error{ background:var(--danger); }
+  .dev-status-dot.done{ background:var(--ok); }
+  @keyframes dev-pulse{
+    0%,100%{ opacity:1; }
+    50%{ opacity:.35; }
+  }
+
+  .dev-status-panel{
+    position:absolute; top:calc(100% + 8px); right:0;
+    min-width:320px; max-height:70vh; overflow-y:auto; z-index:120;
+    background:var(--paper); border:1px solid var(--line);
+    border-radius:10px; box-shadow:0 18px 48px rgba(0,0,0,.20);
+    padding:8px; font-family:var(--sans);
+  }
+  .dev-status-head{
+    font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    color:var(--gray-2); padding:4px 6px 8px;
+  }
+  .dev-status-empty{ font-size:12.5px; color:var(--gray-2); padding:6px; }
+  .dev-status-list{ display:flex; flex-direction:column; }
+  .dev-row{ padding:8px 6px; border-top:1px solid var(--line-soft); }
+  .dev-row:first-child{ border-top:0; }
+  .dev-row-top{ display:flex; align-items:center; gap:8px; }
+  .dev-row-label{ font-size:12.5px; color:var(--ink); font-weight:500; }
+  .dev-row-count{
+    font-size:11px; color:var(--gray-2); font-variant-numeric:tabular-nums;
+  }
+  .dev-row-ago{
+    margin-left:auto; font-size:10.5px; color:var(--gray-3);
+    white-space:nowrap; font-variant-numeric:tabular-nums;
+  }
+  .dev-row-detail{ font-size:11.5px; color:var(--ink-2); margin:4px 0 0 16px; }
+  .dev-progress{
+    height:4px; border-radius:4px; background:var(--line);
+    overflow:hidden; margin:6px 0 0 16px;
+  }
+  .dev-progress-bar{
+    height:100%; background:var(--focus); border-radius:4px; transition:width .3s ease;
+  }
+
   /* keep mounted so it can animate out */
   .companion.hidden{ opacity:0; transform:translateX(20px) scale(.985); pointer-events:none; }
 
   /* ============ Sidebar drawer ============ */
   .scrim{
-    position:absolute; inset:0; background:rgba(20,20,20,.16);
+    position:absolute; inset:0; background:var(--scrim);
     opacity:0; pointer-events:none; transition:opacity .2s ease; z-index:40;
   }
   .scrim.show{ opacity:1; pointer-events:auto; }
@@ -517,62 +594,56 @@
     background:var(--paper); border-right:1px solid var(--line);
     transform:translateX(-100%); transition:transform .22s cubic-bezier(.4,0,.2,1);
     z-index:50; display:flex; flex-direction:column;
-    box-shadow:0 0 50px rgba(0,0,0,.10);
+    box-shadow:var(--drawer-shadow);
   }
-  .sidebar.open{ transform:translateX(0); }
-  .sb-acct{ padding:46px 22px 16px; border-bottom:1px solid var(--line-soft); }
-  .sidebar.open{ -webkit-app-region:no-drag; }
+  .sidebar.open{ transform:translateX(0); -webkit-app-region:no-drag; }
+  .sb-acct{ padding:46px 22px 16px; border-bottom:1px solid var(--line); }
   /* top of the drawer is draggable padding that clears the inset traffic lights */
   .sb-acct .now{ -webkit-app-region:no-drag; }
-  .sb-acct .now{ display:flex; align-items:flex-start; justify-content:space-between; cursor:pointer; }
-  .sb-acct .nm{ font-family:var(--serif); font-size:16px; font-weight:500; }
-  .sb-acct .em{ font-size:12px; color:var(--gray-1); margin-top:2px; }
-  .sb-acct .chev{ font-size:10px; color:var(--gray-2); margin-top:5px; transition:transform .18s; }
-  .sb-acct.expanded .chev{ transform:rotate(180deg); }
-  .sb-others{ margin-top:14px; max-height:0; overflow:hidden; transition:max-height .2s ease; }
-  .sb-acct.expanded .sb-others{ max-height:160px; }
-  .sb-acct-alt{
-    display:flex; align-items:baseline; justify-content:space-between;
-    padding:7px 0; cursor:pointer; font-size:12.5px; color:var(--gray-1);
+  .sb-acct .nm{ font-family:var(--serif); font-size:16px; font-weight:500; line-height:1.2; }
+  .sb-acct .em{
+    font-size:12px; color:var(--gray-2); margin-top:2px;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
   }
-  .sb-acct-alt:hover{ color:var(--ink); }
-  .sb-acct-alt .e{ font-size:11px; color:var(--gray-2); }
-  .sb-add{ font-size:12px; color:var(--gray-2); cursor:pointer; padding-top:8px; }
-  .sb-add:hover{ color:var(--ink); }
 
-  .sb-nav{ flex:1; overflow-y:auto; padding:14px 10px 8px; }
-  .sb-group{ margin-bottom:17px; }
+  .sb-nav{ flex:1; overflow-y:auto; padding:12px 12px 8px; }
+  .sb-nav::-webkit-scrollbar{ width:9px; }
+  .sb-nav::-webkit-scrollbar-thumb{ background:var(--scroll-thumb); border-radius:9px; border:3px solid var(--scroll-track); }
+  .sb-group{ margin-bottom:16px; }
   .sb-group:last-child{ margin-bottom:8px; }
   .sb-group .gh{
-    font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; font-weight:600;
-    color:var(--gray-2); padding:0 12px 5px;
+    font-size:10px; letter-spacing:.16em; text-transform:uppercase; font-weight:600;
+    color:var(--gray-2); padding:0 10px 6px;
   }
-  .sb-item{
+  /* Scoped under .sidebar so these beat the global .btn-reset (defined later in the file,
+     same specificity) — otherwise .btn-reset zeroes the padding and inherits the color. */
+  .sidebar .sb-item{
     position:relative;
     display:flex; align-items:center; justify-content:space-between; gap:10px;
     width:100%;
-    padding:5.5px 12px; border-radius:7px; cursor:pointer;
+    padding:6px 10px; border-radius:7px; cursor:pointer;
     font-size:13px; line-height:1.3; color:var(--ink-2); letter-spacing:-.003em;
     transition:background .12s ease, color .12s ease;
   }
   .sb-item:hover{ background:var(--sunken); color:var(--ink); }
   .sb-item.active{ background:var(--highlight); color:var(--ink); font-weight:500; }
   .sb-item.active::before{
-    content:''; position:absolute; left:4px; top:6px; bottom:6px; width:2.5px;
+    content:''; position:absolute; left:4px; top:6px; bottom:6px; width:2px;
     border-radius:2px; background:var(--ink);
   }
   .sb-item .ct{
     font-size:10.5px; color:var(--gray-2); font-variant-numeric:tabular-nums;
     min-width:14px; text-align:right;
   }
-  .sb-item.active .ct{ color:var(--ink-2); }
-  .sb-foot{ border-top:1px solid var(--line-soft); padding:9px 10px 12px; }
-  .sb-foot .sb-item{ font-size:12.5px; color:var(--gray-2); }
+  .sb-item.active .ct{ color:var(--gray-1); }
+  .sb-foot{ border-top:1px solid var(--line); padding:10px 12px 12px; }
+  .sb-foot .sb-item{ font-size:13px; color:var(--gray-1); }
+  .sb-foot .sb-item .ct{ color:var(--gray-1); }
   .sb-foot .sb-item:hover{ color:var(--ink); }
 
   /* ============ Command palette ============ */
   .cmdk-scrim{
-    position:absolute; inset:0; background:rgba(20,20,20,.22);
+    position:absolute; inset:0; background:var(--scrim);
     display:none; z-index:80;
   }
   .cmdk-scrim.show{ display:block; }
@@ -580,7 +651,7 @@
     position:absolute; top:70px; left:50%; transform:translateX(-50%);
     width:660px; max-width:calc(100% - 80px); max-height:560px;
     background:var(--paper); border:1px solid var(--line); border-radius:14px;
-    box-shadow:0 28px 80px rgba(0,0,0,.28);
+    box-shadow:0 24px 60px rgba(0,0,0,.16), 0 3px 10px rgba(0,0,0,.06);
     display:flex; flex-direction:column; overflow:hidden; z-index:81;
   }
   .cmdk-in{ display:flex; align-items:center; gap:13px; padding:18px 22px; border-bottom:1px solid var(--line-soft); }
@@ -660,11 +731,11 @@
     font-size:10.5px; letter-spacing:.14em; text-transform:uppercase; color:var(--gray-1);
     margin-bottom:14px; display:inline-flex; align-items:center; gap:7px;
   }
-  .d-label::before{ content:""; width:5px; height:5px; border-radius:50%; background:var(--gray-3); display:inline-block; }
+  .d-label::before{ content:""; width:5px; height:5px; border-radius:50%; background:var(--dot, var(--gray-3)); display:inline-block; }
   .d-label.action{ color:var(--ink); font-weight:600; }
   .d-label.action::before{ background:var(--ink); }
-  .d-subj{ font-family:var(--serif); font-size:27px; font-weight:500; line-height:1.18; letter-spacing:-.01em; max-width:640px; }
-  .d-meta{ display:flex; align-items:baseline; justify-content:space-between; margin-top:20px; }
+  .d-subj{ font-family:var(--serif); font-size:27px; font-weight:500; line-height:1.18; letter-spacing:-.01em; max-width:660px; }
+  .d-meta{ display:flex; align-items:baseline; justify-content:space-between; margin-top:20px; max-width:660px; }
   .d-from .d-name{ font-size:14px; font-weight:600; color:var(--ink); }
   .d-from .d-email{ font-size:12.5px; color:var(--gray-2); margin-left:8px; }
   .d-time{ font-size:12px; color:var(--gray-2); white-space:nowrap; }
@@ -672,37 +743,32 @@
   .d-to button.btn-reset{ color:var(--gray-1); cursor:pointer; }
   .d-to button.btn-reset:hover{ color:var(--ink); }
   .d-rule{ height:1px; background:var(--line-soft); margin:22px 0 26px; }
-  .d-body{ font-family:var(--serif); font-size:16px; line-height:1.62; color:var(--ink-2); max-width:640px; }
+  .d-body{ font-family:var(--serif); font-size:16px; line-height:1.62; color:var(--ink-2); max-width:660px; }
   .d-body p{ margin-bottom:16px; }
   .d-body p:last-child{ margin-bottom:0; }
   /* plain-text fallback: preserve email line breaks */
   .d-body-text{ white-space:pre-wrap; }
 
+  /* Distinct, stable separation between stacked messages in a thread (holds even while the
+     iframe is still settling its reported height). */
+  .d-message + .d-message{ margin-top:40px; padding-top:40px; border-top:1px solid var(--line-soft); }
+
   /* ---- HTML email (sandboxed iframe) ---- */
   .d-html{ max-width:660px; }
+  /* The email renders on a fixed light surface in BOTH themes (sender markup isn't safely
+     invertible) — so the white surface is intentional and theme-independent; do NOT bind to
+     --paper. The frame around it is a theme-aware card (hairline ring via --line, which flips
+     light/dark) so the page reads as a distinct block in either mode. Height is driven by the
+     iframe's reported content height, so overflow:hidden never clips. */
   .d-html-frame{
     width:100%; max-width:660px; border:none; background:#ffffff;
-    display:block; overflow:hidden;
+    display:block; overflow:hidden; border-radius:10px;
+    box-shadow:0 0 0 1px var(--line), 0 1px 3px rgba(0,0,0,.05);
   }
-  /* The email renders on a fixed light surface in both themes (sender markup isn't safely
-     invertible); in dark mode frame it as a card so it reads as a distinct page, not a glaring slab. */
   :root[data-theme="dark"] .d-html-frame{
-    border-radius:8px; padding:0;
-    box-shadow:0 0 0 1px var(--line);
+    box-shadow:0 0 0 1px var(--line), 0 2px 16px rgba(0,0,0,.4);
   }
-  .d-remote-banner{
-    display:flex; align-items:center; gap:14px; justify-content:space-between;
-    background:var(--sunken); border:1px solid var(--line);
-    border-radius:8px; padding:10px 14px; margin-bottom:16px;
-    font-family:var(--sans); font-size:12.5px; color:var(--gray-1);
-  }
-  .d-remote-banner button{
-    flex:0 0 auto; cursor:pointer;
-    font-family:var(--sans); font-size:12px; font-weight:500; color:var(--ink);
-    background:var(--paper); border:1px solid var(--gray-3); border-radius:6px;
-    padding:5px 12px; transition:border-color .15s ease, background .15s ease;
-  }
-  .d-remote-banner button:hover{ border-color:var(--ink); background:var(--highlight); }
+  .d-label-select{ font-family:var(--sans); font-size:12px; color:var(--gray-1); }
 
   /* ---- Attachments ---- */
   .d-attachments{ margin-top:24px; max-width:660px; }
@@ -718,7 +784,12 @@
     transition:border-color .15s ease, box-shadow .15s ease;
   }
   .d-att:hover{ border-color:var(--gray-3); box-shadow:0 2px 8px rgba(0,0,0,.04); }
-  .d-att-icon{ font-size:18px; flex:0 0 auto; line-height:1; }
+  /* file-kind tag (e.g. PDF / IMAGE) — a quiet uppercase eyebrow, not a glyph */
+  .d-att-icon{
+    flex:0 0 auto; align-self:center; min-width:38px; text-align:center;
+    font-family:var(--sans); font-size:9.5px; font-weight:600;
+    letter-spacing:.1em; text-transform:uppercase; color:var(--gray-2); line-height:1;
+  }
   .d-att-main{ flex:1; min-width:0; display:flex; flex-direction:column; gap:2px; }
   .d-att-name{
     font-size:13.5px; font-weight:500; color:var(--ink);
@@ -1056,6 +1127,29 @@
   .set-status-ok{ color:var(--ok); }
   .set-status-bad{ color:var(--danger); }
 
+  /* ---- AI Labels editor (Settings) ---- */
+  .ai-labels{ display:flex; flex-direction:column; }
+  .ai-label-row{
+    display:flex; align-items:flex-start; gap:12px;
+    padding:12px 0; border-bottom:1px solid var(--line-soft);
+  }
+  .ai-label-row:first-child{ padding-top:0; }
+  .ai-label-main{ flex:1; min-width:0; }
+  .ai-label-swatch{
+    appearance:none; -webkit-appearance:none;
+    width:26px; height:26px; flex:0 0 auto; margin-top:3px;
+    padding:0; border:1px solid var(--line); border-radius:7px;
+    background:var(--paper); cursor:pointer;
+  }
+  .ai-label-swatch::-webkit-color-swatch-wrapper{ padding:2px; }
+  .ai-label-swatch::-webkit-color-swatch{ border:none; border-radius:5px; }
+
+  /* sidebar AI-label color swatch (rounded square, like the mockup) */
+  .sb-dot{
+    display:inline-block; width:8px; height:8px; border-radius:3px;
+    background:var(--gray-3); flex:0 0 auto;
+  }
+
   /* ============ Compose rich-text editor ============ */
   .rt-btn{
     font-family:var(--sans); font-size:13px; font-weight:600; line-height:1;
@@ -1077,3 +1171,116 @@
   }
   .rt-editor a{ color:var(--ink); }
   .rt-editor ul, .rt-editor ol{ padding-left:1.4em; margin:.4em 0; }
+
+  /* ============ Full-page surfaces (Settings / Nudges) ============ */
+  /* A centered editorial column that replaces the panes — same serif headlines and generous
+     measure as the inbox/brief, so a "page" reads like the rest of the app, not a dialog. */
+  .page{
+    flex:1; min-height:0; overflow-y:auto;
+    background:var(--paper);
+  }
+  .page::-webkit-scrollbar{ width:9px; }
+  .page::-webkit-scrollbar-thumb{ background:var(--scroll-thumb); border-radius:9px; border:3px solid var(--scroll-track); }
+  .page-inner{
+    max-width:660px; margin:0 auto;
+    padding:44px 40px 96px;
+  }
+  .page-head{ margin-bottom:38px; position:relative; }
+  .page-refresh{
+    position:absolute; top:0; right:0;
+    font-family:var(--sans); font-size:12px; color:var(--gray-1);
+    background:var(--paper); border:1px solid var(--line); border-radius:8px;
+    padding:6px 12px; cursor:pointer;
+  }
+  .page-refresh:hover{ color:var(--ink); border-color:var(--gray-2); }
+  .page-refresh:disabled{ opacity:.5; cursor:default; }
+  .page-back{
+    font-family:var(--sans); font-size:12px; color:var(--gray-1);
+    display:inline-block; margin-bottom:22px; cursor:pointer;
+  }
+  .page-back:hover{ color:var(--ink); }
+  .page-head .crumb{
+    font-size:11px; letter-spacing:.16em; text-transform:uppercase;
+    color:var(--gray-2); margin-bottom:11px;
+  }
+  .page-head h1{
+    font-family:var(--serif); font-size:34px; font-weight:500;
+    letter-spacing:-.015em; line-height:1.08; color:var(--ink);
+  }
+  .page-head .lede{
+    font-family:var(--serif); font-size:16px; line-height:1.6;
+    color:var(--gray-1); margin-top:13px; max-width:46ch;
+  }
+  .page-empty{
+    font-family:var(--serif); font-size:17px; font-style:italic;
+    color:var(--gray-2); line-height:1.5;
+  }
+  /* Serif section heads make the settings form feel composed rather than utilitarian. */
+  .page .set-section{ margin:0 0 40px; }
+  .page .set-section:last-child{ margin-bottom:0; }
+  .page .set-section > .set-h{
+    font-family:var(--serif); font-weight:500;
+    font-size:18px; letter-spacing:-.01em; text-transform:none;
+    color:var(--ink); margin-bottom:16px;
+    padding-bottom:11px; border-bottom:1px solid var(--line-soft);
+  }
+  /* the in-section "AI status" subhead is a quieter sans label, not another serif heading */
+  .page .set-section > .set-h ~ .set-h{
+    font-family:var(--sans); font-weight:600; font-size:10.5px;
+    letter-spacing:.14em; text-transform:uppercase; color:var(--gray-2);
+    border-bottom:none; padding-bottom:0; margin-top:8px;
+  }
+
+  /* ---- Settings: section nav rail ---- */
+  /* A left rail of section names turns one long scroll into tabbed navigation: only the
+     active section renders, so each pane stays short. Wider inner to fit nav + content. */
+  .page-inner--settings{ max-width:880px; }
+  .set-layout{ display:flex; gap:44px; align-items:flex-start; }
+  .set-nav{
+    flex:0 0 158px; position:sticky; top:44px;
+    display:flex; flex-direction:column; gap:1px;
+  }
+  .set-nav button{
+    font-family:var(--sans); font-size:13px; color:var(--gray-1);
+    text-align:left; background:transparent; border:none; border-radius:8px;
+    padding:7px 11px; cursor:pointer;
+    transition:background .12s ease, color .12s ease;
+  }
+  .set-nav button:hover{ color:var(--ink); background:var(--hover, rgba(0,0,0,.04)); }
+  .set-nav button.on{
+    color:var(--ink); font-weight:600; background:var(--hover, rgba(0,0,0,.06));
+  }
+  .set-content{ flex:1; min-width:0; }
+
+  @media (max-width: 760px){
+    .set-layout{ flex-direction:column; gap:22px; }
+    .set-nav{ position:static; flex-flow:row wrap; gap:4px; }
+  }
+
+  /* ---- Nudges page: editorial list of what needs you ---- */
+  .page-subhead{
+    font-family:var(--serif); font-weight:500; font-size:18px;
+    letter-spacing:-.01em; color:var(--ink);
+    margin:42px 0 4px; padding-bottom:11px;
+    border-bottom:1px solid var(--line-soft);
+  }
+  .nudge{ padding:22px 0; border-bottom:1px solid var(--line-soft); }
+  .nudge .kind{
+    font-size:10px; letter-spacing:.18em; text-transform:uppercase;
+    color:var(--gray-2); margin-bottom:9px;
+  }
+  .nudge .n-title{
+    font-family:var(--serif); font-size:20px; font-weight:500;
+    letter-spacing:-.01em; line-height:1.22; color:var(--ink);
+  }
+  .nudge .n-detail{
+    font-family:var(--serif); font-size:15.5px; line-height:1.55;
+    color:var(--gray-1); margin-top:7px;
+  }
+  .nudge .n-actions{
+    display:flex; gap:18px; margin-top:14px;
+    font-family:var(--sans); font-size:12.5px;
+  }
+  .nudge .n-actions button{ color:var(--gray-1); cursor:pointer; }
+  .nudge .n-actions button.primary{ color:var(--ink); font-weight:500; }
+  .nudge .n-actions button:hover{ color:var(--ink); }

@@ -93,7 +93,7 @@ export function InboxPane(): JSX.Element {
         <div className="ih-top">
           <div className="crumb">{folderTitle}</div>
           <button type="button" className="compose-btn" onClick={() => openCompose('new')}>
-            ✎ Compose
+            Compose
           </button>
         </div>
         <h1>Good morning, {firstName}.</h1>

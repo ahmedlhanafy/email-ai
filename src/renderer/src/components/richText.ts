@@ -41,11 +41,6 @@ export function sanitizeComposeHtml(html: string): string {
   )
 }
 
-/** True when the string contains any HTML tag (used to decide HTML vs plain quoting). */
-export function looksLikeHtml(s: string | null | undefined): boolean {
-  return typeof s === 'string' && /<[a-z][\s\S]*>/i.test(s)
-}
-
 /** Convert plain text to minimal HTML (escaped, newlines -> <br>) for seeding the editor. */
 export function plainTextToHtml(text: string): string {
   if (text === '') return ''

@@ -21,9 +21,9 @@ const TOOLBAR: Cmd[] = [
   { kind: 'cmd', command: 'underline', active: 'underline', label: 'Underline', glyph: 'U' },
   { kind: 'cmd', command: 'insertUnorderedList', active: 'insertUnorderedList', label: 'Bulleted list', glyph: '•' },
   { kind: 'cmd', command: 'insertOrderedList', active: 'insertOrderedList', label: 'Numbered list', glyph: '1.' },
-  { kind: 'link', label: 'Insert link', glyph: '🔗' },
-  { kind: 'unlink', label: 'Remove link', glyph: '⛓' },
-  { kind: 'clear', label: 'Remove formatting', glyph: '⌫' }
+  { kind: 'link', label: 'Insert link', glyph: 'Link' },
+  { kind: 'unlink', label: 'Remove link', glyph: 'Unlink' },
+  { kind: 'clear', label: 'Remove formatting', glyph: 'Clear' }
 ]
 
 const toolbarStyle: React.CSSProperties = {
