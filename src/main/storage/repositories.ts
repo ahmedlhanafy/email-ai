@@ -24,10 +24,11 @@ import {
   type ProviderThreadId
 } from '@shared/domain/ids'
 import {
-  AI_LABELS,
-  AI_LABEL_COLORS,
+  DEFAULT_AI_LABELS,
+  OTHER_AI_LABEL_NAME,
   familyOf,
   type Account,
+  type AiLabelDef,
   type Attachment,
   type Draft,
   type DraftMode,
@@ -44,6 +45,7 @@ import {
 } from '@shared/domain/model'
 import type { SendInput } from '../providers/types'
 import type { EmbedBackend } from '@shared/domain/ai'
+import type { ContactSuggestion } from '@shared/ipc/contract'
 
 export interface SyncStateDTO {
   accountId: AccountId
@@ -82,6 +84,13 @@ export interface UpsertMessageInput {
   isRead: boolean
   isStarred: boolean
   folder: string
+  /**
+   * Additional well-known folder placements beyond the primary `folder`. Providers whose model lets
+   * one message live in several folders at once (e.g. Gmail mail-to-self carries both SENT and INBOX)
+   * surface the secondary placements here so the message shows up in each. Each entry becomes a second
+   * well-known folder label. Default [].
+   */
+  extraFolders?: string[]
   attachments: Attachment[]
   /** provider-native label/category names (default []) */
   providerLabels?: string[]
@@ -543,6 +552,19 @@ class MessagesRepo {
       wellKnown: wellKnownOf(input.folder)
     })
     this.labels.assign(id, folderLabelId, 'provider')
+    // Secondary placements (e.g. a Gmail mail-to-self that is in both Sent and Inbox): attach each as
+    // its own well-known folder label so the message surfaces in every folder it belongs to. Skip any
+    // that duplicate the primary folder. ensureLabel dedupes by (name, kind, account).
+    for (const extra of input.extraFolders ?? []) {
+      if (extra.trim().toLowerCase() === input.folder.trim().toLowerCase()) continue
+      const extraLabelId = this.labels.ensureLabel({
+        accountId: input.accountId,
+        name: titleCase(extra),
+        kind: 'folder',
+        wellKnown: wellKnownOf(extra)
+      })
+      this.labels.assign(id, extraLabelId, 'provider')
+    }
     for (const name of input.providerLabels ?? []) {
       const labelId = this.labels.ensureLabel({ accountId: input.accountId, name, kind: 'category' })
       this.labels.assign(id, labelId, 'provider')
@@ -608,8 +630,91 @@ class MessagesRepo {
     return rows.map((r) => asMessageId(r.id))
   }
 
+  /** Every message id, newest first, up to `limit` — drives a full re-label sweep over existing mail. */
+  listAllIds(limit: number): MessageId[] {
+    const rows = this.db
+      .prepare(`SELECT id FROM messages ORDER BY date DESC LIMIT ?`)
+      .all(limit) as Array<{ id: string }>
+    return rows.map((r) => asMessageId(r.id))
+  }
+
   count(): number {
     return (this.db.prepare(`SELECT COUNT(*) as c FROM messages`).get() as { c: number }).c
+  }
+
+  /**
+   * Recipient autocomplete mined from existing mail (there is no contacts table). Unions every address
+   * seen in from_json (a single {name?,email} object → json_extract), to_json and cc_json (arrays →
+   * json_each), aggregates by lowercased email with a frequency count, the most-recent message date as
+   * lastSeen, and a representative display name (the most-recent non-empty name). Matches `query` as a
+   * case-insensitive substring of the email or name; scopes by `accountIds` when given; orders by
+   * frequency desc then recency. Empty-email rows are dropped.
+   */
+  searchContacts(
+    query: string,
+    opts: { accountIds?: AccountId[]; limit?: number } = {}
+  ): ContactSuggestion[] {
+    const limit = opts.limit ?? 8
+    const q = `%${query.trim().toLowerCase()}%`
+
+    const accountFilter =
+      opts.accountIds && opts.accountIds.length > 0
+        ? ` WHERE account_id IN (${opts.accountIds.map(() => '?').join(',')})`
+        : ''
+    const accountParams = opts.accountIds && opts.accountIds.length > 0 ? opts.accountIds : []
+
+    // Each leg yields (email, name, date). from_json is a single object; to/cc are arrays.
+    const sql = `
+      WITH addrs AS (
+        SELECT json_extract(from_json, '$.email') AS email,
+               json_extract(from_json, '$.name')  AS name,
+               date
+          FROM messages${accountFilter}
+        UNION ALL
+        SELECT json_extract(t.value, '$.email') AS email,
+               json_extract(t.value, '$.name')  AS name,
+               m.date
+          FROM messages m, json_each(m.to_json) t${accountFilter ? accountFilter.replace('account_id', 'm.account_id') : ''}
+        UNION ALL
+        SELECT json_extract(cc.value, '$.email') AS email,
+               json_extract(cc.value, '$.name')  AS name,
+               m.date
+          FROM messages m, json_each(m.cc_json) cc${accountFilter ? accountFilter.replace('account_id', 'm.account_id') : ''}
+      )
+      SELECT lower(email) AS email,
+             (SELECT a2.name FROM addrs a2
+               WHERE lower(a2.email) = lower(addrs.email) AND a2.name IS NOT NULL AND a2.name <> ''
+               ORDER BY a2.date DESC LIMIT 1) AS name,
+             COUNT(*) AS frequency,
+             MAX(date) AS lastSeen
+        FROM addrs
+       WHERE email IS NOT NULL AND email <> ''
+         AND (lower(email) LIKE ? OR lower(COALESCE(name, '')) LIKE ?)
+       GROUP BY lower(email)
+       ORDER BY frequency DESC, lastSeen DESC
+       LIMIT ?
+    `
+    // Params are bound positionally in source order: each `${accountFilter}` leg (×3), then q, q, limit.
+    const params: unknown[] = [
+      ...accountParams,
+      ...accountParams,
+      ...accountParams,
+      q,
+      q,
+      limit
+    ]
+    const rows = this.db.prepare(sql).all(...params) as Array<{
+      email: string
+      name: string | null
+      frequency: number
+      lastSeen: number
+    }>
+    return rows.map((r) => ({
+      email: r.email,
+      ...(r.name ? { name: r.name } : {}),
+      frequency: r.frequency,
+      lastSeen: r.lastSeen
+    }))
   }
 
   /**
@@ -747,10 +852,27 @@ class LabelsRepo {
     return id
   }
 
+  /**
+   * Seed the built-in AI categories from DEFAULT_AI_LABELS as account-global category rows
+   * (kind='category', builtin=1) carrying their description, sort_order (seed index) and color.
+   * Idempotent on every boot: only inserts a default when a same-named category row is absent, so it
+   * never clobbers a user's edits or re-creates a label they deleted within the same session boot.
+   */
   ensureAiLabels(): void {
-    for (const name of AI_LABELS) {
-      this.ensureLabel({ accountId: null, name, kind: 'system', color: AI_LABEL_COLORS[name] })
-    }
+    DEFAULT_AI_LABELS.forEach((d, i) => {
+      const existing = this.db
+        .prepare(
+          `SELECT id FROM labels WHERE kind = 'category' AND account_id IS NULL AND name = ?`
+        )
+        .get(d.name) as { id: string } | undefined
+      if (existing) return
+      this.db
+        .prepare(
+          `INSERT INTO labels (id, account_id, name, kind, color, well_known, description, sort_order, builtin)
+           VALUES (?, NULL, ?, 'category', ?, NULL, ?, ?, 1)`
+        )
+        .run(newLabelId(), d.name, d.color, d.description, i)
+    })
   }
 
   assign(messageId: MessageId, labelId: LabelId, source: LabelSource, confidence?: number): void {
@@ -765,19 +887,19 @@ class LabelsRepo {
   /**
    * The AI category taxonomy is mutually exclusive: a message carries AT MOST ONE ai-sourced
    * category label at a time. Before (re)classifying, drop any existing ai-sourced rows that point
-   * at an AI taxonomy label (matched by the canonical system-label names, account-agnostic). Manual
-   * and provider labels are untouched. Returns nothing; callers assign the new category right after.
+   * at an AI category label. The taxonomy is now DYNAMIC, so we match every account-global
+   * kind='category' label via a subquery rather than a hardcoded name list. Manual and provider
+   * labels are untouched. Callers assign the new category right after.
    */
   clearAiCategory(messageId: MessageId): void {
     this.db
       .prepare(
         `DELETE FROM message_labels
          WHERE message_id = ? AND source = 'ai' AND label_id IN (
-           SELECT id FROM labels WHERE kind = 'system' AND account_id IS NULL
-             AND name IN (${AI_LABELS.map(() => '?').join(',')})
+           SELECT id FROM labels WHERE kind = 'category' AND account_id IS NULL
          )`
       )
-      .run(messageId, ...AI_LABELS)
+      .run(messageId)
   }
 
   /**
@@ -824,8 +946,122 @@ class LabelsRepo {
       name: r.name,
       kind: r.kind as LabelKind,
       color: r.color,
-      wellKnown: r.well_known as WellKnown | null
+      wellKnown: r.well_known as WellKnown | null,
+      description: r.description,
+      sortOrder: r.sort_order
     }))
+  }
+
+  /** Map a labels row into an AiLabelDef (category rows always have a color + description). */
+  private mapAiLabel(r: LabelRow): AiLabelDef {
+    return {
+      id: asLabelId(r.id),
+      name: r.name,
+      description: r.description ?? '',
+      color: r.color ?? '#7d8590',
+      sortOrder: r.sort_order,
+      builtin: !!r.builtin
+    }
+  }
+
+  /** The active AI classification taxonomy: account-global category labels, in display order. */
+  listAiLabels(): AiLabelDef[] {
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM labels WHERE kind = 'category' AND account_id IS NULL ORDER BY sort_order, name`
+      )
+      .all() as LabelRow[]
+    return rows.map((r) => this.mapAiLabel(r))
+  }
+
+  /**
+   * Whether an account-global category with this name already exists (case-insensitive). Guards the
+   * NULL-account_id hole: SQLite's UNIQUE(account_id, name, kind) treats every NULL account_id as
+   * distinct, so it does NOT prevent duplicate AI-category names on its own.
+   */
+  private aiLabelNameTaken(name: string, excludeId?: LabelId): boolean {
+    const row = this.db
+      .prepare(
+        `SELECT id FROM labels
+         WHERE kind = 'category' AND account_id IS NULL AND name = ? COLLATE NOCASE
+           AND (? IS NULL OR id <> ?)`
+      )
+      .get(name, excludeId ?? null, excludeId ?? null) as { id: string } | undefined
+    return !!row
+  }
+
+  /** Create a user AI category (builtin=0) at the end of the taxonomy (sort_order = max+1). */
+  createAiLabel(input: { name: string; description: string; color: string }): AiLabelDef {
+    if (this.aiLabelNameTaken(input.name)) {
+      throw new Error(`An AI label named "${input.name}" already exists`)
+    }
+    const max = this.db
+      .prepare(
+        `SELECT COALESCE(MAX(sort_order), -1) AS m FROM labels WHERE kind = 'category' AND account_id IS NULL`
+      )
+      .get() as { m: number }
+    const id = newLabelId()
+    this.db
+      .prepare(
+        `INSERT INTO labels (id, account_id, name, kind, color, well_known, description, sort_order, builtin)
+         VALUES (?, NULL, ?, 'category', ?, NULL, ?, ?, 0)`
+      )
+      .run(id, input.name, input.color, input.description, max.m + 1)
+    const r = this.db.prepare(`SELECT * FROM labels WHERE id = ?`).get(id) as LabelRow
+    return this.mapAiLabel(r)
+  }
+
+  /** Patch an AI category in place (name/description/color/sortOrder). Returns the updated def. */
+  updateAiLabel(
+    id: LabelId,
+    patch: { name?: string; description?: string; color?: string; sortOrder?: number }
+  ): AiLabelDef {
+    const sets: string[] = []
+    const params: Record<string, unknown> = { id }
+    if (patch.name !== undefined) {
+      if (this.aiLabelNameTaken(patch.name, id)) {
+        throw new Error(`An AI label named "${patch.name}" already exists`)
+      }
+      sets.push('name = @name')
+      params.name = patch.name
+    }
+    if (patch.description !== undefined) {
+      sets.push('description = @description')
+      params.description = patch.description
+    }
+    if (patch.color !== undefined) {
+      sets.push('color = @color')
+      params.color = patch.color
+    }
+    if (patch.sortOrder !== undefined) {
+      sets.push('sort_order = @sortOrder')
+      params.sortOrder = patch.sortOrder
+    }
+    if (sets.length > 0) {
+      this.db
+        .prepare(
+          `UPDATE labels SET ${sets.join(', ')} WHERE id = @id AND kind = 'category' AND account_id IS NULL`
+        )
+        .run(params)
+    }
+    const r = this.db.prepare(`SELECT * FROM labels WHERE id = ?`).get(id) as LabelRow | undefined
+    if (!r) throw new Error('ai label not found')
+    return this.mapAiLabel(r)
+  }
+
+  /**
+   * Delete an AI category. message_labels rows referencing it cascade-delete via the FK. The fixed
+   * "Other" catch-all is protected: it must always exist as the classifier's fallback target, so a
+   * delete attempt on it is rejected.
+   */
+  deleteAiLabel(id: LabelId): void {
+    const r = this.db
+      .prepare(`SELECT name FROM labels WHERE id = ? AND kind = 'category' AND account_id IS NULL`)
+      .get(id) as { name: string } | undefined
+    if (r && r.name.toLowerCase() === OTHER_AI_LABEL_NAME.toLowerCase()) {
+      throw new Error(`The "${OTHER_AI_LABEL_NAME}" category is fixed and cannot be deleted`)
+    }
+    this.db.prepare(`DELETE FROM labels WHERE id = ? AND kind = 'category'`).run(id)
   }
 }
 
@@ -1429,6 +1665,17 @@ class OutboxRepo {
     }
   }
 
+  /**
+   * Recover rows orphaned by a crash between claimNext() (flip to 'sending') and markSent/markFailed:
+   * such rows are stuck in 'sending' and claimNext only sees 'queued', so they'd never retry. Requeue
+   * them as due now. Run once at startup before the first drain. Returns the number of rows recovered.
+   */
+  requeueStuck(now: number = Date.now()): number {
+    return this.db
+      .prepare(`UPDATE outbox SET status = 'queued', next_attempt_at = ? WHERE status = 'sending'`)
+      .run(now).changes
+  }
+
   list(status?: OutboxStatus): OutboxItem[] {
     const rows = (
       status
@@ -1597,6 +1844,9 @@ interface LabelRow {
   kind: string
   color: string | null
   well_known: string | null
+  description: string | null
+  sort_order: number
+  builtin: number
 }
 interface SyncStateRow {
   account_id: string

@@ -8,7 +8,7 @@ import { Repositories } from '../storage/repositories'
 import { Suite, assert, assertEqual } from './harness'
 import type { Logger } from '../core/logger'
 import { newAccountId, asProviderMessageId, asProviderThreadId } from '@shared/domain/ids'
-import { familyOf, AI_LABELS, type Account } from '@shared/domain/model'
+import { familyOf, DEFAULT_AI_LABELS, type Account } from '@shared/domain/model'
 
 export async function storageSuite(log: Logger): Promise<Suite> {
   const s = new Suite('storage', log)
@@ -42,10 +42,13 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     assertEqual(got!.email, 'ahmed@gmail.com', 'email roundtrip')
   })
 
-  await s.check('AI labels seeded (7)', () => {
+  await s.check('AI labels seeded', () => {
     repos.labels.ensureAiLabels()
-    const sys = repos.labels.listAll().filter((l) => l.kind === 'system')
-    assertEqual(sys.length, AI_LABELS.length, 'system label count')
+    // Built-in AI labels are now the dynamic, account-global category taxonomy (kind='category'),
+    // not kind='system'. listAiLabels() returns exactly that set in display order — the full
+    // DEFAULT_AI_LABELS seed (the heuristic built-ins plus the fixed "Other" catch-all).
+    const cats = repos.labels.listAiLabels()
+    assertEqual(cats.length, DEFAULT_AI_LABELS.length, 'AI category count')
   })
 
   const providerId = asProviderMessageId('g-msg-1')
@@ -168,6 +171,23 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     assert(repos.outbox.list('sent').some((o) => o.id === id), 'markSent not persisted')
   })
 
+  await s.check('outbox requeueStuck recovers a row orphaned mid-send (crash recovery)', () => {
+    const id = repos.outbox.enqueue({
+      accountId,
+      draftId: null,
+      payload: { to: [{ email: 'a@x.com' }], subject: 'q2', bodyText: 'b' }
+    })
+    // Simulate a crash between claimNext() (flip to 'sending') and markSent/markFailed: the row is
+    // now stuck in 'sending', invisible to claimNext, so it would never retry without recovery.
+    const claimed = repos.outbox.claimNext()
+    assert(claimed && claimed.id === id, 'claimNext did not return the queued row')
+    assertEqual(claimed!.status, 'sending', 'claimed row flipped to sending')
+    repos.outbox.requeueStuck()
+    assert(repos.outbox.list('queued').some((o) => o.id === id), 'requeueStuck did not restore the stuck row to queued')
+    const reclaimed = repos.outbox.claimNext()
+    assert(reclaimed && reclaimed.id === id, 'requeued row must be claimable again')
+  })
+
   await s.check('pending_local_writes suppression round-trips + TTL sweep', () => {
     const fp = 'fp-test-1'
     repos.pendingWrites.add(fp, Date.now() - 10 * 60_000)
@@ -208,6 +228,38 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     repos.threads.unsnooze(threadId)
     assert(repos.threads.listDueSnoozed(Date.now()).length === 0, 'unsnooze must clear the due set')
     assert(inInbox(), 'thread stays in inbox after unsnooze')
+  })
+
+  await s.check('mail-to-self (extraFolders) shows in BOTH inbox and sent', () => {
+    // Gmail files a message-to-self under both SENT and INBOX. The provider reports the primary
+    // folder as 'sent' plus an 'inbox' extra placement; storage must surface it in each listing.
+    const selfThread = asProviderThreadId('g-thr-self')
+    const res = repos.messages.upsert({
+      accountId,
+      providerId: asProviderMessageId('g-msg-self'),
+      providerThreadId: selfThread,
+      internetMessageId: '<self@mail>',
+      from: { name: 'Ahmed', email: 'ahmed@gmail.com' },
+      to: [{ email: 'ahmed@gmail.com' }],
+      cc: [],
+      subject: 'Note to self',
+      snippet: 'remember the deposit',
+      bodyText: 'remember the deposit',
+      bodyHtml: null,
+      date: Date.now(),
+      isRead: false,
+      isStarred: false,
+      folder: 'sent',
+      extraFolders: ['inbox'],
+      attachments: []
+    })
+    const tid = res.threadId
+    const inFolder = (f: 'inbox' | 'sent'): boolean =>
+      repos.threads.list({ folder: f }).some((t) => t.id === tid)
+    assert(inFolder('sent'), 'mail-to-self must appear in Sent')
+    assert(inFolder('inbox'), 'mail-to-self must appear in Inbox')
+    // And it counts toward the unread badge (it is unread + in inbox).
+    assert(repos.threads.inboxUnreadTotal([accountId]) >= 1, 'mail-to-self must count toward inbox unread')
   })
 
   await s.check('one-shot reminder fires exactly once (markFired excludes from listDue)', () => {

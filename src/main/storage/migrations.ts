@@ -1,5 +1,6 @@
 import type { DB } from './db'
 import type { Logger } from '../core/logger'
+import { DEFAULT_AI_LABELS } from '@shared/domain/model'
 
 export interface MigrationCtx {
   embeddingDim: number
@@ -349,6 +350,36 @@ const migrations: Migration[] = [
       // bumps (not just on backend/dim change). Default 0 marks pre-scheme indexes so the first run
       // under a non-zero EMBED_SCHEME_VERSION triggers a one-time re-embed.
       db.exec(`ALTER TABLE embed_state ADD COLUMN embed_scheme INTEGER NOT NULL DEFAULT 0;`)
+    }
+  },
+  {
+    version: 8,
+    name: 'ai-label-descriptions',
+    up: (db) => {
+      // AI labels become a DYNAMIC, user-editable taxonomy. Each AI category carries a free-text
+      // description the LLM uses to classify, a display sort_order, and a builtin flag distinguishing
+      // the 7 seeded defaults from user-created labels. The single source of truth stays the `labels`
+      // table (kind='category', account_id IS NULL); label_id remains the stable identity so
+      // rename/recolor/delete flow through message_labels automatically.
+      db.exec(`
+        ALTER TABLE labels ADD COLUMN description TEXT;
+        ALTER TABLE labels ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE labels ADD COLUMN builtin INTEGER NOT NULL DEFAULT 0;
+      `)
+
+      // Convert the existing seeded built-in AI labels (account-global, not well-known, previously
+      // seeded as kind='system' or already 'category') into the new dynamic category shape: stamp
+      // kind='category', builtin=1, and apply the default description + sort_order + color by name.
+      const update = db.prepare(
+        `UPDATE labels
+           SET kind = 'category', builtin = 1, description = @description,
+               sort_order = @sortOrder, color = @color
+         WHERE account_id IS NULL AND well_known IS NULL
+           AND kind IN ('system', 'category') AND name = @name`
+      )
+      DEFAULT_AI_LABELS.forEach((d, i) => {
+        update.run({ name: d.name, description: d.description, sortOrder: i, color: d.color })
+      })
     }
   }
 ]

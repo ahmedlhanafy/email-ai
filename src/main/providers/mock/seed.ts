@@ -147,7 +147,7 @@ const SEED: SeedSpec[] = [
     body: 'Thanks for your payment of $144.00 for the Figma Organization plan, billed annually. View or download your receipt.',
     agoMs: 1 * DAY + 1 * HOUR,
     isRead: true,
-    folder: 'sent items',
+    folder: 'sent',
     labels: ['Finance']
   },
   {
@@ -161,7 +161,7 @@ const SEED: SeedSpec[] = [
     body: 'Hey! Want to grab lunch Friday around 12:30? Thinking that ramen place near your office. Let me know.',
     agoMs: 2 * DAY + 3 * HOUR,
     isRead: true,
-    folder: 'junk email'
+    folder: 'spam'
   },
   {
     provider: 'microsoft',

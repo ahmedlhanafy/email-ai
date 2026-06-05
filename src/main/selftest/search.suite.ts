@@ -102,13 +102,19 @@ export async function searchSuite(c: CoreContainer): Promise<Suite> {
       ).length
     }
     assert(aiCategoryCount() === 1, `expected one AI category before relabel, got ${aiCategoryCount()}`)
-    // Swap to a different AI category, then to a third — must never accumulate.
-    const fyiId = repos.labels.ensureLabel({ accountId: null, name: 'FYI', kind: 'system' })
-    repos.tx(() => repos.labels.assignAiCategory(m!.id, fyiId, 0.9))
+    // Swap to a different AI category, then to a third — must never accumulate. The taxonomy is now
+    // dynamic (kind='category' rows seeded by ensureAiLabels), so resolve the real category label ids
+    // rather than fabricating ad-hoc rows: assignAiCategory clears prior categories by matching those
+    // same kind='category' rows, which is exactly the mutual-exclusivity invariant under test.
+    const defByName = new Map(repos.labels.listAiLabels().map((d) => [d.name, d.id]))
+    const fyiId = defByName.get('FYI')
+    assert(fyiId, 'seeded FYI category not found')
+    repos.tx(() => repos.labels.assignAiCategory(m!.id, fyiId!, 0.9))
     assert(aiLabelOf(m!) === 'FYI', `expected FYI after relabel, got ${aiLabelOf(m!)}`)
     assert(aiCategoryCount() === 1, `relabel accumulated ${aiCategoryCount()} AI categories`)
-    const meetingId = repos.labels.ensureLabel({ accountId: null, name: 'Meeting', kind: 'system' })
-    repos.tx(() => repos.labels.assignAiCategory(m!.id, meetingId, 0.9))
+    const meetingId = defByName.get('Meeting')
+    assert(meetingId, 'seeded Meeting category not found')
+    repos.tx(() => repos.labels.assignAiCategory(m!.id, meetingId!, 0.9))
     assert(aiLabelOf(m!) === 'Meeting', `expected Meeting after relabel, got ${aiLabelOf(m!)}`)
     assert(aiCategoryCount() === 1, `second relabel accumulated ${aiCategoryCount()} AI categories`)
   })
