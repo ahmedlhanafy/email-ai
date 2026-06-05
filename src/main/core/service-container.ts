@@ -16,10 +16,12 @@ import type { EmbeddingIndexer } from '../search/embedding-indexer'
 import type { Labeler } from '../labeling/labeler'
 import type { QueryService } from '../nlquery/query-service'
 import type { SmartReplyService } from '../replies/smart-reply-service'
+import type { ComposeAssistService } from '../replies/compose-assist-service'
 import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 import type { Notifier } from '../heartbeat/notifier'
 import type { SnoozeEngine } from '../heartbeat/snooze-engine'
+import type { DevStatusService } from '../dev/dev-status-service'
 
 /**
  * Always-present boot dependencies, constructed before any storage/service init.
@@ -55,7 +57,10 @@ export interface AppContainer extends CoreContainer {
   labeler: Labeler
   nlQuery: QueryService
   smartReply: SmartReplyService
+  composeAssist: ComposeAssistService
   catchUp: CatchMeUpService
   heartbeat: HeartbeatService
   snooze: SnoozeEngine
+  /** Dev-only background-process status aggregator (taps the bus, pushes 'dev:status'). Absent in prod. */
+  devStatus?: DevStatusService
 }

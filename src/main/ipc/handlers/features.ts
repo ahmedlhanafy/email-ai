@@ -2,9 +2,6 @@ import type { AppContainer } from '../../core/service-container'
 
 /** Phase 5/6 handlers: natural-language ask, catch-me-up, reminders + nudges. */
 export function registerFeatureHandlers(c: AppContainer): void {
-  // ---- ask ----
-  c.registry.handle('ask:query', ({ question, accountIds }) => c.nlQuery.ask(question, accountIds))
-
   // ---- catch-me-up ----
   c.registry.handle('catchup:get', ({ accountIds, sinceHours }) =>
     c.catchUp.getDigest({ accountIds, sinceHours })
@@ -26,6 +23,12 @@ export function registerFeatureHandlers(c: AppContainer): void {
 
   // ---- nudges ----
   c.registry.handle('nudges:list', () => c.heartbeat.listNudges())
+  c.registry.handle('nudges:refresh', () => {
+    // Run the detectors now (not just on the scheduler tick) so Refresh surfaces freshly-arrived
+    // action-needed mail / newly-due reminders, then return the recomputed active set.
+    c.heartbeat.runDetectorsOnce()
+    return c.heartbeat.listNudges()
+  })
   c.registry.handle('nudges:dismiss', ({ id }) => {
     c.heartbeat.dismissNudge(id)
     return { ok: true as const }

@@ -18,6 +18,12 @@ export function registerMailHandlers(c: AppContainer): void {
 
   c.registry.handle('mail:listLabels', () => repos.labels.listAll())
 
+  // Recipient autocomplete mined from existing mail (no contacts table). An empty/whitespace query
+  // returns the top contacts overall (the `%%` LIKE matches everything).
+  c.registry.handle('contacts:search', ({ query, accountIds, limit }) =>
+    repos.messages.searchContacts(query, { accountIds, limit })
+  )
+
   c.registry.handle('mail:getAttachment', async ({ messageId, attachmentId }) => {
     const resolved = repos.messages.resolveAttachment(messageId, attachmentId)
     if (!resolved) throw new Error('attachment not found')
@@ -70,5 +76,37 @@ export function registerMailHandlers(c: AppContainer): void {
     const label = repos.labels.listAll().find((l) => l.id === id)
     if (!label) throw new Error('failed to create label')
     return label
+  })
+
+  // AI label (category) taxonomy CRUD. The labels table is the single source of truth; edits apply
+  // to NEW mail automatically, and aiLabels:reclassify re-runs the model over existing mail on demand.
+  c.registry.handle('aiLabels:list', () => repos.labels.listAiLabels())
+
+  c.registry.handle('aiLabels:create', ({ name, description, color }) => {
+    const trimmed = name.trim()
+    if (!trimmed) throw new Error('Label name is required')
+    return repos.labels.createAiLabel({ name: trimmed, description: description.trim(), color })
+  })
+
+  c.registry.handle('aiLabels:update', ({ id, ...patch }) => {
+    // Trim a renamed label and reject an empty result (IPC is a trust boundary; the UI also guards).
+    if (patch.name !== undefined) {
+      const trimmed = patch.name.trim()
+      if (!trimmed) throw new Error('Label name is required')
+      patch.name = trimmed
+    }
+    if (patch.description !== undefined) patch.description = patch.description.trim()
+    return repos.labels.updateAiLabel(id, patch)
+  })
+
+  c.registry.handle('aiLabels:delete', ({ id }) => {
+    repos.labels.deleteAiLabel(id)
+    return { ok: true as const }
+  })
+
+  // Fire-and-forget: progress arrives via the existing 'labels:assigned' events the drain emits.
+  c.registry.handle('aiLabels:reclassify', () => {
+    void c.labeler.reclassifyAll()
+    return { ok: true as const }
   })
 }

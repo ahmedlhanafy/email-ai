@@ -34,11 +34,10 @@ const settingsPatchSchema = z
     ollamaModel: z.string().min(1),
     chatProvider: z.enum(['ollama', 'anthropic', 'openai']),
     chatModel: z.string().min(1),
-    embeddingModel: z.string().min(1),
-    embeddingDim: z.number().int().positive(),
     quietHours: quietHoursSchema,
     notificationsEnabled: z.boolean(),
-    theme: z.enum(['system', 'light', 'dark'])
+    theme: z.enum(['system', 'light', 'dark']),
+    composeInNewWindow: z.boolean()
   })
   .strict()
   .partial()
@@ -68,11 +67,6 @@ export function registerSettingsHandlers(c: AppContainer): void {
     // quietHours / notificationsEnabled / theme need no explicit re-arm: the heartbeat/snooze sweeps
     // read config live each tick, and theme is renderer-applied.
     return c.config.safeView()
-  })
-
-  c.registry.handle('settings:getSignature', ({ accountId }) => {
-    const account = c.repos.accounts.get(accountId)
-    return { signature: account?.signature ?? null }
   })
 
   c.registry.handle('settings:setSignature', ({ accountId, signature }) => {
