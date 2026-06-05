@@ -17,12 +17,3 @@ export function openDatabase(dbFile: string, log: Logger): DB {
   log.info(`sqlite ${sqliteRow.v} · sqlite-vec ${row.v} · ${dbFile}`)
   return db
 }
-
-export function hasVec(db: DB): boolean {
-  try {
-    db.prepare('select vec_version()').get()
-    return true
-  } catch {
-    return false
-  }
-}

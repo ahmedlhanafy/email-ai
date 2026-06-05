@@ -131,10 +131,6 @@ export class SearchService {
     void accountIds // account scoping is applied by the caller against the hydrated message
     return [...scores.entries()].sort((a, b) => b[1] - a[1]).map(([id, score]) => ({ id, score }))
   }
-
-  semantic(query: string, limit: number): Promise<SearchResultItem[]> {
-    return this.hybrid(query, { limit })
-  }
 }
 
 /** Narrow the parsed filters (main-only WellKnownFolder) to the renderer-safe echo shape. */
