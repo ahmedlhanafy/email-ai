@@ -1,49 +1,160 @@
-<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Email AI — Explorations</title>
-<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
-<style>
-*{box-sizing:border-box}
-html,body{margin:0;height:100%}
-body{display:flex;flex-direction:column;background:#fff;font-family:Inter,sans-serif;color:#111}
-.bar{display:flex;align-items:center;gap:4px;flex-wrap:wrap;padding:8px 14px;border-bottom:1px solid #ededed;background:#fff}
-.tab{font:inherit;font-size:12.5px;color:#888;background:none;border:none;padding:6px 11px;border-radius:6px;cursor:pointer;white-space:nowrap}
-.tab:hover{color:#111;background:#f6f6f6}
-.tab.on{color:#111;background:#111;color:#fff}
-.spacer{flex:1}
-.nav{font-size:12px;color:#bbb;display:flex;gap:10px;align-items:center}
-.nav kbd{font:inherit;font-size:11px;color:#999;border:1px solid #e5e5e5;border-radius:4px;padding:1px 6px}
-.openf{font-size:12px;color:#111;text-decoration:none;border-bottom:1px solid #111;padding-bottom:1px}
-.stage{flex:1;overflow:auto;background:#fff;display:flex;justify-content:center}
-iframe{width:1280px;border:0;background:#fff}
-</style></head><body>
-<div class="bar">
-  <button class="tab" data-i="0" data-src="nb-01-ruled-notebook.html" data-title="Ruled Notebook">1. Ruled Notebook</button><button class="tab" data-i="1" data-src="nb-03-command-first.html" data-title="Command-First Companion">2. Command-First Companion</button><button class="tab" data-i="2" data-src="nb-05-brief-first.html" data-title="Brief-First / Morning Paper">3. Brief-First / Morning Paper</button><button class="tab" data-i="3" data-src="nb-02-reading-list.html" data-title="Editorial Reading List">4. Editorial Reading List</button><button class="tab" data-i="4" data-src="nb-06-quiet-triage.html" data-title="Quiet Triage Stack">5. Quiet Triage Stack</button><button class="tab" data-i="5" data-src="nb-04-split-companion.html" data-title="Split Companion">6. Split Companion</button>
-  <span class="spacer"></span>
-  <span class="nav"><kbd>←</kbd><kbd>→</kbd> switch</span>
-  <a class="openf" id="openf" href="#" target="_blank">Open standalone ↗</a>
-</div>
-<div class="stage"><iframe id="frame" src=""></iframe></div>
-<script>
-const tabs=[...document.querySelectorAll('.tab')];
-const frame=document.getElementById('frame');
-const openf=document.getElementById('openf');
-let cur=0;
-function show(i){
-  cur=(i+tabs.length)%tabs.length;
-  tabs.forEach((t,j)=>t.classList.toggle('on',j===cur));
-  const src=tabs[cur].dataset.src;
-  frame.src=src; openf.href=src;
-  document.title='Email AI — '+tabs[cur].dataset.title;
-}
-tabs.forEach((t,i)=>t.onclick=()=>show(i));
-window.addEventListener('keydown',e=>{
-  if(e.key==='ArrowRight')show(cur+1);
-  if(e.key==='ArrowLeft')show(cur-1);
-});
-// size iframe to viewport height
-function fit(){frame.style.height=(window.innerHeight-document.querySelector('.bar').offsetHeight)+'px';}
-window.addEventListener('resize',fit); fit();
-show(0);
-</script>
-</body></html>
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Lumen — Layout Explorations (real UI)</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400;1,500&display=swap" />
+  <link rel="stylesheet" href="_app.css" />
+  <style>
+    /* Index page chrome — built only from app tokens. */
+    body{
+      display:block;
+      background:var(--backdrop);
+      color:var(--ink);
+      min-height:100%;
+    }
+    .gx-page{
+      max-width:820px;
+      margin:0 auto;
+      padding:88px 40px 96px;
+    }
+    .gx-eyebrow{
+      font-family:var(--sans);
+      font-size:11px; letter-spacing:.2em; text-transform:uppercase;
+      color:var(--gray-2);
+      margin-bottom:18px;
+    }
+    .gx-h1{
+      font-family:var(--serif);
+      font-weight:500; font-size:38px; line-height:1.12; letter-spacing:-.015em;
+      color:var(--ink);
+    }
+    .gx-h1 em{ font-style:italic; color:var(--ink-2); }
+    .gx-sub{
+      font-family:var(--serif);
+      font-size:18px; line-height:1.6; color:var(--gray-1);
+      margin-top:18px; max-width:640px;
+    }
+    .gx-note{
+      font-family:var(--sans);
+      font-size:13px; color:var(--gray-1);
+      margin-top:22px;
+    }
+    .gx-note a{
+      color:var(--ink); text-decoration:none;
+      border-bottom:1px solid var(--gray-3);
+      padding-bottom:1px;
+      transition:border-color .15s ease;
+    }
+    .gx-note a:hover{ border-bottom-color:var(--ink); }
+
+    .gx-rule{ height:1px; background:var(--line); border:none; margin:40px 0 36px; }
+
+    .gx-grid{
+      display:grid;
+      grid-template-columns:1fr 1fr;
+      gap:18px;
+    }
+    .gx-card{
+      display:block;
+      text-decoration:none;
+      background:var(--paper);
+      border:1px solid var(--line-soft);
+      border-radius:13px;
+      padding:26px 26px 24px;
+      box-shadow:0 1px 2px rgba(0,0,0,.03);
+      transition:border-color .16s ease, box-shadow .18s ease, transform .18s cubic-bezier(.4,0,.2,1);
+    }
+    .gx-card:hover{
+      border-color:var(--gray-3);
+      box-shadow:0 14px 36px rgba(0,0,0,.08), 0 2px 6px rgba(0,0,0,.04);
+      transform:translateY(-3px);
+    }
+    .gx-card-eyebrow{
+      font-family:var(--sans);
+      font-size:10px; letter-spacing:.2em; text-transform:uppercase;
+      color:var(--gray-2);
+    }
+    .gx-card-title{
+      font-family:var(--serif);
+      font-weight:500; font-size:24px; line-height:1.14; letter-spacing:-.012em;
+      color:var(--ink);
+      margin-top:14px;
+    }
+    .gx-card-desc{
+      font-family:var(--sans);
+      font-size:13px; line-height:1.5; color:var(--gray-1);
+      margin-top:11px;
+    }
+    .gx-card-go{
+      font-family:var(--sans);
+      font-size:11.5px; letter-spacing:.02em; color:var(--gray-2);
+      margin-top:18px;
+      display:inline-flex; align-items:center; gap:6px;
+      transition:color .15s ease;
+    }
+    .gx-card:hover .gx-card-go{ color:var(--ink); }
+
+    @media (max-width:680px){
+      .gx-page{ padding:56px 22px 64px; }
+      .gx-h1{ font-size:30px; }
+      .gx-grid{ grid-template-columns:1fr; }
+    }
+  </style>
+</head>
+<body>
+  <main class="gx-page">
+    <div class="gx-eyebrow">Lumen</div>
+    <h1 class="gx-h1">Lumen — Layout Explorations <em>(real UI)</em></h1>
+    <p class="gx-sub">
+      Four concepts built from the app's own components — a pending-focused home, a top-bar nudges menu, and an Ask-AI command palette.
+    </p>
+    <p class="gx-note">
+      Open the base reference: <a href="_base.html">current app &rarr;</a>
+    </p>
+
+    <hr class="gx-rule" />
+
+    <div class="gx-grid">
+      <a class="gx-card" href="real-1-brief-home.html">
+        <div class="gx-card-eyebrow">Concept 1</div>
+        <div class="gx-card-title">Brief Home</div>
+        <p class="gx-card-desc">
+          A full-width editorial home that replaces the panes — one hero brief card frames the single can't-wait item, with the rest demoted to an "also pending" block.
+        </p>
+        <span class="gx-card-go">Open concept &rarr;</span>
+      </a>
+
+      <a class="gx-card" href="real-2-spotlight-strip.html">
+        <div class="gx-card-eyebrow">Concept 2</div>
+        <div class="gx-card-title">Spotlight Strip</div>
+        <p class="gx-card-desc">
+          The real two-pane inbox, with a pinned spotlight card and a compact "pending on you" cluster riding above the list — collapsible to a thin summary strip.
+        </p>
+        <span class="gx-card-go">Open concept &rarr;</span>
+      </a>
+
+      <a class="gx-card" href="real-3-palette-home.html">
+        <div class="gx-card-eyebrow">Concept 3</div>
+        <div class="gx-card-title">Palette Home</div>
+        <p class="gx-card-desc">
+          A calm focus state — one centered hero card above a docked, always-open command palette that doubles as the home's hub for search and Ask-AI answers.
+        </p>
+        <span class="gx-card-go">Open concept &rarr;</span>
+      </a>
+
+      <a class="gx-card" href="real-4-triage-deck.html">
+        <div class="gx-card-eyebrow">Concept 4</div>
+        <div class="gx-card-title">Triage Deck</div>
+        <p class="gx-card-desc">
+          A one-at-a-time deck built from the reading vocabulary — the top pending item fills a stacked card with Snooze / Next controls and a Reply primary.
+        </p>
+        <span class="gx-card-go">Open concept &rarr;</span>
+      </a>
+    </div>
+  </main>
+</body>
+</html>

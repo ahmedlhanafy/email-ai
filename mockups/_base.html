@@ -1,0 +1,276 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lumen — current app (base reference)</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400;1,500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="_app.css" />
+</head>
+<body>
+<!-- This is a faithful static render of the CURRENT Lumen app, using the real styles.css and real
+     class names / markup straight from the components. Mail view (list + opened detail) with the
+     floating Companion open showing the morning brief. -->
+<div class="window reading">
+
+  <!-- ===== TitleBar (TitleBar.tsx) ===== -->
+  <div class="titlebar">
+    <div class="tb-left">
+      <button type="button" class="btn-reset menu-btn" title="Menu" aria-label="Open menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+    <div class="tb-search">
+      <span class="tb-search-ic">Search</span>
+      <input id="header-search-input" type="text" class="tb-search-input" placeholder="Search your mail…" autocomplete="off" spellcheck="false" />
+      <button type="button" class="btn-reset" title="Command palette" aria-label="Open command palette"><kbd>⌘K</kbd></button>
+    </div>
+    <div class="tb-right">
+      <button type="button" class="btn-reset tb-nudge" aria-label="Open nudges">Nudges<span class="ct">3</span></button>
+      <button type="button" class="btn-reset comp-toggle" aria-pressed="true" aria-label="Toggle Companion panel"><span class="dot"></span>Companion</button>
+      <span class="tb-day">Fri</span>
+    </div>
+  </div>
+
+  <!-- ===== Panes (App.tsx → InboxPane + ResizeHandle + DetailPane) ===== -->
+  <div class="panes">
+
+    <!-- ----- Inbox (InboxPane.tsx) ----- -->
+    <section class="inbox">
+      <div class="inbox-head">
+        <div class="ih-top">
+          <div class="crumb">Inbox</div>
+          <button type="button" class="compose-btn">Compose</button>
+        </div>
+        <h1>Good morning, Ahmed.</h1>
+        <div class="sub"><b>12 messages</b> · 5 want your attention</div>
+      </div>
+
+      <nav class="filterbar" aria-label="Filter conversations">
+        <button type="button" class="btn-reset active" aria-pressed="true">All</button>
+        <button type="button" class="btn-reset">Action needed</button>
+        <button type="button" class="btn-reset">Awaiting reply</button>
+        <button type="button" class="btn-reset">Receipts</button>
+        <button type="button" class="btn-reset">FYI</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn-reset selectall">Select all</button>
+        <span class="count">Showing all</span>
+      </nav>
+
+      <div class="list" role="listbox" aria-label="Inbox conversations">
+        <!-- ThreadRow.tsx markup -->
+        <article class="mail unread opened surfaced" role="option" aria-selected="true">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label action">Action needed</div>
+          <span class="cite-tag">↗ cited in chat</span>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Priya Nair</span>
+            <span class="subject">Q3 roadmap sign-off — need your call on scope cuts</span>
+            <span class="time">2d ago</span>
+          </div>
+          <div class="snippet">Ahmed — leadership locks the roadmap Friday EOD. I need you to confirm which two items we cut…</div>
+        </article>
+
+        <article class="mail unread" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label action">Action needed</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Azure DevOps</span>
+            <span class="subject">PR #4821 — auth token refresh awaits your review</span>
+            <span class="time">4h ago</span>
+          </div>
+          <div class="snippet">Marco requested your review. 3 files changed · blocking the release branch.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label awaiting">Awaiting reply</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Dana Whitfield</span>
+            <span class="subject">Re: Seattle role — quick intro call?</span>
+            <span class="time">1d ago</span>
+          </div>
+          <div class="snippet">Following up — would love 15 minutes this week to walk you through the team and the comp band.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label meeting">Meeting</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Calendar</span>
+            <span class="subject">RSVP: Design review — Thu 2:00 PM</span>
+            <span class="time">3h ago</span>
+          </div>
+          <div class="snippet">5 invitees · agenda attached. Awaiting your response.</div>
+        </article>
+
+        <article class="mail unread" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label">Receipt</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Concur</span>
+            <span class="subject">Expense report — March travel ($1,240) needs signature</span>
+            <span class="time">6h ago</span>
+          </div>
+          <div class="snippet">Your March travel report is ready to submit. Sign to release for approval.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label awaiting">Awaiting reply</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">You → Marco Reyes</span>
+            <span class="subject">Re: latency numbers for the p99 dashboard</span>
+            <span class="time">2d ago</span>
+          </div>
+          <div class="snippet">Sent — following up on the p99 regression. No reply yet.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label">FYI</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">The Pragmatic Engineer</span>
+            <span class="subject">The state of AI coding tools, mid-2026</span>
+            <span class="time">8h ago</span>
+          </div>
+          <div class="snippet">This week: the new wave of agentic IDEs, and what changed for platform teams…</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ----- Resize handle (ResizeHandle.tsx) ----- -->
+    <div class="resize-handle"></div>
+
+    <!-- ----- Detail (DetailPane.tsx) ----- -->
+    <section class="detail" style="display:flex">
+      <div class="detail-bar">
+        <button type="button" class="btn-reset d-close">← Inbox</button>
+        <div class="d-actions">
+          <button type="button" class="btn-reset">Reply</button>
+          <button type="button" class="btn-reset">Reply all</button>
+          <button type="button" class="btn-reset">Forward</button>
+          <button type="button" class="btn-reset">Smart reply</button>
+          <span class="d-sep" aria-hidden="true">·</span>
+          <button type="button" class="btn-reset">Archive</button>
+          <button type="button" class="btn-reset">Trash</button>
+          <button type="button" class="btn-reset">Delete</button>
+          <button type="button" class="btn-reset">Mark as spam</button>
+          <button type="button" class="btn-reset">Move to</button>
+          <button type="button" class="btn-reset">Snooze</button>
+        </div>
+      </div>
+      <div class="detail-scroll">
+        <div class="d-message">
+          <div class="d-label action">Action needed <button type="button" class="btn-reset d-label-x" title="Remove label">×</button></div>
+          <h1 class="d-subj">Q3 roadmap sign-off — need your call on scope cuts</h1>
+          <div class="d-meta">
+            <div class="d-from"><span class="d-name">Priya Nair</span><span class="d-email">priya.nair@microsoft.com</span></div>
+            <div class="d-time">Wed, Jun 3, 9:12 AM</div>
+          </div>
+          <div class="d-to" style="display:flex;gap:14px;align-items:center">
+            <span>to me</span>
+            <button type="button" class="btn-reset">☆ star</button>
+            <button type="button" class="btn-reset">mark unread</button>
+          </div>
+          <div class="d-rule"></div>
+          <div class="d-body">
+            <p>Ahmed —</p>
+            <p>Leadership locks the Q3 roadmap on Friday EOD. Before then I need your call on which two items we cut to protect the auth migration. My read is we defer the notifications revamp and the admin audit log, but you own that surface so I won't move without your sign-off.</p>
+            <p>Can you confirm by end of day Friday? If I don't hear back I'll have to present the conservative cut, which I don't think either of us wants.</p>
+            <p>— Priya</p>
+          </div>
+          <button type="button" class="btn-reset d-reply"><span class="ph">Reply…</span><span class="send">↵</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== Floating Companion (CompanionPane.tsx) ===== -->
+  <aside class="companion">
+    <div class="comp-head">
+      <div class="eyebrow">Companion</div>
+      <div class="title-row">
+        <h2>Beside your mail</h2>
+        <div class="comp-head-right">
+          <span class="status">caught up</span>
+          <button type="button" class="btn-reset comp-expand" title="Expand">Expand</button>
+          <button type="button" class="btn-reset comp-close" title="Hide companion">✕</button>
+        </div>
+      </div>
+    </div>
+    <div class="thread">
+      <section class="brief-card">
+        <div class="brief-eyebrow"><span>Your morning brief</span><span class="date">Friday, June 5</span></div>
+        <h1 class="brief-title">Good morning, Ahmed.<br /><em>Here's where things stand.</em></h1>
+        <p class="brief-lede">Five threads want your attention. The one that can't wait: Priya needs your Q3 scope-cut call before Friday EOD — it's been open two days.</p>
+        <hr class="brief-rule" />
+        <div class="brief">
+          <div class="brief-sec">
+            <div class="h"><span>Needs a decision</span><span class="n">2</span></div>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Priya Nair</span> <span class="b-sub">Q3 roadmap sign-off — scope cuts</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Azure DevOps</span> <span class="b-sub">PR #4821 awaits your review</span></span></button>
+          </div>
+          <div class="brief-sec">
+            <div class="h"><span>Waiting on you</span><span class="n">2</span></div>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Dana Whitfield</span> <span class="b-sub">Seattle role intro call</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Concur</span> <span class="b-sub">Sign March expense report</span></span></button>
+          </div>
+        </div>
+      </section>
+    </div>
+    <div class="composer">
+      <div class="suggest">
+        <button class="chip">What's still awaiting my reply?</button>
+        <button class="chip">How much did I spend this month?</button>
+        <button class="chip">What's on Friday?</button>
+      </div>
+      <div class="input-wrap">
+        <input type="text" placeholder="Ask about your mail…" autocomplete="off" />
+        <button type="button" class="btn-reset send">Ask ↵</button>
+      </div>
+      <div class="typing-hint">Asking surfaces the relevant mail on the left</div>
+    </div>
+  </aside>
+
+  <!-- ===== Command palette (CommandPalette.tsx) — shown open for reference ===== -->
+  <div class="cmdk-scrim">
+    <div class="cmdk" role="dialog" aria-label="Command palette">
+      <div class="cmdk-in">
+        <span class="lead">⌘K</span>
+        <input type="text" placeholder="Search your mail, or ask anything…" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="cmdk-body">
+        <div class="cmdk-grp">
+          <div class="gh">Try asking</div>
+          <div class="cmdk-row sel"><div class="main"><div class="t">What's awaiting my reply?</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">How much did I spend this month?</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">What's on Friday?</div></div></div>
+        </div>
+        <div class="cmdk-grp">
+          <div class="gh">Go to</div>
+          <div class="cmdk-row"><div class="main"><div class="t">Inbox</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">Receipts</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">Action needed</div></div></div>
+        </div>
+      </div>
+      <div class="cmdk-foot">
+        <span><kbd>↑↓</kbd>navigate</span>
+        <span><kbd>↵</kbd>open</span>
+        <span><kbd>esc</kbd>close</span>
+      </div>
+    </div>
+  </div>
+
+</div>
+</body>
+</html>

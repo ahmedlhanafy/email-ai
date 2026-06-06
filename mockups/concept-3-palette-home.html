@@ -1,0 +1,1252 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lumen — Concept 3 · Palette Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink:#111111; --ink-2:#1a1a1a; --gray-1:#666666; --gray-2:#999999; --gray-3:#c4c4c4;
+    --line:#e8e8e8; --line-soft:#eeeeee; --paper:#ffffff; --sunken:#fafafa; --highlight:#f4f4f2; --backdrop:#e9e9e7;
+    --ok:#1a7f37; --danger:#b3261e; --focus:#2563eb;
+    --on-ink:#ffffff; --on-ink-border:rgba(255,255,255,.32); --on-ink-fill:rgba(255,255,255,.14); --on-ink-faint:rgba(255,255,255,.7);
+    --serif:'Newsreader',Georgia,serif;
+    --sans:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: var(--backdrop);
+    font-family: var(--sans);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+    gap: 40px;
+    flex-wrap: wrap;
+  }
+
+  /* scrollbar */
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: var(--gray-3); border-radius: 9px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* ---------- WINDOW CHROME ---------- */
+  .window {
+    width: 1280px;
+    height: 860px;
+    background: var(--paper);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.18);
+    overflow: hidden;
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border: 1px solid rgba(0,0,0,.04);
+  }
+
+  .titlebar {
+    height: 46px;
+    min-height: 46px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    padding: 0 18px;
+    gap: 18px;
+    background: var(--paper);
+    position: relative;
+    z-index: 30;
+  }
+
+  .traffic { display: flex; gap: 8px; align-items: center; }
+  .traffic span {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: #e0e0e0;
+    display: block;
+  }
+
+  .wordmark {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 19px;
+    letter-spacing: -0.01em;
+    margin-left: 4px;
+  }
+  .wordmark sup {
+    font-family: var(--sans);
+    font-size: 8.5px;
+    font-weight: 600;
+    letter-spacing: .14em;
+    text-transform: uppercase;
+    color: var(--gray-2);
+    margin-left: 5px;
+    vertical-align: 6px;
+  }
+
+  .titlebar-spacer { flex: 1; }
+
+  .search-field {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    height: 30px;
+    width: 280px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 0 8px 0 12px;
+    background: var(--sunken);
+    cursor: text;
+    transition: border-color .15s ease;
+  }
+  .search-field:hover { border-color: var(--gray-3); }
+  .search-field .ph {
+    font-size: 12.5px;
+    color: var(--gray-2);
+    font-style: italic;
+    font-family: var(--serif);
+    flex: 1;
+  }
+  .kbd {
+    font-family: var(--sans);
+    font-size: 10px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    color: var(--gray-1);
+    border: 1px solid var(--line);
+    background: var(--paper);
+    border-radius: 5px;
+    padding: 2px 6px;
+    line-height: 1;
+  }
+
+  /* top-bar pills cluster */
+  .topbar-actions { display: flex; align-items: center; gap: 10px; }
+
+  .pill {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    padding: 5px 13px;
+    background: var(--paper);
+    color: var(--ink);
+    cursor: pointer;
+    transition: all .15s ease;
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    white-space: nowrap;
+  }
+  .pill:hover { border-color: var(--ink); }
+
+  .pill .dot {
+    width: 5px; height: 5px; border-radius: 50%;
+    background: var(--ink);
+    display: inline-block;
+  }
+  .pill .count {
+    font-size: 10.5px;
+    color: var(--gray-1);
+    font-weight: 600;
+  }
+
+  /* Focus ⇄ List segmented toggle */
+  .seg {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    padding: 2px;
+    background: var(--sunken);
+  }
+  .seg button {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    border: none;
+    background: transparent;
+    color: var(--gray-1);
+    border-radius: 100px;
+    padding: 4px 14px;
+    cursor: pointer;
+    transition: all .18s ease;
+  }
+  .seg button.active {
+    background: var(--ink);
+    color: var(--on-ink);
+  }
+
+  /* ---------- STAGE ---------- */
+  .stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background:
+      radial-gradient(1200px 500px at 50% -8%, #ffffff 0%, var(--paper) 55%, #fbfbfa 100%);
+  }
+
+  /* faint editorial watermark in the calm canvas */
+  .canvas-eyebrow {
+    position: absolute;
+    top: 30px;
+    left: 50%;
+    transform: translateX(-50%);
+    font-size: 10px;
+    letter-spacing: .22em;
+    text-transform: uppercase;
+    color: var(--gray-2);
+    z-index: 2;
+  }
+
+  /* view containers */
+  .view { position: absolute; inset: 0; }
+  .view[hidden] { display: none; }
+
+  /* ===== FOCUS VIEW ===== */
+  #view-focus {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    padding: 60px 40px 0;
+  }
+
+  .focus-greeting {
+    text-align: center;
+    margin-bottom: 26px;
+  }
+  .focus-greeting .time {
+    font-size: 10.5px;
+    letter-spacing: .2em;
+    text-transform: uppercase;
+    color: var(--gray-2);
+    margin-bottom: 12px;
+  }
+  .focus-greeting h1 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 33px;
+    letter-spacing: -0.015em;
+    color: var(--ink);
+    line-height: 1.1;
+  }
+  .focus-greeting .sub {
+    margin-top: 10px;
+    font-size: 13px;
+    color: var(--gray-1);
+  }
+  .focus-greeting .sub b { color: var(--ink); font-weight: 600; }
+
+  /* PRIORITY CARD */
+  .priority-card {
+    width: 560px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.10), 0 3px 10px rgba(0,0,0,.05);
+    padding: 28px 28px 24px;
+    position: relative;
+    overflow: hidden;
+  }
+  .priority-card::before {
+    content: "";
+    position: absolute;
+    left: 0; top: 0; bottom: 0;
+    width: 3px;
+    background: var(--ink);
+  }
+
+  .pc-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    margin-bottom: 18px;
+  }
+  .pc-eyebrow {
+    font-size: 10px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--ink);
+    font-weight: 600;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .pc-eyebrow .pdot { width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+  .pc-meta-right {
+    font-size: 11px;
+    color: var(--gray-2);
+    letter-spacing: .04em;
+  }
+
+  .pc-from {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    margin-bottom: 14px;
+  }
+  .avatar {
+    width: 36px; height: 36px;
+    border-radius: 50%;
+    background: var(--highlight);
+    border: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-family: var(--serif);
+    font-size: 15px;
+    font-weight: 500;
+    color: var(--ink);
+    flex-shrink: 0;
+  }
+  .pc-from .who { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+  .pc-from .role { font-size: 11.5px; color: var(--gray-1); margin-top: 2px; }
+
+  .pc-subject {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 22px;
+    letter-spacing: -0.01em;
+    color: var(--ink);
+    line-height: 1.25;
+    margin-bottom: 12px;
+  }
+
+  .pc-body {
+    font-family: var(--serif);
+    font-size: 15.5px;
+    line-height: 1.55;
+    color: var(--gray-1);
+    margin-bottom: 20px;
+  }
+  .pc-body b { color: var(--ink-2); font-weight: 500; }
+
+  .pc-why {
+    border-top: 1px solid var(--line-soft);
+    padding-top: 14px;
+    margin-bottom: 20px;
+    display: flex;
+    gap: 22px;
+  }
+  .pc-why .col .label {
+    font-size: 9.5px;
+    letter-spacing: .16em;
+    text-transform: uppercase;
+    color: var(--gray-2);
+    margin-bottom: 4px;
+  }
+  .pc-why .col .val { font-size: 12.5px; color: var(--ink-2); font-weight: 500; }
+  .pc-why .col .val.warn { color: var(--danger); }
+
+  .pc-actions {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+  }
+  .btn {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 8px 16px;
+    cursor: pointer;
+    transition: all .15s ease;
+    border: 1px solid transparent;
+  }
+  .btn-primary { background: var(--ink); color: var(--on-ink); }
+  .btn-primary:hover { opacity: .85; }
+  .btn-ghost { background: transparent; border-color: var(--line); color: var(--ink); }
+  .btn-ghost:hover { background: var(--sunken); }
+  .pc-actions .spacer { flex: 1; }
+  .pc-actions .later {
+    font-size: 11.5px;
+    color: var(--gray-1);
+    cursor: pointer;
+    border: none;
+    background: none;
+    font-family: var(--sans);
+    font-weight: 600;
+  }
+  .pc-actions .later:hover { color: var(--ink); }
+
+  /* tiny pager dots under card showing rest of the queue */
+  .queue-dots {
+    margin-top: 22px;
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-size: 11px;
+    color: var(--gray-2);
+  }
+  .queue-dots .dots { display: flex; gap: 6px; }
+  .queue-dots .qd { width: 6px; height: 6px; border-radius: 50%; background: var(--gray-3); }
+  .queue-dots .qd.on { background: var(--ink); }
+
+  /* ===== LIST VIEW ===== */
+  #view-list {
+    display: flex;
+    flex-direction: column;
+    background: var(--paper);
+  }
+  .list-head {
+    padding: 26px 40px 16px;
+    border-bottom: 1px solid var(--line);
+  }
+  .list-head h2 {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 26px;
+    letter-spacing: -0.015em;
+  }
+  .list-head .sub { font-size: 12.5px; color: var(--gray-1); margin-top: 5px; }
+  .list-scroll { overflow-y: auto; flex: 1; padding-bottom: 120px; }
+
+  .mail-section-label {
+    padding: 18px 40px 8px;
+    font-size: 10px;
+    letter-spacing: .18em;
+    text-transform: uppercase;
+    color: var(--gray-2);
+  }
+  .mail-row {
+    display: flex;
+    align-items: center;
+    gap: 16px;
+    padding: 13px 40px;
+    border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+    transition: background .12s ease;
+    position: relative;
+  }
+  .mail-row:hover { background: var(--sunken); }
+  .mail-row.cited {
+    background: var(--highlight);
+    box-shadow: inset 3px 0 0 var(--ink);
+  }
+  .mail-row .av {
+    width: 30px; height: 30px; border-radius: 50%;
+    background: var(--highlight); border: 1px solid var(--line);
+    display: flex; align-items: center; justify-content: center;
+    font-family: var(--serif); font-size: 12.5px; color: var(--ink); flex-shrink: 0;
+  }
+  .mail-row .mr-main { flex: 1; min-width: 0; }
+  .mail-row .mr-top { display: flex; align-items: baseline; gap: 8px; }
+  .mail-row .mr-from { font-size: 13px; font-weight: 600; color: var(--ink); }
+  .mail-row .mr-subj { font-size: 13px; color: var(--ink-2); }
+  .mail-row .mr-snip { font-size: 12.5px; color: var(--gray-1); margin-top: 3px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .mail-row .mr-time { font-size: 11px; color: var(--gray-2); flex-shrink: 0; }
+  .tag {
+    font-size: 9.5px; letter-spacing: .1em; text-transform: uppercase; font-weight: 600;
+    color: var(--gray-1); border: 1px solid var(--line); border-radius: 100px;
+    padding: 2px 8px; flex-shrink: 0;
+  }
+  .tag.action { color: var(--ink); border-color: var(--gray-3); }
+
+  /* ---------- ANSWERS TRAY (chips above the bar) ---------- */
+  .dock {
+    position: absolute;
+    left: 50%;
+    bottom: 26px;
+    transform: translateX(-50%);
+    width: 720px;
+    z-index: 25;
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 10px;
+  }
+
+  .answers-tray {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+  }
+
+  .answer-chip {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 10px 30px rgba(0,0,0,.07), 0 1px 2px rgba(0,0,0,.03);
+    overflow: hidden;
+    animation: chipIn .22s cubic-bezier(.4,0,.2,1);
+  }
+  @keyframes chipIn {
+    from { opacity: 0; transform: translateY(8px) scale(.99); }
+    to { opacity: 1; transform: none; }
+  }
+
+  /* working/spinner chip (compact) */
+  .chip-working {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 11px 16px;
+  }
+  .chip-working .spinner {
+    width: 13px; height: 13px;
+    border: 2px solid var(--gray-3);
+    border-top-color: var(--ink);
+    border-radius: 50%;
+    animation: spin .8s linear infinite;
+    flex-shrink: 0;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .chip-working .ai-tag {
+    font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--gray-2); font-weight: 600;
+  }
+  .chip-working .prompt { font-size: 12.5px; color: var(--ink-2); flex: 1; }
+  .chip-working .status { font-size: 11px; color: var(--gray-1); font-style: italic; font-family: var(--serif); }
+  .chip-working .dismiss { color: var(--gray-2); cursor: pointer; font-size: 15px; line-height: 1; }
+  .chip-working .dismiss:hover { color: var(--ink); }
+
+  /* expanded answer chip */
+  .chip-answer .ca-head {
+    display: flex; align-items: center; gap: 10px;
+    padding: 12px 16px 8px;
+  }
+  .chip-answer .ca-head .ai-tag {
+    font-size: 9.5px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--ink); font-weight: 600;
+    display: inline-flex; align-items: center; gap: 7px;
+  }
+  .chip-answer .ai-tag .pdot { width: 5px; height: 5px; border-radius: 50%; background: var(--ink); }
+  .chip-answer .ca-head .prompt { font-size: 12px; color: var(--gray-1); flex: 1; font-style: italic; font-family: var(--serif); }
+  .chip-answer .ca-head .done { font-size: 10px; letter-spacing: .1em; text-transform: uppercase; color: var(--ok); font-weight: 600; }
+  .chip-answer .ca-head .dismiss { color: var(--gray-2); cursor: pointer; font-size: 16px; line-height: 1; }
+  .chip-answer .ca-head .dismiss:hover { color: var(--ink); }
+
+  .chip-answer .ca-body {
+    padding: 4px 16px 14px;
+    font-family: var(--serif);
+    font-size: 14.5px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  .chip-answer .ca-body b { font-weight: 500; }
+  .chip-answer .ca-body ul { margin: 8px 0 0; padding-left: 18px; }
+  .chip-answer .ca-body li { margin-bottom: 4px; color: var(--gray-1); }
+  .chip-answer .ca-body li b { color: var(--ink-2); }
+
+  .chip-answer .ca-foot {
+    border-top: 1px solid var(--line-soft);
+    padding: 10px 16px;
+    display: flex;
+    gap: 8px;
+    align-items: center;
+  }
+  .chip-answer .ca-foot .mini {
+    font-family: var(--sans);
+    font-size: 11px; font-weight: 600;
+    border: 1px solid var(--line); border-radius: 6px;
+    padding: 5px 11px; background: var(--paper); cursor: pointer;
+    transition: all .15s ease; color: var(--ink);
+  }
+  .chip-answer .ca-foot .mini:hover { border-color: var(--ink); }
+  .chip-answer .ca-foot .mini.solid { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .chip-answer .ca-foot .mini.solid:hover { opacity: .85; }
+  .chip-answer .ca-foot .src { font-size: 11px; color: var(--gray-2); margin-left: auto; }
+
+  /* ---------- COMMAND BAR (persistent, docked) ---------- */
+  .cmdbar {
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.16), 0 3px 10px rgba(0,0,0,.06);
+    overflow: hidden;
+    transition: box-shadow .2s ease;
+  }
+  .cmdbar.expanded {
+    box-shadow: 0 30px 70px rgba(0,0,0,.20), 0 4px 12px rgba(0,0,0,.08);
+  }
+
+  /* the command list expands UPWARD (rendered above the input row) */
+  .cmd-list {
+    max-height: 0;
+    opacity: 0;
+    overflow: hidden;
+    transition: max-height .22s cubic-bezier(.4,0,.2,1), opacity .18s ease;
+  }
+  .cmdbar.expanded .cmd-list {
+    max-height: 360px;
+    opacity: 1;
+    overflow-y: auto;
+    border-bottom: 1px solid var(--line);
+  }
+
+  .cmd-group-label {
+    padding: 12px 18px 6px;
+    font-size: 9.5px; letter-spacing: .18em; text-transform: uppercase;
+    color: var(--gray-2);
+  }
+  .cmd-item {
+    display: flex; align-items: center; gap: 14px;
+    padding: 9px 18px;
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  .cmd-item:hover, .cmd-item.sel { background: var(--highlight); }
+  .cmd-item.sel { box-shadow: inset 3px 0 0 var(--ink); }
+  .cmd-item .ci-key {
+    font-size: 11px; color: var(--gray-2); font-weight: 600;
+    width: 18px; text-align: center; flex-shrink: 0;
+  }
+  .cmd-item .ci-label { font-size: 13px; color: var(--ink-2); font-weight: 500; flex: 1; }
+  .cmd-item .ci-hint { font-size: 11px; color: var(--gray-2); }
+  .cmd-item .ci-badge {
+    font-size: 9.5px; letter-spacing: .08em; text-transform: uppercase; font-weight: 600;
+    border: 1px solid var(--line); border-radius: 100px; padding: 2px 8px; color: var(--gray-1);
+  }
+
+  /* the input row (always visible) */
+  .cmd-input-row {
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    padding: 13px 14px 13px 18px;
+  }
+
+  /* mode toggle pill inside bar: Commands ⇄ Ask AI */
+  .mode-toggle {
+    display: inline-flex;
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    padding: 2px;
+    background: var(--sunken);
+    flex-shrink: 0;
+  }
+  .mode-toggle button {
+    font-family: var(--sans);
+    font-size: 10.5px; font-weight: 600;
+    letter-spacing: .02em;
+    border: none; background: transparent; color: var(--gray-1);
+    border-radius: 100px; padding: 5px 12px; cursor: pointer;
+    transition: all .18s ease;
+    white-space: nowrap;
+  }
+  .mode-toggle button.active { background: var(--ink); color: var(--on-ink); }
+
+  .cmd-prompt-glyph {
+    font-size: 14px;
+    color: var(--gray-2);
+    flex-shrink: 0;
+  }
+  .cmd-input {
+    flex: 1;
+    border: none;
+    outline: none;
+    background: transparent;
+    font-family: var(--serif);
+    font-size: 16px;
+    color: var(--ink);
+  }
+  .cmd-input::placeholder { color: var(--gray-2); font-style: italic; }
+
+  .cmd-enter {
+    font-family: var(--sans);
+    font-size: 11px; font-weight: 600;
+    color: var(--gray-1);
+    border: 1px solid var(--line);
+    border-radius: 6px;
+    padding: 5px 10px;
+    display: inline-flex; align-items: center; gap: 6px;
+    flex-shrink: 0;
+    cursor: pointer;
+    background: var(--paper);
+    transition: all .15s ease;
+  }
+  .cmd-enter:hover { border-color: var(--ink); color: var(--ink); }
+  .cmd-enter.ask { background: var(--ink); color: var(--on-ink); border-color: var(--ink); }
+  .cmd-enter.ask:hover { opacity: .85; }
+
+  .ask-hint {
+    padding: 0 18px 12px;
+    font-size: 11px; color: var(--gray-2);
+    font-family: var(--serif); font-style: italic;
+  }
+  .cmdbar:not(.ask-mode) .ask-hint { display: none; }
+
+  /* ---------- NUDGES MENU (top dropdown) ---------- */
+  .nudge-wrap { position: relative; }
+  .nudge-menu {
+    position: absolute;
+    top: 38px;
+    right: 0;
+    width: 320px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.16), 0 3px 10px rgba(0,0,0,.06);
+    z-index: 60;
+    overflow: hidden;
+    animation: chipIn .18s cubic-bezier(.4,0,.2,1);
+  }
+  .nudge-menu[hidden] { display: none; }
+  .nudge-menu .nm-head {
+    padding: 13px 16px 10px;
+    border-bottom: 1px solid var(--line-soft);
+    display: flex; align-items: center; justify-content: space-between;
+  }
+  .nudge-menu .nm-head .t {
+    font-size: 10px; letter-spacing: .18em; text-transform: uppercase; color: var(--gray-2);
+  }
+  .nudge-menu .nm-head .clear {
+    font-size: 11px; color: var(--gray-1); font-weight: 600; cursor: pointer;
+  }
+  .nudge-menu .nm-head .clear:hover { color: var(--ink); }
+  .nudge-item {
+    padding: 11px 16px;
+    border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+    transition: background .12s ease;
+  }
+  .nudge-item:last-child { border-bottom: none; }
+  .nudge-item:hover { background: var(--sunken); }
+  .nudge-item .ni-top { display: flex; align-items: center; gap: 8px; margin-bottom: 3px; }
+  .nudge-item .ni-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--gray-3); }
+  .nudge-item .ni-dot.act { background: var(--ink); }
+  .nudge-item .ni-title { font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .nudge-item .ni-meta { font-size: 11.5px; color: var(--gray-1); padding-left: 13px; line-height: 1.4; }
+
+  /* ---------- concept badge ---------- */
+  .concept-badge {
+    position: fixed;
+    left: 20px;
+    bottom: 20px;
+    background: var(--ink);
+    color: var(--on-ink);
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    padding: 8px 14px;
+    border-radius: 100px;
+    z-index: 200;
+    box-shadow: 0 6px 20px rgba(0,0,0,.2);
+    display: inline-flex; align-items: center; gap: 8px;
+  }
+  .concept-badge .cb-eyebrow {
+    font-size: 9px; letter-spacing: .16em; text-transform: uppercase;
+    color: var(--on-ink-faint);
+  }
+
+  /* ---------- second-frame caption for the LIST mini ---------- */
+  .frame-caption {
+    text-align: center;
+    margin-top: 18px;
+    font-size: 11px;
+    letter-spacing: .04em;
+    color: var(--gray-1);
+  }
+  .frame-caption b { color: var(--ink); font-weight: 600; }
+
+  /* secondary mini-window stack (the LIST state shown as a second frame) */
+  .mini-col {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+  }
+  .mini-window {
+    width: 420px;
+    height: 540px;
+    background: var(--paper);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.14);
+    overflow: hidden;
+    border: 1px solid rgba(0,0,0,.05);
+    display: flex;
+    flex-direction: column;
+  }
+  .mini-window .titlebar { height: 40px; min-height: 40px; padding: 0 14px; gap: 12px; }
+  .mini-window .wordmark { font-size: 15px; }
+  .mini-window .traffic span { width: 9px; height: 9px; }
+  .mini-window .seg button { padding: 3px 10px; font-size: 10.5px; }
+  .mini-window .list-head { padding: 18px 22px 12px; }
+  .mini-window .list-head h2 { font-size: 20px; }
+  .mini-window .mail-row { padding: 11px 22px; gap: 12px; }
+  .mini-window .mail-section-label { padding: 14px 22px 6px; }
+  .mini-window .mail-row .av { width: 26px; height: 26px; font-size: 11px; }
+  .mini-window .mail-row .mr-snip { display: none; }
+</style>
+</head>
+<body>
+
+  <!-- ============ MAIN WINDOW (Focus / List) ============ -->
+  <div class="window">
+    <!-- TITLE BAR -->
+    <div class="titlebar">
+      <div class="traffic"><span></span><span></span><span></span></div>
+      <div class="wordmark">Lumen<sup>Focus</sup></div>
+
+      <div class="titlebar-spacer"></div>
+
+      <div class="search-field" onclick="expandBar()">
+        <span class="ph">Search mail, people, threads…</span>
+        <span class="kbd">⌘K</span>
+      </div>
+
+      <div class="topbar-actions">
+        <!-- NUDGES dropdown -->
+        <div class="nudge-wrap">
+          <button class="pill" onclick="toggleNudges(event)">
+            <span class="dot"></span> Nudges <span class="count">3</span>
+          </button>
+          <div class="nudge-menu" id="nudgeMenu" hidden>
+            <div class="nm-head">
+              <span class="t">Nudges</span>
+              <span class="clear" onclick="closeNudges(event)">Dismiss all</span>
+            </div>
+            <div class="nudge-item">
+              <div class="ni-top"><span class="ni-dot act"></span><span class="ni-title">Waiting on Marco</span></div>
+              <div class="ni-meta">You asked about latency numbers 3 days ago — no reply yet. Nudge him?</div>
+            </div>
+            <div class="nudge-item">
+              <div class="ni-top"><span class="ni-dot"></span><span class="ni-title">Expense report due tomorrow</span></div>
+              <div class="ni-meta">March travel ($1,240) needs signing before the cutoff.</div>
+            </div>
+            <div class="nudge-item">
+              <div class="ni-top"><span class="ni-dot"></span><span class="ni-title">RSVP missing</span></div>
+              <div class="ni-meta">Design review Thu 2pm — 6 people already responded.</div>
+            </div>
+          </div>
+        </div>
+
+        <!-- FOCUS ⇄ LIST -->
+        <div class="seg">
+          <button id="segFocus" class="active" onclick="setView('focus')">Focus</button>
+          <button id="segList" onclick="setView('list')">List</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- STAGE -->
+    <div class="stage">
+
+      <!-- ===== FOCUS VIEW ===== -->
+      <div class="view" id="view-focus">
+        <span class="canvas-eyebrow">Friday · June 5 · 9:12 AM</span>
+
+        <div class="focus-greeting">
+          <div class="time">Your morning brief</div>
+          <h1>One thing needs you, Ahmed.</h1>
+          <div class="sub">Everything else can wait. <b>4 more pending</b> in the queue below.</div>
+        </div>
+
+        <!-- THE PRIORITY CARD -->
+        <div class="priority-card">
+          <div class="pc-head">
+            <span class="pc-eyebrow"><span class="pdot"></span> Most important · reply needed</span>
+            <span class="pc-meta-right">Thread waiting 2 days</span>
+          </div>
+
+          <div class="pc-from">
+            <div class="avatar">P</div>
+            <div>
+              <div class="who">Priya Nair</div>
+              <div class="role">VP, Product · direct ask to you</div>
+            </div>
+          </div>
+
+          <div class="pc-subject">Reply needed: Q3 roadmap sign-off</div>
+
+          <div class="pc-body">
+            "Ahmed — I need you to <b>confirm the scope cuts by EOD</b> so I can lock the
+            roadmap with leadership. Specifically the two items we discussed Tuesday. Can you sign off?"
+          </div>
+
+          <div class="pc-why">
+            <div class="col">
+              <div class="label">Why now</div>
+              <div class="val warn">Due end of day</div>
+            </div>
+            <div class="col">
+              <div class="label">Blocking</div>
+              <div class="val">Leadership lock</div>
+            </div>
+            <div class="col">
+              <div class="label">From</div>
+              <div class="val">Your VP</div>
+            </div>
+          </div>
+
+          <div class="pc-actions">
+            <button class="btn btn-primary">Reply now →</button>
+            <button class="btn btn-ghost">Draft with AI</button>
+            <div class="spacer"></div>
+            <button class="later">Snooze to 4pm</button>
+          </div>
+        </div>
+
+        <div class="queue-dots">
+          <span>In your queue</span>
+          <div class="dots">
+            <span class="qd on"></span><span class="qd"></span><span class="qd"></span><span class="qd"></span><span class="qd"></span>
+          </div>
+          <span>· Approve PR #4821 · Recruiter intro · Expense report · RSVP design review</span>
+        </div>
+      </div>
+
+      <!-- ===== LIST VIEW ===== -->
+      <div class="view" id="view-list" hidden>
+        <div class="list-head">
+          <h2>Inbox</h2>
+          <div class="sub">12 unread · 4 need a reply · auto-synced 1 min ago</div>
+        </div>
+        <div class="list-scroll">
+          <div class="mail-section-label">Needs a reply</div>
+
+          <div class="mail-row cited">
+            <div class="av">P</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Priya Nair</span><span class="mr-subj">Reply needed: Q3 roadmap sign-off</span><span class="tag action">Action</span></div>
+              <div class="mr-snip">I need you to confirm the scope cuts by EOD so I can lock the roadmap…</div>
+            </div>
+            <div class="mr-time">2d</div>
+          </div>
+
+          <div class="mail-row">
+            <div class="av">⚙</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Build Bot</span><span class="mr-subj">Approve PR #4821 — auth token refresh</span><span class="tag">Blocking</span></div>
+              <div class="mr-snip">Aisha is blocked on your review — token refresh path changed.</div>
+            </div>
+            <div class="mr-time">5h</div>
+          </div>
+
+          <div class="mail-row">
+            <div class="av">R</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Recruiting</span><span class="mr-subj">Intro for the Seattle role</span></div>
+              <div class="mr-snip">Wanted to connect you with the hiring manager — are you open to a chat?</div>
+            </div>
+            <div class="mr-time">1d</div>
+          </div>
+
+          <div class="mail-row">
+            <div class="av">F</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Finance</span><span class="mr-subj">Sign expense report — March travel ($1,240)</span></div>
+              <div class="mr-snip">Pending your signature before the monthly cutoff.</div>
+            </div>
+            <div class="mr-time">1d</div>
+          </div>
+
+          <div class="mail-row">
+            <div class="av">D</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Design Ops</span><span class="mr-subj">RSVP: Design review Thu 2pm</span></div>
+              <div class="mr-snip">Quick yes/no — agenda attached.</div>
+            </div>
+            <div class="mr-time">2d</div>
+          </div>
+
+          <div class="mail-section-label">Awaiting their reply</div>
+          <div class="mail-row">
+            <div class="av">M</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">You → Marco</span><span class="mr-subj">Followed up on the latency numbers</span></div>
+              <div class="mr-snip">Sent 3 days ago · no response</div>
+            </div>
+            <div class="mr-time">3d</div>
+          </div>
+
+          <div class="mail-section-label">FYI</div>
+          <div class="mail-row">
+            <div class="av">P</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">The Pragmatic Engineer</span><span class="mr-subj">This week: the platform team playbook</span></div>
+              <div class="mr-snip">Newsletter · 14 min read</div>
+            </div>
+            <div class="mr-time">6h</div>
+          </div>
+          <div class="mail-row">
+            <div class="av">A</div>
+            <div class="mr-main">
+              <div class="mr-top"><span class="mr-from">Azure Status</span><span class="mr-subj">Scheduled maintenance window — Sat 02:00 UTC</span></div>
+              <div class="mr-snip">No action needed · informational</div>
+            </div>
+            <div class="mr-time">8h</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- ============ THE DOCK: answers tray + persistent command bar ============ -->
+      <div class="dock">
+
+        <!-- ANSWERS TRAY (stack of chips above the bar) -->
+        <div class="answers-tray" id="answersTray">
+
+          <!-- IN-PROGRESS chip (agent running in background) -->
+          <div class="answer-chip" id="workingChip">
+            <div class="chip-working">
+              <span class="spinner"></span>
+              <span class="ai-tag">Ask AI</span>
+              <span class="prompt">"Summarize the latency thread with Marco & draft a nudge"</span>
+              <span class="status">working · ~20s</span>
+              <span class="dismiss" onclick="this.closest('.answer-chip').remove()">×</span>
+            </div>
+          </div>
+
+          <!-- EXPANDED answer chip (agent finished) -->
+          <div class="answer-chip chip-answer">
+            <div class="ca-head">
+              <span class="ai-tag"><span class="pdot"></span> Ask AI</span>
+              <span class="prompt">"What's the fastest way to clear my reply backlog today?"</span>
+              <span class="done">Done</span>
+              <span class="dismiss" onclick="this.closest('.answer-chip').remove()">×</span>
+            </div>
+            <div class="ca-body">
+              <b>Three replies unblock everyone else.</b> Tackle them in this order:
+              <ul>
+                <li><b>Priya — Q3 sign-off:</b> highest leverage, due EOD, blocks the leadership lock. Draft is ready.</li>
+                <li><b>Approve PR #4821:</b> 2-line change, Aisha has been blocked 5h.</li>
+                <li><b>Expense report:</b> one-click signature, cutoff is tomorrow.</li>
+              </ul>
+            </div>
+            <div class="ca-foot">
+              <button class="mini solid">Open Priya draft</button>
+              <button class="mini">Approve PR</button>
+              <button class="mini">Sign expense</button>
+              <span class="src">Based on 4 threads · 9:11 AM</span>
+            </div>
+          </div>
+
+        </div>
+
+        <!-- PERSISTENT COMMAND BAR (the home's center of gravity) -->
+        <div class="cmdbar ask-mode" id="cmdbar">
+
+          <!-- expands UPWARD into the command list -->
+          <div class="cmd-list" id="cmdList">
+            <div class="cmd-group-label">Suggested</div>
+            <div class="cmd-item sel">
+              <span class="ci-key">→</span>
+              <span class="ci-label">Reply to Priya — Q3 roadmap sign-off</span>
+              <span class="ci-badge">Action</span>
+            </div>
+            <div class="cmd-item">
+              <span class="ci-key">→</span>
+              <span class="ci-label">Approve PR #4821 — auth token refresh</span>
+              <span class="ci-hint">unblocks Aisha</span>
+            </div>
+
+            <div class="cmd-group-label">Navigate</div>
+            <div class="cmd-item">
+              <span class="ci-key">⌥1</span>
+              <span class="ci-label">Go to Focus</span>
+            </div>
+            <div class="cmd-item">
+              <span class="ci-key">⌥2</span>
+              <span class="ci-label">Go to Inbox (List)</span>
+            </div>
+            <div class="cmd-item">
+              <span class="ci-key">↑</span>
+              <span class="ci-label">Awaiting reply · Sent</span>
+            </div>
+
+            <div class="cmd-group-label">Actions</div>
+            <div class="cmd-item">
+              <span class="ci-key">N</span>
+              <span class="ci-label">Compose new message</span>
+            </div>
+            <div class="cmd-item">
+              <span class="ci-key">S</span>
+              <span class="ci-label">Snooze priority to 4:00 PM</span>
+            </div>
+            <div class="cmd-item">
+              <span class="ci-key">Z</span>
+              <span class="ci-label">Mark inbox zero · archive FYI</span>
+            </div>
+          </div>
+
+          <!-- INPUT ROW (always visible) -->
+          <div class="cmd-input-row">
+            <div class="mode-toggle">
+              <button id="modeCmd" onclick="setMode('cmd')">Commands</button>
+              <button id="modeAsk" class="active" onclick="setMode('ask')">Ask AI</button>
+            </div>
+            <span class="cmd-prompt-glyph" id="cmdGlyph">✦</span>
+            <input class="cmd-input" id="cmdInput"
+                   placeholder="Ask AI anything about your mail…"
+                   onfocus="expandBar()" />
+            <button class="cmd-enter ask" id="cmdEnter" onclick="runAsk()">Ask AI ↵</button>
+          </div>
+
+          <div class="ask-hint">
+            Runs in the background — the answer docks above as a chip when it's ready, so you can keep working.
+          </div>
+
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ============ SECOND FRAME: the LIST state (so reviewer sees both) ============ -->
+  <div class="mini-col">
+    <div class="mini-window">
+      <div class="titlebar">
+        <div class="traffic"><span></span><span></span><span></span></div>
+        <div class="wordmark">Lumen</div>
+        <div class="titlebar-spacer"></div>
+        <div class="seg">
+          <button>Focus</button>
+          <button class="active">List</button>
+        </div>
+      </div>
+      <div class="list-head">
+        <h2>Inbox</h2>
+        <div class="sub">12 unread · 4 need a reply</div>
+      </div>
+      <div class="list-scroll">
+        <div class="mail-section-label">Needs a reply</div>
+        <div class="mail-row cited">
+          <div class="av">P</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">Priya Nair</span><span class="tag action">Action</span></div></div>
+          <div class="mr-time">2d</div>
+        </div>
+        <div class="mail-row">
+          <div class="av">⚙</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">Build Bot</span><span class="mr-subj">PR #4821</span></div></div>
+          <div class="mr-time">5h</div>
+        </div>
+        <div class="mail-row">
+          <div class="av">R</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">Recruiting</span><span class="mr-subj">Seattle role</span></div></div>
+          <div class="mr-time">1d</div>
+        </div>
+        <div class="mail-row">
+          <div class="av">F</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">Finance</span><span class="mr-subj">Expense report</span></div></div>
+          <div class="mr-time">1d</div>
+        </div>
+        <div class="mail-section-label">Awaiting reply</div>
+        <div class="mail-row">
+          <div class="av">M</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">You → Marco</span><span class="mr-subj">Latency numbers</span></div></div>
+          <div class="mr-time">3d</div>
+        </div>
+        <div class="mail-section-label">FYI</div>
+        <div class="mail-row">
+          <div class="av">P</div>
+          <div class="mr-main"><div class="mr-top"><span class="mr-from">Pragmatic Eng.</span></div></div>
+          <div class="mr-time">6h</div>
+        </div>
+      </div>
+    </div>
+    <div class="frame-caption"><b>List state</b> — same window, toggled top-right<br>Focus ⇄ List. Command bar stays docked.</div>
+  </div>
+
+  <!-- CONCEPT BADGE -->
+  <div class="concept-badge">
+    <span class="cb-eyebrow">Concept 3</span> Palette Home
+  </div>
+
+<script>
+  function setView(v) {
+    const focus = document.getElementById('view-focus');
+    const list = document.getElementById('view-list');
+    const segF = document.getElementById('segFocus');
+    const segL = document.getElementById('segList');
+    if (v === 'focus') {
+      focus.hidden = false; list.hidden = true;
+      segF.classList.add('active'); segL.classList.remove('active');
+    } else {
+      focus.hidden = true; list.hidden = false;
+      segL.classList.add('active'); segF.classList.remove('active');
+    }
+  }
+
+  function expandBar() {
+    document.getElementById('cmdbar').classList.add('expanded');
+    setTimeout(() => document.getElementById('cmdInput').focus(), 10);
+  }
+  function collapseBar() {
+    document.getElementById('cmdbar').classList.remove('expanded');
+  }
+
+  function setMode(m) {
+    const bar = document.getElementById('cmdbar');
+    const input = document.getElementById('cmdInput');
+    const enter = document.getElementById('cmdEnter');
+    const glyph = document.getElementById('cmdGlyph');
+    const list = document.getElementById('cmdList');
+    if (m === 'ask') {
+      bar.classList.add('ask-mode');
+      document.getElementById('modeAsk').classList.add('active');
+      document.getElementById('modeCmd').classList.remove('active');
+      input.placeholder = 'Ask AI anything about your mail…';
+      enter.textContent = 'Ask AI ↵'; enter.classList.add('ask');
+      glyph.textContent = '✦';
+      list.style.display = 'none';
+    } else {
+      bar.classList.remove('ask-mode');
+      document.getElementById('modeCmd').classList.add('active');
+      document.getElementById('modeAsk').classList.remove('active');
+      input.placeholder = 'Type a command or search…';
+      enter.textContent = 'Run ↵'; enter.classList.remove('ask');
+      glyph.textContent = '›';
+      list.style.display = '';
+      expandBar();
+    }
+  }
+
+  function runAsk() {
+    const input = document.getElementById('cmdInput');
+    const q = input.value.trim() || 'Summarize my unread and tell me what to do first';
+    const tray = document.getElementById('answersTray');
+    const chip = document.createElement('div');
+    chip.className = 'answer-chip';
+    chip.innerHTML =
+      '<div class="chip-working">' +
+        '<span class="spinner"></span>' +
+        '<span class="ai-tag">Ask AI</span>' +
+        '<span class="prompt">"' + q.replace(/"/g,'&quot;') + '"</span>' +
+        '<span class="status">working · running in background</span>' +
+        '<span class="dismiss" onclick="this.closest(\'.answer-chip\').remove()">×</span>' +
+      '</div>';
+    tray.prepend(chip);
+    input.value = '';
+  }
+
+  // nudges
+  function toggleNudges(e) {
+    e.stopPropagation();
+    const m = document.getElementById('nudgeMenu');
+    m.hidden = !m.hidden;
+  }
+  function closeNudges(e) {
+    e.stopPropagation();
+    document.getElementById('nudgeMenu').hidden = true;
+  }
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('.nudge-wrap')) {
+      document.getElementById('nudgeMenu').hidden = true;
+    }
+    if (!e.target.closest('.cmdbar') && !e.target.closest('.search-field')) {
+      collapseBar();
+    }
+  });
+
+  // ⌘K
+  document.addEventListener('keydown', (e) => {
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+      e.preventDefault();
+      expandBar();
+    }
+    if (e.key === 'Escape') collapseBar();
+  });
+</script>
+</body>
+</html>

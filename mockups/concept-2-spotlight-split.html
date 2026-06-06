@@ -1,0 +1,945 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lumen — Concept 2: Spotlight Split</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --ink:#111111; --ink-2:#1a1a1a; --gray-1:#666666; --gray-2:#999999; --gray-3:#c4c4c4;
+    --line:#e8e8e8; --line-soft:#eeeeee; --paper:#ffffff; --sunken:#fafafa; --highlight:#f4f4f2; --backdrop:#e9e9e7;
+    --ok:#1a7f37; --danger:#b3261e; --focus:#2563eb;
+    --on-ink:#ffffff; --on-ink-border:rgba(255,255,255,.32); --on-ink-fill:rgba(255,255,255,.14); --on-ink-faint:rgba(255,255,255,.7);
+    --serif:'Newsreader',Georgia,serif; --sans:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+  }
+
+  *{box-sizing:border-box;margin:0;padding:0;}
+  html,body{height:100%;}
+  body{
+    font-family:var(--sans);
+    background:var(--backdrop);
+    color:var(--ink);
+    -webkit-font-smoothing:antialiased;
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; padding:40px 20px;
+  }
+
+  /* ---------- scrollbar ---------- */
+  ::-webkit-scrollbar{width:9px;height:9px;}
+  ::-webkit-scrollbar-thumb{background:var(--gray-3);border-radius:9px;}
+  ::-webkit-scrollbar-track{background:transparent;}
+
+  /* ---------- concept badge ---------- */
+  .concept-badge{
+    position:fixed; left:18px; bottom:18px; z-index:200;
+    background:var(--ink); color:var(--on-ink);
+    font-size:11px; font-weight:600; letter-spacing:.04em;
+    padding:7px 13px; border-radius:100px;
+    box-shadow:0 6px 20px rgba(0,0,0,.22);
+  }
+
+  /* ---------- window chrome ---------- */
+  .window{
+    width:1280px; max-width:100%; height:860px;
+    background:var(--paper);
+    border-radius:12px;
+    box-shadow:0 20px 60px rgba(0,0,0,.18);
+    overflow:hidden;
+    display:flex; flex-direction:column;
+    position:relative;
+  }
+
+  .titlebar{
+    height:46px; min-height:46px;
+    display:flex; align-items:center; gap:16px;
+    padding:0 18px;
+    border-bottom:1px solid var(--line);
+    background:var(--paper);
+    position:relative; z-index:30;
+  }
+  .traffic{display:flex; gap:8px;}
+  .traffic span{width:11px;height:11px;border-radius:50%;background:#e0e0e0;}
+  .wordmark{font-family:var(--serif);font-size:19px;font-weight:500;letter-spacing:-.01em;}
+  .wordmark .dot{display:inline-block;width:5px;height:5px;border-radius:50%;background:var(--ink);margin-left:3px;vertical-align:middle;}
+
+  .titlebar-search{
+    flex:1; max-width:430px; margin:0 auto;
+    display:flex; align-items:center; gap:8px;
+    border:1px solid var(--line); border-radius:8px;
+    padding:6px 10px; background:var(--sunken);
+    cursor:text;
+  }
+  .titlebar-search:hover{border-color:var(--gray-3);}
+  .titlebar-search .ph{font-size:12.5px;color:var(--gray-2);font-style:italic;font-family:var(--serif);}
+  .kbd{
+    margin-left:auto; font-size:11px; font-weight:600; color:var(--gray-1);
+    border:1px solid var(--line); border-radius:5px; padding:2px 6px; background:var(--paper);
+    letter-spacing:.02em;
+  }
+
+  .titlebar-right{display:flex; align-items:center; gap:10px;}
+
+  /* generic button styles */
+  .btn{
+    font-family:var(--sans); font-size:12px; font-weight:600;
+    border-radius:7px; padding:6px 13px; cursor:pointer;
+    border:1px solid transparent; background:var(--ink); color:var(--on-ink);
+    transition:opacity .15s ease, background .15s ease, border-color .15s ease;
+    white-space:nowrap;
+  }
+  .btn:hover{opacity:.85;}
+  .btn.ghost{background:transparent;color:var(--ink);border:1px solid var(--line);}
+  .btn.ghost:hover{background:var(--sunken);opacity:1;}
+  .btn.small{font-size:11px;padding:5px 11px;}
+
+  .eyebrow{
+    font-size:10px; text-transform:uppercase; letter-spacing:.16em;
+    color:var(--gray-2); font-weight:600;
+  }
+
+  /* ---------- top toolbar (under titlebar) ---------- */
+  .toolbar{
+    height:50px; min-height:50px;
+    display:flex; align-items:center; gap:14px;
+    padding:0 24px;
+    border-bottom:1px solid var(--line);
+    position:relative; z-index:25;
+  }
+  .mode-toggle{
+    display:inline-flex; align-items:center;
+    border:1px solid var(--line); border-radius:100px; padding:3px;
+    background:var(--sunken);
+  }
+  .mode-toggle button{
+    font-family:var(--sans); font-size:11.5px; font-weight:600;
+    border:none; background:transparent; color:var(--gray-1);
+    padding:5px 16px; border-radius:100px; cursor:pointer;
+    transition:all .18s ease; letter-spacing:.01em;
+  }
+  .mode-toggle button.active{background:var(--ink); color:var(--on-ink);}
+
+  .toolbar-spacer{flex:1;}
+
+  .nudge-trigger{
+    position:relative;
+    display:inline-flex; align-items:center; gap:8px;
+    border:1px solid var(--line); border-radius:100px;
+    padding:5px 12px 5px 14px; cursor:pointer; background:var(--paper);
+    font-size:11.5px; font-weight:600; color:var(--ink);
+    transition:border-color .15s ease;
+  }
+  .nudge-trigger:hover{border-color:var(--ink);}
+  .nudge-trigger .count{
+    background:var(--ink); color:var(--on-ink);
+    font-size:10px; font-weight:600; border-radius:100px;
+    min-width:17px; height:17px; display:inline-flex; align-items:center; justify-content:center;
+    padding:0 5px;
+  }
+  .nudge-trigger .chev{color:var(--gray-2);font-size:9px;}
+
+  .avatar{
+    width:30px;height:30px;border-radius:50%;
+    background:var(--ink); color:var(--on-ink);
+    display:flex;align-items:center;justify-content:center;
+    font-size:11.5px;font-weight:600;cursor:pointer;
+    letter-spacing:.02em;
+  }
+
+  /* ---------- nudges popover ---------- */
+  .nudge-popover{
+    position:absolute; top:46px; right:0; width:340px; z-index:60;
+    background:var(--paper); border:1px solid var(--line); border-radius:12px;
+    box-shadow:0 24px 60px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.06);
+    overflow:hidden; display:none;
+    animation:popIn .2s cubic-bezier(.4,0,.2,1);
+  }
+  .nudge-popover.open{display:block;}
+  @keyframes popIn{from{opacity:0;transform:translateY(-6px) scale(.98);}to{opacity:1;transform:none;}}
+  .nudge-head{padding:14px 18px 10px;border-bottom:1px solid var(--line-soft);display:flex;align-items:center;justify-content:space-between;}
+  .nudge-head .eyebrow{margin:0;}
+  .nudge-head a{font-size:11px;color:var(--gray-1);text-decoration:none;font-weight:600;}
+  .nudge-head a:hover{color:var(--ink);}
+  .nudge-item{padding:12px 18px;border-bottom:1px solid var(--line-soft);cursor:pointer;transition:background .12s ease;}
+  .nudge-item:last-child{border-bottom:none;}
+  .nudge-item:hover{background:var(--sunken);}
+  .nudge-item .nt{font-size:13px;font-weight:600;color:var(--ink);margin-bottom:3px;}
+  .nudge-item .nd{font-size:12px;color:var(--gray-1);line-height:1.45;}
+  .nudge-item .nmeta{font-size:10px;text-transform:uppercase;letter-spacing:.12em;color:var(--gray-2);margin-top:6px;font-weight:600;}
+
+  /* ---------- main body layout ---------- */
+  .stage{flex:1; display:flex; flex-direction:column; min-height:0; position:relative;}
+
+  /* SPOTLIGHT band */
+  .spotlight{
+    height:330px; min-height:330px;
+    display:flex; gap:0;
+    border-bottom:1px solid var(--line);
+    background:var(--sunken);
+    overflow:hidden;
+    transition:height .28s cubic-bezier(.4,0,.2,1), min-height .28s cubic-bezier(.4,0,.2,1);
+  }
+
+  /* collapsed strip (list mode) */
+  .spotlight.collapsed{height:52px;min-height:52px;}
+  .spotlight.collapsed .spot-card,
+  .spotlight.collapsed .pending-rail{display:none;}
+  .spotlight .collapse-strip{display:none;}
+  .spotlight.collapsed .collapse-strip{
+    display:flex; align-items:center; gap:16px; width:100%; padding:0 24px;
+    background:var(--highlight);
+  }
+  .collapse-strip .cs-dot{width:6px;height:6px;border-radius:50%;background:var(--ink);}
+  .collapse-strip .cs-label{font-size:10px;text-transform:uppercase;letter-spacing:.14em;color:var(--gray-2);font-weight:600;}
+  .collapse-strip .cs-main{font-size:13px;font-weight:600;color:var(--ink);}
+  .collapse-strip .cs-main b{font-weight:600;}
+  .collapse-strip .cs-sep{color:var(--gray-3);}
+  .collapse-strip .cs-meta{font-size:12px;color:var(--gray-1);}
+  .collapse-strip .cs-expand{margin-left:auto;}
+
+  .spot-card{
+    flex:1; padding:28px 32px;
+    display:flex; flex-direction:column;
+    border-right:1px solid var(--line);
+    background:var(--paper);
+  }
+  .spot-top{display:flex; align-items:center; gap:10px; margin-bottom:16px;}
+  .spot-tag{
+    font-size:10px; text-transform:uppercase; letter-spacing:.14em; font-weight:600;
+    color:var(--ink); border:1px solid var(--ink); border-radius:100px; padding:4px 11px;
+  }
+  .spot-waiting{font-size:10.5px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;}
+
+  .spot-from{font-size:12.5px;color:var(--gray-1);margin-bottom:7px;}
+  .spot-from b{color:var(--ink);font-weight:600;}
+  .spot-subject{
+    font-family:var(--serif); font-size:29px; font-weight:500; letter-spacing:-.015em;
+    line-height:1.15; color:var(--ink); margin-bottom:14px;
+  }
+  .spot-summary{
+    font-family:var(--serif); font-size:15.5px; line-height:1.55; color:var(--ink-2);
+    margin-bottom:auto; max-width:640px;
+  }
+  .spot-summary em{color:var(--gray-1);font-style:italic;}
+  .spot-actions{display:flex; align-items:center; gap:10px; margin-top:20px;}
+  .spot-deadline{margin-left:auto;font-size:11.5px;color:var(--danger);font-weight:600;letter-spacing:.01em;}
+
+  /* pending rail */
+  .pending-rail{
+    width:344px; min-width:344px; background:var(--sunken);
+    display:flex; flex-direction:column; overflow:hidden;
+  }
+  .rail-head{
+    padding:18px 22px 12px;
+    display:flex; align-items:baseline; justify-content:space-between;
+    border-bottom:1px solid var(--line-soft);
+  }
+  .rail-head .rh-title{font-family:var(--serif);font-size:18px;font-weight:500;letter-spacing:-.01em;}
+  .rail-head .rh-count{font-size:11px;font-weight:600;color:var(--gray-2);}
+  .rail-list{flex:1; overflow-y:auto;}
+  .rail-item{
+    padding:13px 22px; border-bottom:1px solid var(--line-soft);
+    cursor:pointer; transition:background .12s ease;
+    display:flex; gap:11px; align-items:flex-start;
+  }
+  .rail-item:hover{background:var(--highlight);}
+  .rail-item .ri-dot{width:5px;height:5px;border-radius:50%;background:var(--gray-3);margin-top:6px;flex-shrink:0;}
+  .rail-item.action .ri-dot{background:var(--ink);}
+  .rail-item .ri-body{min-width:0;flex:1;}
+  .rail-item .ri-title{font-size:13px;font-weight:600;color:var(--ink);line-height:1.3;margin-bottom:3px;}
+  .rail-item .ri-meta{font-size:11.5px;color:var(--gray-1);line-height:1.35;}
+  .rail-item .ri-tag{font-size:9.5px;text-transform:uppercase;letter-spacing:.12em;color:var(--gray-2);font-weight:600;margin-top:5px;}
+
+  /* ---------- mail list ---------- */
+  .maillist-wrap{flex:1; display:flex; flex-direction:column; min-height:0; background:var(--paper);}
+  .maillist-head{
+    padding:13px 24px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:14px;
+  }
+  .ml-filters{display:flex; gap:7px;}
+  .chip{
+    font-size:11.5px; font-weight:600; border:1px solid var(--line); border-radius:100px;
+    padding:5px 12px; cursor:pointer; color:var(--gray-1); background:var(--paper);
+    transition:all .14s ease;
+  }
+  .chip:hover{border-color:var(--ink);color:var(--ink);}
+  .chip.active{background:var(--ink);color:var(--on-ink);border-color:var(--ink);}
+  .ml-count{margin-left:auto;font-size:11px;color:var(--gray-2);font-weight:600;letter-spacing:.02em;}
+
+  .maillist{flex:1; overflow-y:auto;}
+  .mailrow{
+    display:flex; align-items:center; gap:16px;
+    padding:14px 24px; border-bottom:1px solid var(--line-soft);
+    cursor:pointer; transition:background .12s ease; position:relative;
+  }
+  .mailrow:hover{background:var(--sunken);}
+  .mailrow.selected{background:var(--highlight);box-shadow:inset 3px 0 0 var(--ink);}
+  .mailrow.unread .mr-subject{font-weight:600;}
+  .mailrow.unread .mr-from{color:var(--ink);}
+  .mr-from{width:152px;min-width:152px;font-size:13px;color:var(--gray-1);font-weight:600;}
+  .mr-main{flex:1;min-width:0;}
+  .mr-subject{font-size:13.5px;color:var(--ink);font-weight:500;margin-bottom:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .mr-snippet{font-size:12.5px;color:var(--gray-1);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;}
+  .mr-snippet .sep{color:var(--gray-3);margin:0 4px;}
+  .mr-right{display:flex;flex-direction:column;align-items:flex-end;gap:6px;min-width:90px;}
+  .mr-time{font-size:11.5px;color:var(--gray-2);font-weight:500;}
+  .mr-badge{
+    font-size:9.5px;text-transform:uppercase;letter-spacing:.1em;font-weight:600;
+    border:1px solid var(--line);border-radius:100px;padding:2px 8px;color:var(--gray-1);
+  }
+  .mr-badge.ink{border-color:var(--ink);color:var(--ink);}
+
+  /* ---------- Answers drawer ---------- */
+  .answers-drawer{
+    position:absolute; top:0; right:0; bottom:0; width:420px; z-index:80;
+    background:var(--paper); border-left:1px solid var(--line);
+    box-shadow:-24px 0 60px rgba(0,0,0,.10);
+    transform:translateX(100%);
+    transition:transform .28s cubic-bezier(.4,0,.2,1);
+    display:flex; flex-direction:column;
+  }
+  .answers-drawer.open{transform:translateX(0);}
+  .ad-head{
+    padding:18px 22px 14px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; justify-content:space-between;
+  }
+  .ad-head .adt{font-family:var(--serif);font-size:20px;font-weight:500;letter-spacing:-.01em;}
+  .ad-head .adsub{font-size:10.5px;text-transform:uppercase;letter-spacing:.14em;color:var(--gray-2);font-weight:600;margin-top:3px;}
+  .ad-close{cursor:pointer;font-size:18px;color:var(--gray-2);line-height:1;padding:4px;}
+  .ad-close:hover{color:var(--ink);}
+  .ad-body{flex:1; overflow-y:auto; padding:18px 22px;}
+  .answer-card{
+    border:1px solid var(--line); border-radius:12px; padding:18px;
+    margin-bottom:16px; background:var(--paper);
+  }
+  .answer-card.fresh{box-shadow:0 1px 2px rgba(0,0,0,.03);}
+  .ac-status{display:flex;align-items:center;gap:7px;margin-bottom:11px;}
+  .ac-status .dot{width:6px;height:6px;border-radius:50%;background:var(--ok);}
+  .ac-status .lbl{font-size:10px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;}
+  .ac-status .time{margin-left:auto;font-size:11px;color:var(--gray-2);}
+  .ac-q{font-size:13.5px;font-weight:600;color:var(--ink);line-height:1.4;margin-bottom:12px;}
+  .ac-q::before{content:"You asked";display:block;font-size:9.5px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;margin-bottom:4px;}
+  .ac-a{font-family:var(--serif);font-size:14.5px;line-height:1.55;color:var(--ink-2);}
+  .ac-a p{margin-bottom:9px;}
+  .ac-a strong{font-weight:500;color:var(--ink);}
+  .ac-cited{margin-top:14px;padding-top:13px;border-top:1px solid var(--line-soft);}
+  .ac-cited .cl{font-size:9.5px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;margin-bottom:8px;}
+  .cite{
+    display:flex;align-items:center;gap:8px;padding:7px 0;cursor:pointer;
+    border-bottom:1px solid var(--line-soft);
+  }
+  .cite:last-child{border-bottom:none;}
+  .cite .cn{font-size:10px;color:var(--gray-2);font-weight:600;width:16px;}
+  .cite .ct{font-size:12.5px;color:var(--ink);font-weight:500;}
+  .cite .cm{font-size:11px;color:var(--gray-1);margin-left:auto;}
+  .cite:hover .ct{text-decoration:underline;}
+
+  .ac-running .ac-status .dot{background:var(--gray-3);animation:pulse 1.2s ease-in-out infinite;}
+  @keyframes pulse{0%,100%{opacity:1;}50%{opacity:.3;}}
+  .running-bar{height:2px;background:var(--line);border-radius:2px;overflow:hidden;margin-top:10px;}
+  .running-bar i{display:block;height:100%;width:38%;background:var(--ink);border-radius:2px;animation:slide 1.4s ease-in-out infinite;}
+  @keyframes slide{0%{transform:translateX(-100%);}100%{transform:translateX(360%);}}
+
+  /* ---------- command palette ---------- */
+  .palette-overlay{
+    position:absolute; inset:0; z-index:100;
+    background:rgba(17,17,17,.18);
+    display:none; align-items:flex-start; justify-content:center;
+    padding-top:96px; backdrop-filter:blur(1.5px);
+  }
+  .palette-overlay.open{display:flex;}
+  .palette{
+    width:620px; max-width:90%;
+    background:var(--paper); border-radius:14px;
+    box-shadow:0 24px 60px rgba(0,0,0,.28),0 3px 10px rgba(0,0,0,.08);
+    overflow:hidden;
+    animation:popIn .2s cubic-bezier(.4,0,.2,1);
+  }
+  .pal-input-wrap{display:flex; align-items:center; gap:12px; padding:18px 20px; border-bottom:1px solid var(--line);}
+  .pal-mode{
+    font-size:10px;text-transform:uppercase;letter-spacing:.12em;font-weight:600;
+    background:var(--ink);color:var(--on-ink);border-radius:6px;padding:4px 9px;
+  }
+  .pal-input{
+    flex:1;border:none;outline:none;font-family:var(--serif);font-size:18px;color:var(--ink);
+    background:transparent;
+  }
+  .pal-input::placeholder{color:var(--gray-2);font-style:italic;}
+  .pal-hint{font-size:11px;color:var(--gray-2);font-weight:600;}
+
+  .pal-section{padding:8px 0;}
+  .pal-sec-label{font-size:10px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;padding:8px 20px 6px;}
+  .pal-row{
+    display:flex; align-items:center; gap:12px; padding:9px 20px; cursor:pointer;
+    transition:background .1s ease;
+  }
+  .pal-row:hover,.pal-row.active{background:var(--highlight);}
+  .pal-row .pr-bullet{font-size:13px;color:var(--gray-3);width:14px;}
+  .pal-row.active .pr-bullet{color:var(--ink);}
+  .pal-row .pr-text{font-size:13.5px;color:var(--ink);font-weight:500;flex:1;}
+  .pal-row .pr-text span{color:var(--gray-1);font-weight:400;}
+  .pal-row .pr-kind{font-size:10px;text-transform:uppercase;letter-spacing:.1em;color:var(--gray-2);font-weight:600;}
+  .pal-row .pr-enter{font-size:12px;color:var(--gray-3);}
+
+  /* Ask-AI confirmation row inside palette */
+  .pal-ask{
+    margin:8px 14px 14px; border:1px solid var(--line); border-radius:10px;
+    padding:14px 16px; background:var(--sunken);
+  }
+  .pal-ask .pa-label{font-size:10px;text-transform:uppercase;letter-spacing:.13em;color:var(--gray-2);font-weight:600;margin-bottom:8px;}
+  .pal-ask .pa-q{font-family:var(--serif);font-size:15px;color:var(--ink);line-height:1.4;margin-bottom:12px;}
+  .pal-ask .pa-foot{display:flex;align-items:center;gap:10px;}
+  .pal-ask .pa-note{font-size:11.5px;color:var(--gray-1);line-height:1.4;flex:1;}
+  .pal-foot{
+    display:flex;align-items:center;gap:14px;padding:10px 20px;border-top:1px solid var(--line);
+    font-size:11px;color:var(--gray-2);
+  }
+  .pal-foot .pf-k{display:inline-flex;align-items:center;gap:5px;}
+  .pal-foot kbd{border:1px solid var(--line);border-radius:4px;padding:1px 5px;font-family:var(--sans);font-size:10px;color:var(--gray-1);font-weight:600;}
+  .pal-foot .spacer{flex:1;}
+
+  /* toast when background agent dispatched */
+  .toast{
+    position:absolute; bottom:18px; left:50%; transform:translateX(-50%) translateY(20px);
+    z-index:120; background:var(--ink); color:var(--on-ink);
+    border-radius:10px; padding:12px 16px; display:flex; align-items:center; gap:14px;
+    box-shadow:0 16px 40px rgba(0,0,0,.28); opacity:0; pointer-events:none;
+    transition:opacity .25s ease, transform .25s ease; max-width:460px;
+  }
+  .toast.show{opacity:1; transform:translateX(-50%) translateY(0); pointer-events:auto;}
+  .toast .t-dot{width:7px;height:7px;border-radius:50%;background:var(--on-ink-faint);animation:pulse 1.2s ease-in-out infinite;}
+  .toast .t-text{font-size:12.5px;line-height:1.4;}
+  .toast .t-text b{font-weight:600;}
+  .toast .t-text .sub{color:var(--on-ink-faint);font-size:11.5px;}
+  .toast .t-action{
+    margin-left:6px;font-size:11.5px;font-weight:600;color:var(--on-ink);cursor:pointer;
+    border:1px solid var(--on-ink-border);border-radius:6px;padding:4px 10px;white-space:nowrap;
+  }
+  .toast .t-action:hover{background:var(--on-ink-fill);}
+
+  /* answers pill on toolbar showing pending agent */
+  .answers-pill{
+    display:inline-flex;align-items:center;gap:8px;
+    border:1px solid var(--line);border-radius:100px;padding:5px 13px;cursor:pointer;
+    font-size:11.5px;font-weight:600;color:var(--ink);background:var(--paper);
+    transition:border-color .15s ease;
+  }
+  .answers-pill:hover{border-color:var(--ink);}
+  .answers-pill .ap-dot{width:6px;height:6px;border-radius:50%;background:var(--ok);}
+  .answers-pill .ap-dot.running{background:var(--gray-3);animation:pulse 1.2s ease-in-out infinite;}
+</style>
+</head>
+<body>
+
+<div class="concept-badge">Concept 2 — Spotlight Split</div>
+
+<div class="window">
+
+  <!-- TITLE BAR -->
+  <div class="titlebar">
+    <div class="traffic"><span></span><span></span><span></span></div>
+    <div class="wordmark">Lumen<span class="dot"></span></div>
+    <div class="titlebar-search" onclick="openPalette()">
+      <span class="ph">Search or ask anything…</span>
+      <span class="kbd">⌘K</span>
+    </div>
+    <div class="titlebar-right">
+      <span class="eyebrow">Wed · Jun 5</span>
+    </div>
+  </div>
+
+  <!-- TOOLBAR -->
+  <div class="toolbar">
+    <div class="mode-toggle">
+      <button class="active" id="btnFocus" onclick="setMode('focus')">Focus</button>
+      <button id="btnList" onclick="setMode('list')">List</button>
+    </div>
+    <span class="eyebrow" style="letter-spacing:.13em;">Spotlight ⇄ Mail</span>
+
+    <div class="toolbar-spacer"></div>
+
+    <div class="answers-pill" onclick="openDrawer()">
+      <span class="ap-dot running" id="apDot"></span>
+      <span id="apLabel">Answers · 1 running</span>
+    </div>
+
+    <div class="nudge-trigger" onclick="toggleNudges(event)">
+      Nudges
+      <span class="count">3</span>
+      <span class="chev">▾</span>
+      <!-- NUDGES POPOVER -->
+      <div class="nudge-popover" id="nudgePop" onclick="event.stopPropagation()">
+        <div class="nudge-head">
+          <span class="eyebrow">Nudges · 3</span>
+          <a href="#" onclick="return false">Clear all</a>
+        </div>
+        <div class="nudge-item">
+          <div class="nt">Priya is still waiting</div>
+          <div class="nd">The Q3 roadmap sign-off thread has been idle for 2 days. She asked for an answer by EOD.</div>
+          <div class="nmeta">Reply · due today</div>
+        </div>
+        <div class="nudge-item">
+          <div class="nt">PR #4821 is blocking Marco</div>
+          <div class="nd">Auth token refresh — your review is the last gate before merge.</div>
+          <div class="nmeta">Review · 1 teammate blocked</div>
+        </div>
+        <div class="nudge-item">
+          <div class="nt">Expense report closes Friday</div>
+          <div class="nd">March travel ($1,240) is unsigned. The window shuts in 2 days.</div>
+          <div class="nmeta">Sign · due Fri</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="avatar">AE</div>
+  </div>
+
+  <!-- STAGE -->
+  <div class="stage">
+
+    <!-- SPOTLIGHT BAND -->
+    <div class="spotlight" id="spotlight">
+
+      <!-- collapsed one-line strip (visible only in list mode) -->
+      <div class="collapse-strip">
+        <span class="cs-dot"></span>
+        <span class="cs-label">Top of mind</span>
+        <span class="cs-main"><b>Reply needed:</b> Q3 roadmap sign-off — Priya Nair</span>
+        <span class="cs-sep">·</span>
+        <span class="cs-meta">+4 more pending on you · due EOD</span>
+        <button class="btn ghost small cs-expand" onclick="setMode('focus')">Open Spotlight</button>
+      </div>
+
+      <!-- the ONE most important item -->
+      <div class="spot-card">
+        <div class="spot-top">
+          <span class="spot-tag">Most important</span>
+          <span class="spot-waiting">Waiting 2 days</span>
+        </div>
+        <div class="spot-from">From <b>Priya Nair</b> · VP, Product · to you and 3 others</div>
+        <div class="spot-subject">Reply needed: Q3 roadmap sign-off</div>
+        <div class="spot-summary">
+          Priya needs you to <strong>confirm the two scope cuts</strong> — deferring the offline-sync work and trimming the analytics rebuild — so she can lock the Q3 plan in the leadership review tomorrow. <em>She's asked twice and the thread has sat for two days.</em>
+        </div>
+        <div class="spot-actions">
+          <button class="btn" onclick="openDrawerWithCompose()">Reply →</button>
+          <button class="btn ghost" onclick="openPalette('Draft a reply confirming both scope cuts to Priya')">Draft with AI</button>
+          <button class="btn ghost">Open thread</button>
+          <span class="spot-deadline">Due today · EOD</span>
+        </div>
+      </div>
+
+      <!-- pending-on-you rail -->
+      <div class="pending-rail">
+        <div class="rail-head">
+          <span class="rh-title">Pending on you</span>
+          <span class="rh-count">5</span>
+        </div>
+        <div class="rail-list">
+          <div class="rail-item action">
+            <span class="ri-dot"></span>
+            <div class="ri-body">
+              <div class="ri-title">Approve PR #4821 — auth token refresh</div>
+              <div class="ri-meta">From build-bot · blocking Marco</div>
+              <div class="ri-tag">Review · 1 teammate blocked</div>
+            </div>
+          </div>
+          <div class="rail-item action">
+            <span class="ri-dot"></span>
+            <div class="ri-body">
+              <div class="ri-title">Sign expense report — March travel</div>
+              <div class="ri-meta">Concur · $1,240 · window closes Fri</div>
+              <div class="ri-tag">Sign · due Fri</div>
+            </div>
+          </div>
+          <div class="rail-item">
+            <span class="ri-dot"></span>
+            <div class="ri-body">
+              <div class="ri-title">Respond to recruiter intro</div>
+              <div class="ri-meta">Seattle role · warm intro from Dana</div>
+              <div class="ri-tag">Reply · no deadline</div>
+            </div>
+          </div>
+          <div class="rail-item">
+            <span class="ri-dot"></span>
+            <div class="ri-body">
+              <div class="ri-title">RSVP: Design review</div>
+              <div class="ri-meta">Thu 2:00 PM · 6 attending</div>
+              <div class="ri-tag">RSVP · Thu</div>
+            </div>
+          </div>
+          <div class="rail-item">
+            <span class="ri-dot"></span>
+            <div class="ri-body">
+              <div class="ri-title">Followed up with Marco</div>
+              <div class="ri-meta">Latency numbers · awaiting his reply</div>
+              <div class="ri-tag">Sent · no response 3d</div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- MAIL LIST (always visible beneath) -->
+    <div class="maillist-wrap">
+      <div class="maillist-head">
+        <div class="ml-filters">
+          <span class="chip active">All</span>
+          <span class="chip">Unread</span>
+          <span class="chip">Pending</span>
+          <span class="chip">Awaiting reply</span>
+          <span class="chip">FYI</span>
+        </div>
+        <span class="ml-count">Inbox · 18 conversations</span>
+      </div>
+
+      <div class="maillist">
+        <div class="mailrow unread selected">
+          <div class="mr-from">Priya Nair</div>
+          <div class="mr-main">
+            <div class="mr-subject">Reply needed: Q3 roadmap sign-off</div>
+            <div class="mr-snippet">Re: confirming the scope cuts — I need this locked before the leadership review<span class="sep">·</span>can you confirm by EOD?</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">8:42 AM</span>
+            <span class="mr-badge ink">Pending</span>
+          </div>
+        </div>
+
+        <div class="mailrow unread">
+          <div class="mr-from">build-bot</div>
+          <div class="mr-main">
+            <div class="mr-subject">Approve PR #4821 — auth token refresh</div>
+            <div class="mr-snippet">1 reviewer required<span class="sep">·</span>Marco is blocked on this merge to ship the session fix</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">8:10 AM</span>
+            <span class="mr-badge ink">Review</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">Dana Whitfield</div>
+          <div class="mr-main">
+            <div class="mr-subject">Intro: Seattle Senior PM role</div>
+            <div class="mr-snippet">Wanted to connect you with our recruiting lead — no pressure, thought it was worth a look</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Yesterday</span>
+            <span class="mr-badge">Reply</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">Concur</div>
+          <div class="mr-main">
+            <div class="mr-subject">Action required: Sign expense report — March</div>
+            <div class="mr-snippet">Report #88213<span class="sep">·</span>$1,240<span class="sep">·</span>approval window closes Friday at 5 PM</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Yesterday</span>
+            <span class="mr-badge">Sign</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">Design Guild</div>
+          <div class="mr-main">
+            <div class="mr-subject">RSVP: Design review — Thursday 2 PM</div>
+            <div class="mr-snippet">Agenda attached<span class="sep">·</span>6 people attending<span class="sep">·</span>please RSVP so we can size the room</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Tue</span>
+            <span class="mr-badge">RSVP</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">Marco Reyes</div>
+          <div class="mr-main">
+            <div class="mr-subject">Re: latency numbers from the load test</div>
+            <div class="mr-snippet">You: thanks for the run-through — circling back on the p99 figures when you get a sec</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Tue</span>
+            <span class="mr-badge">Awaiting</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">The Pragmatic Engineer</div>
+          <div class="mr-main">
+            <div class="mr-subject">Issue #214 — How staff engineers spend their time</div>
+            <div class="mr-snippet">This week: the real anatomy of an on-call rotation, plus a deep dive on platform teams</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Mon</span>
+            <span class="mr-badge">FYI</span>
+          </div>
+        </div>
+
+        <div class="mailrow">
+          <div class="mr-from">Azure Status</div>
+          <div class="mr-main">
+            <div class="mr-subject">Scheduled maintenance window — Saturday</div>
+            <div class="mr-snippet">West US 2<span class="sep">·</span>Sat 02:00–04:00 UTC<span class="sep">·</span>no action expected, informational only</div>
+          </div>
+          <div class="mr-right">
+            <span class="mr-time">Mon</span>
+            <span class="mr-badge">FYI</span>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ANSWERS DRAWER -->
+    <div class="answers-drawer" id="answersDrawer">
+      <div class="ad-head">
+        <div>
+          <div class="adt">Answers</div>
+          <div class="adsub">AI results · newest first</div>
+        </div>
+        <div class="ad-close" onclick="closeDrawer()">×</div>
+      </div>
+      <div class="ad-body" id="adBody">
+
+        <!-- running agent (appears when a prompt is dispatched) -->
+        <div class="answer-card ac-running fresh" id="runningCard" style="display:none;">
+          <div class="ac-status">
+            <span class="dot"></span>
+            <span class="lbl">Working in background</span>
+            <span class="time">just now</span>
+          </div>
+          <div class="ac-q" id="runningQ">Draft a reply confirming both scope cuts to Priya</div>
+          <div class="running-bar"><i></i></div>
+        </div>
+
+        <!-- completed answer 1 -->
+        <div class="answer-card fresh">
+          <div class="ac-status">
+            <span class="dot"></span>
+            <span class="lbl">Answered</span>
+            <span class="time">4 min ago</span>
+          </div>
+          <div class="ac-q">What's the status of the offline-sync work I'd be cutting?</div>
+          <div class="ac-a">
+            <p>The offline-sync feature is <strong>~60% built but stalled</strong>. Across three threads, the team flags two blockers: the conflict-resolution design is unsigned, and it depends on the storage migration that slipped to Q4.</p>
+            <p>Deferring it to Q4 is low-risk — no customer commitments reference it, and Marco already paused active work on it last sprint.</p>
+          </div>
+          <div class="ac-cited">
+            <div class="cl">Cited emails · 3</div>
+            <div class="cite"><span class="cn">1</span><span class="ct">Offline-sync: conflict design status</span><span class="cm">Marco · Mon</span></div>
+            <div class="cite"><span class="cn">2</span><span class="ct">Storage migration moved to Q4</span><span class="cm">Platform · Fri</span></div>
+            <div class="cite"><span class="cn">3</span><span class="ct">Re: sprint plan — what to pause</span><span class="cm">Priya · 2d</span></div>
+          </div>
+        </div>
+
+        <!-- completed answer 2 -->
+        <div class="answer-card">
+          <div class="ac-status">
+            <span class="dot"></span>
+            <span class="lbl">Answered</span>
+            <span class="time">Yesterday</span>
+          </div>
+          <div class="ac-q">Summarize everything Priya has sent me this week.</div>
+          <div class="ac-a">
+            <p>Four messages, all circling one ask: <strong>lock the Q3 scope</strong>. She raised the two cuts Tuesday, nudged Wednesday, and forwarded the leadership-review agenda this morning with you on the hook for sign-off.</p>
+          </div>
+          <div class="ac-cited">
+            <div class="cl">Cited emails · 4</div>
+            <div class="cite"><span class="cn">1</span><span class="ct">Q3 roadmap sign-off</span><span class="cm">Priya · 8:42 AM</span></div>
+            <div class="cite"><span class="cn">2</span><span class="ct">Leadership review agenda</span><span class="cm">Priya · Wed</span></div>
+          </div>
+        </div>
+
+      </div>
+    </div>
+
+    <!-- TOAST (background agent dispatched) -->
+    <div class="toast" id="toast">
+      <span class="t-dot"></span>
+      <div class="t-text">
+        <b>Working in the background…</b><br />
+        <span class="sub">Your draft will land in Answers. Keep working.</span>
+      </div>
+      <span class="t-action" onclick="openDrawer()">View Answers</span>
+    </div>
+
+    <!-- COMMAND PALETTE -->
+    <div class="palette-overlay" id="paletteOverlay" onclick="closePalette(event)">
+      <div class="palette" onclick="event.stopPropagation()">
+        <div class="pal-input-wrap">
+          <span class="pal-mode" id="palMode">Ask AI</span>
+          <input class="pal-input" id="palInput" placeholder="Ask anything, or type a command…" oninput="onPalInput()" />
+          <span class="pal-hint" id="palHint">↵ to run in background</span>
+        </div>
+
+        <!-- Ask-AI staged prompt -->
+        <div class="pal-ask" id="palAsk">
+          <div class="pa-label">Ask AI · runs in background</div>
+          <div class="pa-q" id="palAskQ">Draft a reply confirming both scope cuts to Priya</div>
+          <div class="pa-foot">
+            <button class="btn" onclick="dispatchAgent()">Run in background →</button>
+            <span class="pa-note">The agent searches your mail and works while you keep going. The result appears in the <b>Answers</b> drawer when it's ready.</span>
+          </div>
+        </div>
+
+        <!-- command results -->
+        <div class="pal-results" id="palResults">
+          <div class="pal-section">
+            <div class="pal-sec-label">Suggested · Ask AI</div>
+            <div class="pal-row active" onclick="stageAsk('Draft a reply confirming both scope cuts to Priya')">
+              <span class="pr-bullet">›</span>
+              <span class="pr-text">Draft a reply confirming both scope cuts to Priya <span>— runs in background</span></span>
+              <span class="pr-kind">Agent</span>
+            </div>
+            <div class="pal-row" onclick="stageAsk('What did I commit to this week that is still open?')">
+              <span class="pr-bullet">›</span>
+              <span class="pr-text">What did I commit to this week that's still open?</span>
+              <span class="pr-kind">Agent</span>
+            </div>
+          </div>
+
+          <div class="pal-section">
+            <div class="pal-sec-label">Go to</div>
+            <div class="pal-row" onclick="setMode('focus');closePalette();">
+              <span class="pr-bullet">•</span><span class="pr-text">Focus — Spotlight view</span><span class="pr-enter">↵</span>
+            </div>
+            <div class="pal-row" onclick="setMode('list');closePalette();">
+              <span class="pr-bullet">•</span><span class="pr-text">List — full mail view</span><span class="pr-enter">↵</span>
+            </div>
+            <div class="pal-row" onclick="openDrawer();closePalette();">
+              <span class="pr-bullet">•</span><span class="pr-text">Answers drawer</span><span class="pr-enter">↵</span>
+            </div>
+          </div>
+
+          <div class="pal-section">
+            <div class="pal-sec-label">Actions</div>
+            <div class="pal-row" onclick="closePalette()">
+              <span class="pr-bullet">•</span><span class="pr-text">Reply to Priya — Q3 roadmap sign-off</span><span class="pr-kind">Compose</span>
+            </div>
+            <div class="pal-row" onclick="closePalette()">
+              <span class="pr-bullet">•</span><span class="pr-text">Approve PR #4821</span><span class="pr-kind">Review</span>
+            </div>
+            <div class="pal-row" onclick="closePalette()">
+              <span class="pr-bullet">•</span><span class="pr-text">Snooze all FYI until tomorrow</span><span class="pr-kind">Triage</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="pal-foot">
+          <span class="pf-k"><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+          <span class="pf-k"><kbd>↵</kbd> select</span>
+          <span class="pf-k"><kbd>esc</kbd> close</span>
+          <span class="spacer"></span>
+          <span>Ask-AI results open in <b>Answers</b> →</span>
+        </div>
+      </div>
+    </div>
+
+  </div><!-- /stage -->
+</div><!-- /window -->
+
+<script>
+  /* ---------- mode toggle ---------- */
+  function setMode(mode){
+    var sp = document.getElementById('spotlight');
+    var bf = document.getElementById('btnFocus');
+    var bl = document.getElementById('btnList');
+    if(mode === 'list'){
+      sp.classList.add('collapsed');
+      bf.classList.remove('active'); bl.classList.add('active');
+    } else {
+      sp.classList.remove('collapsed');
+      bl.classList.remove('active'); bf.classList.add('active');
+    }
+  }
+
+  /* ---------- nudges popover ---------- */
+  function toggleNudges(e){
+    e.stopPropagation();
+    document.getElementById('nudgePop').classList.toggle('open');
+  }
+  document.addEventListener('click', function(){
+    document.getElementById('nudgePop').classList.remove('open');
+  });
+
+  /* ---------- answers drawer ---------- */
+  function openDrawer(){ document.getElementById('answersDrawer').classList.add('open'); }
+  function closeDrawer(){ document.getElementById('answersDrawer').classList.remove('open'); }
+  function openDrawerWithCompose(){ openDrawer(); }
+
+  /* ---------- command palette ---------- */
+  function openPalette(preset){
+    var ov = document.getElementById('paletteOverlay');
+    ov.classList.add('open');
+    var inp = document.getElementById('palInput');
+    if(preset){ inp.value = preset; stageAsk(preset); }
+    else { inp.value=''; document.getElementById('palAsk').style.display='none'; document.getElementById('palResults').style.display='block'; }
+    setTimeout(function(){ inp.focus(); }, 50);
+  }
+  function closePalette(e){
+    if(e && e.target && e.target.id !== 'paletteOverlay' && e.type==='click' && !e._force){ /* guard */ }
+    document.getElementById('paletteOverlay').classList.remove('open');
+  }
+  function onPalInput(){
+    var v = document.getElementById('palInput').value.trim();
+    var ask = document.getElementById('palAsk');
+    var res = document.getElementById('palResults');
+    if(v.length > 0){
+      // treat free text as an Ask-AI prompt
+      document.getElementById('palAskQ').textContent = v;
+      ask.style.display='block';
+      res.style.display='none';
+      document.getElementById('palMode').textContent='Ask AI';
+      document.getElementById('palHint').textContent='↵ to run in background';
+    } else {
+      ask.style.display='none';
+      res.style.display='block';
+    }
+  }
+  function stageAsk(q){
+    document.getElementById('palInput').value = q;
+    document.getElementById('palAskQ').textContent = q;
+    document.getElementById('palAsk').style.display='block';
+    document.getElementById('palResults').style.display='none';
+  }
+
+  /* ---------- dispatch background agent ---------- */
+  function dispatchAgent(){
+    var q = document.getElementById('palAskQ').textContent;
+    closePalette();
+    // toast
+    var t = document.getElementById('toast');
+    t.classList.add('show');
+    // running card in drawer
+    document.getElementById('runningQ').textContent = q;
+    document.getElementById('runningCard').style.display='block';
+    // toolbar pill
+    document.getElementById('apDot').classList.add('running');
+    document.getElementById('apLabel').textContent='Answers · 1 running';
+    setTimeout(function(){ t.classList.remove('show'); }, 4200);
+  }
+
+  /* ---------- keyboard ---------- */
+  document.addEventListener('keydown', function(e){
+    if((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k'){
+      e.preventDefault();
+      var ov = document.getElementById('paletteOverlay');
+      ov.classList.contains('open') ? closePalette() : openPalette();
+    }
+    if(e.key === 'Escape'){ closePalette(); closeDrawer(); }
+    if(e.key === 'Enter' && document.getElementById('paletteOverlay').classList.contains('open')){
+      if(document.getElementById('palAsk').style.display !== 'none'){ dispatchAgent(); }
+    }
+  });
+
+  /* default landing state = Focus (Spotlight expanded), drawer open to show the concept */
+  setMode('focus');
+  openDrawer();
+</script>
+
+</body>
+</html>

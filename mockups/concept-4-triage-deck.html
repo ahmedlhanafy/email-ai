@@ -1,0 +1,642 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lumen — Concept 4 · Triage Deck</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+<style>
+  :root{
+    --ink:#111111; --ink-2:#1a1a1a; --gray-1:#666666; --gray-2:#999999; --gray-3:#c4c4c4;
+    --line:#e8e8e8; --line-soft:#eeeeee; --paper:#ffffff; --sunken:#fafafa; --highlight:#f4f4f2; --backdrop:#e9e9e7;
+    --ok:#1a7f37; --danger:#b3261e; --focus:#2563eb;
+    --on-ink:#ffffff; --on-ink-border:rgba(255,255,255,.32); --on-ink-fill:rgba(255,255,255,.14); --on-ink-faint:rgba(255,255,255,.7);
+    --serif:'Newsreader',Georgia,serif; --sans:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    font-family:var(--sans); color:var(--ink); background:var(--backdrop);
+    display:flex; align-items:center; justify-content:center;
+    min-height:100vh; padding:36px 20px; -webkit-font-smoothing:antialiased;
+  }
+  ::-webkit-scrollbar{width:9px;height:9px}
+  ::-webkit-scrollbar-thumb{background:var(--gray-3);border-radius:9px}
+  ::-webkit-scrollbar-track{background:transparent}
+
+  /* ---------------- window chrome ---------------- */
+  .window{
+    width:1280px; height:860px; background:var(--paper);
+    border-radius:12px; overflow:hidden; position:relative;
+    box-shadow:0 20px 60px rgba(0,0,0,.18);
+    display:flex; flex-direction:column;
+  }
+  .titlebar{
+    height:46px; min-height:46px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:18px; padding:0 18px;
+    background:var(--paper); position:relative; z-index:30;
+  }
+  .lights{display:flex; gap:8px}
+  .lights span{width:11px;height:11px;border-radius:50%;background:#e0e0e0}
+  .wordmark{font-family:var(--serif);font-weight:500;font-size:18px;letter-spacing:-.01em;margin-left:6px}
+  .wordmark sup{font-family:var(--sans);font-size:8.5px;font-weight:600;letter-spacing:.14em;color:var(--gray-2);vertical-align:super;text-transform:uppercase;margin-left:5px}
+  .search{
+    margin-left:auto; display:flex; align-items:center; gap:8px;
+    width:300px; padding:7px 11px; border:1px solid var(--line); border-radius:8px;
+    color:var(--gray-2); font-size:12.5px; cursor:text; background:var(--paper);
+    transition:border-color .15s ease;
+  }
+  .search:hover{border-color:var(--gray-3)}
+  .search .kbd{margin-left:auto;font-size:10.5px;color:var(--gray-2);border:1px solid var(--line);border-radius:5px;padding:2px 6px;letter-spacing:.04em}
+
+  /* ---------------- top bar (under titlebar) ---------------- */
+  .topbar{
+    height:52px; min-height:52px; border-bottom:1px solid var(--line);
+    display:flex; align-items:center; gap:14px; padding:0 22px; background:var(--paper);
+    position:relative; z-index:25;
+  }
+  .modes{display:flex; align-items:center; gap:2px; border:1px solid var(--line); border-radius:8px; padding:3px}
+  .mode-btn{
+    font-family:var(--sans); font-size:12px; font-weight:600; color:var(--gray-1);
+    background:transparent; border:none; border-radius:6px; padding:6px 14px; cursor:pointer;
+    transition:all .15s ease;
+  }
+  .mode-btn.active{background:var(--ink); color:var(--on-ink)}
+  .mode-btn:not(.active):hover{background:var(--sunken); color:var(--ink)}
+
+  .topbar .spacer{flex:1}
+
+  .topbtn{
+    font-family:var(--sans); font-size:12px; font-weight:600; color:var(--ink);
+    background:transparent; border:1px solid var(--line); border-radius:7px; padding:7px 13px;
+    cursor:pointer; display:flex; align-items:center; gap:8px; transition:all .15s ease; position:relative;
+  }
+  .topbtn:hover{background:var(--sunken); border-color:var(--gray-3)}
+  .topbtn .count{font-size:10.5px; color:var(--gray-1)}
+  .topbtn .dot-i{width:5px;height:5px;border-radius:50%;background:var(--ink);display:inline-block}
+  .topbtn .caret{color:var(--gray-2);font-size:10px}
+
+  .avatar{
+    width:30px;height:30px;border-radius:50%;background:var(--ink);color:var(--on-ink);
+    display:flex;align-items:center;justify-content:center;font-size:11.5px;font-weight:600;letter-spacing:.02em;
+  }
+
+  /* ---------------- stage ---------------- */
+  .stage{flex:1; position:relative; overflow:hidden; background:var(--sunken)}
+
+  /* ============== FOCUS / DECK STATE ============== */
+  .deck-view{position:absolute; inset:0; display:flex; flex-direction:column; align-items:center; padding:34px 0 0}
+  .deck-head{text-align:center; margin-bottom:24px}
+  .eyebrow{font-size:10.5px; text-transform:uppercase; letter-spacing:.18em; color:var(--gray-2); font-weight:600}
+  .deck-head h1{font-family:var(--serif); font-weight:500; font-size:31px; letter-spacing:-.015em; margin-top:8px}
+  .deck-head .sub{font-size:13px; color:var(--gray-1); margin-top:7px}
+
+  .progress{display:flex; align-items:center; gap:10px; justify-content:center; margin-top:16px}
+  .progress .ticks{display:flex; gap:5px}
+  .progress .tick{width:26px; height:3px; border-radius:3px; background:var(--line)}
+  .progress .tick.done{background:var(--gray-3)}
+  .progress .tick.now{background:var(--ink)}
+  .progress .label{font-size:10.5px; text-transform:uppercase; letter-spacing:.14em; color:var(--gray-2); font-weight:600}
+
+  /* card stack */
+  .deck-wrap{position:relative; width:660px; margin-top:30px}
+  .stack-shadow{position:absolute; left:50%; top:0; border-radius:14px; background:var(--paper); border:1px solid var(--line)}
+  .stack-shadow.s1{transform:translateX(-50%) translateY(-18px) scale(.945); width:660px; height:420px; box-shadow:0 1px 2px rgba(0,0,0,.03); opacity:.7}
+  .stack-shadow.s2{transform:translateX(-50%) translateY(-34px) scale(.89); width:660px; height:420px; box-shadow:0 1px 2px rgba(0,0,0,.03); opacity:.45}
+
+  .card{
+    position:relative; width:660px; background:var(--paper); border:1px solid var(--line);
+    border-radius:14px; box-shadow:0 24px 60px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.06);
+    padding:30px 34px 26px; z-index:3;
+    animation:cardIn .22s cubic-bezier(.4,0,.2,1);
+  }
+  @keyframes cardIn{from{opacity:0; transform:translateY(8px) scale(.985)} to{opacity:1; transform:none}}
+
+  .card-top{display:flex; align-items:center; justify-content:space-between; margin-bottom:18px}
+  .pill-row{display:flex; align-items:center; gap:9px}
+  .pill{
+    font-size:11px; font-weight:600; border:1px solid var(--line); border-radius:100px;
+    padding:4px 11px; color:var(--gray-1); display:flex; align-items:center; gap:6px;
+  }
+  .pill.urgent{border-color:var(--ink); color:var(--ink)}
+  .pill .d{width:5px;height:5px;border-radius:50%;background:var(--gray-3)}
+  .pill.urgent .d{background:var(--ink)}
+  .card-top .when{font-size:11.5px; color:var(--gray-2)}
+
+  .sender{display:flex; align-items:center; gap:12px; margin-bottom:14px}
+  .sender .ava{width:40px;height:40px;border-radius:50%;background:var(--highlight); border:1px solid var(--line); display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:600; color:var(--ink-2)}
+  .sender .who{font-size:14px; font-weight:600; color:var(--ink)}
+  .sender .role{font-size:12px; color:var(--gray-1); margin-top:2px}
+
+  .card h2{font-family:var(--serif); font-weight:500; font-size:24px; letter-spacing:-.01em; line-height:1.2; margin-bottom:14px}
+
+  .excerpt{font-family:var(--serif); font-size:15.5px; line-height:1.55; color:var(--ink-2); margin-bottom:18px}
+  .excerpt .quote{color:var(--gray-1)}
+
+  .why{
+    background:var(--highlight); border-radius:10px; padding:14px 16px; margin-bottom:22px;
+    display:flex; gap:12px; align-items:flex-start;
+  }
+  .why .tag{font-size:9.5px; text-transform:uppercase; letter-spacing:.16em; color:var(--gray-2); font-weight:600; padding-top:2px; white-space:nowrap}
+  .why .txt{font-size:12.5px; line-height:1.5; color:var(--ink-2)}
+
+  .actions{display:flex; align-items:center; gap:10px}
+  .btn{font-family:var(--sans); font-weight:600; font-size:12.5px; border-radius:7px; padding:9px 16px; cursor:pointer; border:1px solid transparent; transition:all .15s ease}
+  .btn.primary{background:var(--ink); color:var(--on-ink)}
+  .btn.primary:hover{opacity:.85}
+  .btn.ghost{background:transparent; border-color:var(--line); color:var(--ink)}
+  .btn.ghost:hover{background:var(--sunken); border-color:var(--gray-3)}
+  .actions .right{margin-left:auto; display:flex; align-items:center; gap:10px}
+  .linklike{font-size:12px; font-weight:600; color:var(--gray-1); background:none; border:none; cursor:pointer; padding:8px 6px}
+  .linklike:hover{color:var(--ink)}
+
+  .deck-foot{margin-top:22px; display:flex; align-items:center; gap:18px}
+  .view-list{
+    font-family:var(--sans); font-size:12.5px; font-weight:600; color:var(--ink);
+    background:none; border:none; cursor:pointer; padding:6px 0; border-bottom:1px solid var(--ink);
+  }
+  .view-list:hover{color:var(--gray-1); border-color:var(--gray-1)}
+  .deck-foot .hint{font-size:11px; color:var(--gray-2)}
+  .deck-foot .hint .k{border:1px solid var(--line); border-radius:4px; padding:1px 5px; font-size:10px; color:var(--gray-1)}
+
+  /* AI answer card variant */
+  .card.ai{border-color:var(--ink-2); background:linear-gradient(180deg,#fbfbfa 0%, var(--paper) 36%)}
+  .card.ai .ai-badge{display:inline-flex; align-items:center; gap:7px; font-size:10px; text-transform:uppercase; letter-spacing:.16em; font-weight:600; color:var(--ink); border:1px solid var(--ink); border-radius:100px; padding:4px 11px}
+  .card.ai .ai-badge .d{width:5px;height:5px;border-radius:50%;background:var(--ink)}
+  .ai-q{font-family:var(--serif); font-style:italic; font-size:15px; color:var(--gray-1); margin:14px 0 6px}
+  .ai-a{font-family:var(--serif); font-size:15.5px; line-height:1.58; color:var(--ink-2)}
+  .ai-a strong{font-weight:500; color:var(--ink)}
+  .ai-src{margin-top:16px; padding-top:14px; border-top:1px solid var(--line-soft); display:flex; flex-wrap:wrap; gap:8px}
+  .ai-src .s{font-size:11px; color:var(--gray-1); border:1px solid var(--line); border-radius:100px; padding:3px 10px}
+
+  /* ============== LIST STATE (second frame) ============== */
+  .list-view{position:absolute; inset:0; display:none; flex-direction:column}
+  body.list-mode .deck-view{display:none}
+  body.list-mode .list-view{display:flex}
+  body.list-mode .mode-deck{background:transparent; color:var(--gray-1)}
+  body.list-mode .mode-deck.active{background:transparent}
+  body.list-mode .mode-list{background:var(--ink); color:var(--on-ink)}
+
+  .list-inner{flex:1; display:flex; min-height:0}
+  .list-rail{width:188px; border-right:1px solid var(--line); padding:18px 14px; background:var(--paper)}
+  .rail-eyebrow{font-size:9.5px; text-transform:uppercase; letter-spacing:.16em; color:var(--gray-2); font-weight:600; padding:0 10px; margin:6px 0 8px}
+  .rail-item{display:flex; align-items:center; justify-content:space-between; font-size:12.5px; font-weight:500; color:var(--gray-1); padding:7px 10px; border-radius:7px; cursor:pointer}
+  .rail-item:hover{background:var(--sunken); color:var(--ink)}
+  .rail-item.sel{background:var(--highlight); color:var(--ink); box-shadow:inset 3px 0 0 var(--ink)}
+  .rail-item .n{font-size:11px; color:var(--gray-2)}
+
+  .list-main{flex:1; display:flex; flex-direction:column; min-width:0; background:var(--paper)}
+  .list-header{padding:20px 26px 16px; border-bottom:1px solid var(--line)}
+  .list-header h2{font-family:var(--serif); font-weight:500; font-size:21px; letter-spacing:-.01em}
+  .list-header .meta{font-size:12px; color:var(--gray-1); margin-top:4px}
+  .rows{overflow:auto; flex:1}
+  .row{display:flex; align-items:center; gap:14px; padding:15px 26px; border-bottom:1px solid var(--line-soft); cursor:pointer; transition:background .12s ease}
+  .row:hover{background:var(--sunken)}
+  .row.sel{background:var(--highlight); box-shadow:inset 3px 0 0 var(--ink)}
+  .row .ava{width:34px;height:34px;border-radius:50%;background:var(--highlight);border:1px solid var(--line);display:flex;align-items:center;justify-content:center;font-size:12px;font-weight:600;color:var(--ink-2);flex-shrink:0}
+  .row .body{flex:1; min-width:0}
+  .row .line1{display:flex; align-items:center; gap:9px}
+  .row .who{font-size:13.5px; font-weight:600; color:var(--ink)}
+  .row .tag{font-size:9.5px;text-transform:uppercase;letter-spacing:.13em;font-weight:600;color:var(--gray-2);border:1px solid var(--line);border-radius:100px;padding:2px 8px}
+  .row .tag.action{color:var(--ink);border-color:var(--gray-3)}
+  .row .subj{font-size:13px;color:var(--ink-2);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .row .subj .pre{color:var(--gray-1)}
+  .row .time{font-size:11.5px;color:var(--gray-2);flex-shrink:0}
+  .row .ldot{width:5px;height:5px;border-radius:50%;flex-shrink:0}
+  .row .ldot.on{background:var(--ink)}
+  .row .ldot.off{background:var(--gray-3)}
+
+  /* ============== NUDGES POPOVER ============== */
+  .popover{
+    position:absolute; top:50px; background:var(--paper); border:1px solid var(--line); border-radius:12px;
+    box-shadow:0 24px 60px rgba(0,0,0,.16),0 3px 10px rgba(0,0,0,.06); width:340px; z-index:40;
+    display:none; animation:popIn .18s cubic-bezier(.4,0,.2,1);
+  }
+  @keyframes popIn{from{opacity:0; transform:translateY(-6px) scale(.985)} to{opacity:1; transform:none}}
+  .popover.open{display:block}
+  #nudgePop{left:330px}
+  #ansPop{right:142px}
+  .pop-head{padding:14px 16px 10px; border-bottom:1px solid var(--line-soft); display:flex; align-items:center; justify-content:space-between}
+  .pop-head .t{font-size:10.5px; text-transform:uppercase; letter-spacing:.16em; font-weight:600; color:var(--gray-2)}
+  .pop-head .clear{font-size:11px; color:var(--gray-1); cursor:pointer}
+  .pop-head .clear:hover{color:var(--ink)}
+  .nudge{padding:12px 16px; border-bottom:1px solid var(--line-soft); cursor:pointer}
+  .nudge:hover{background:var(--sunken)}
+  .nudge:last-child{border-bottom:none}
+  .nudge .nt{font-size:13px; font-weight:600; color:var(--ink)}
+  .nudge .nd{font-size:12px; color:var(--gray-1); margin-top:3px; line-height:1.4}
+  .nudge .na{font-size:11px; font-weight:600; color:var(--ink); margin-top:7px; display:inline-block; border-bottom:1px solid var(--gray-3)}
+
+  /* answers popover items */
+  .ans-item{padding:13px 16px; border-bottom:1px solid var(--line-soft); cursor:pointer}
+  .ans-item:hover{background:var(--sunken)}
+  .ans-item:last-child{border-bottom:none}
+  .ans-item .aq{font-size:12.5px; font-weight:600; color:var(--ink); line-height:1.35}
+  .ans-item .am{font-size:11px; color:var(--gray-2); margin-top:5px; display:flex; gap:8px; align-items:center}
+  .ans-item .am .badge{border:1px solid var(--line); border-radius:100px; padding:1px 8px; font-weight:600; color:var(--gray-1)}
+  .ans-item .am .badge.run{color:var(--ink); border-color:var(--gray-3)}
+
+  /* ============== COMMAND PALETTE ============== */
+  .scrim{position:absolute; inset:0; background:rgba(20,20,20,.32); z-index:50; display:none; align-items:flex-start; justify-content:center; padding-top:96px}
+  .scrim.open{display:flex; animation:fade .16s ease}
+  @keyframes fade{from{opacity:0}to{opacity:1}}
+  .palette{
+    width:620px; background:var(--paper); border:1px solid var(--line); border-radius:14px; overflow:hidden;
+    box-shadow:0 24px 60px rgba(0,0,0,.22),0 3px 10px rgba(0,0,0,.08);
+    animation:cardIn .2s cubic-bezier(.4,0,.2,1);
+  }
+  .pal-input{display:flex; align-items:center; gap:12px; padding:16px 18px; border-bottom:1px solid var(--line)}
+  .pal-input .mode{font-size:10px; text-transform:uppercase; letter-spacing:.14em; font-weight:600; color:var(--on-ink); background:var(--ink); border-radius:5px; padding:4px 9px}
+  .pal-input input{flex:1; border:none; outline:none; font-family:var(--serif); font-size:18px; color:var(--ink)}
+  .pal-input input::placeholder{color:var(--gray-2); font-style:italic}
+  .pal-input .esc{font-size:10.5px; color:var(--gray-2); border:1px solid var(--line); border-radius:5px; padding:2px 7px}
+  .pal-sec{font-size:9.5px; text-transform:uppercase; letter-spacing:.16em; font-weight:600; color:var(--gray-2); padding:13px 18px 7px}
+  .pal-row{display:flex; align-items:center; gap:12px; padding:9px 18px; cursor:pointer}
+  .pal-row:hover,.pal-row.hl{background:var(--highlight)}
+  .pal-row .pre{width:18px; text-align:center; color:var(--gray-2); font-size:13px}
+  .pal-row .label{font-size:13.5px; font-weight:500; color:var(--ink)}
+  .pal-row .sub{font-size:12px; color:var(--gray-1)}
+  .pal-row .meta{margin-left:auto; font-size:10.5px; color:var(--gray-2); display:flex; gap:6px; align-items:center}
+  .pal-row .meta .k{border:1px solid var(--line); border-radius:4px; padding:1px 6px}
+
+  .ask-running{padding:18px; border-top:1px solid var(--line-soft); margin-top:6px}
+  .ask-running .bar{display:flex; align-items:center; gap:11px}
+  .ask-running .spin{width:13px;height:13px;border-radius:50%;border:2px solid var(--line);border-top-color:var(--ink);animation:spin .8s linear infinite}
+  @keyframes spin{to{transform:rotate(360deg)}}
+  .ask-running .rt{font-size:13px; font-weight:600; color:var(--ink)}
+  .ask-running .rd{font-size:12px; color:var(--gray-1); margin-top:8px; line-height:1.5}
+  .ask-running .rd b{font-weight:600; color:var(--ink-2)}
+  .ask-running .where{font-size:11px; color:var(--gray-2); margin-top:11px; background:var(--highlight); border-radius:8px; padding:10px 12px; line-height:1.5}
+  .ask-running .where b{color:var(--ink); font-weight:600}
+
+  /* concept badge */
+  .concept-badge{
+    position:fixed; left:20px; bottom:18px; z-index:80;
+    font-size:10.5px; font-weight:600; letter-spacing:.08em; text-transform:uppercase;
+    background:var(--ink); color:var(--on-ink); border-radius:100px; padding:7px 14px;
+    box-shadow:0 6px 20px rgba(0,0,0,.2);
+  }
+  .hintbar{
+    position:fixed; right:20px; bottom:18px; z-index:80; font-size:11px; color:var(--gray-1);
+    background:var(--paper); border:1px solid var(--line); border-radius:100px; padding:7px 14px;
+    box-shadow:0 4px 14px rgba(0,0,0,.08);
+  }
+  .hintbar .k{border:1px solid var(--line); border-radius:4px; padding:1px 6px; font-size:10px; color:var(--ink); margin:0 2px}
+</style>
+</head>
+<body>
+  <div class="window">
+    <!-- titlebar -->
+    <div class="titlebar">
+      <div class="lights"><span></span><span></span><span></span></div>
+      <div class="wordmark">Lumen<sup>Triage Deck</sup></div>
+      <div class="search" onclick="openPalette()">
+        Search mail, people, actions
+        <span class="kbd">⌘K</span>
+      </div>
+    </div>
+
+    <!-- top bar -->
+    <div class="topbar">
+      <div class="modes">
+        <button class="mode-btn mode-deck active" onclick="setMode('deck')">Focus</button>
+        <button class="mode-btn mode-list" onclick="setMode('list')">List</button>
+      </div>
+
+      <button class="topbtn" onclick="togglePop('nudgePop')">
+        <span class="dot-i"></span> Nudges <span class="count">3</span> <span class="caret">▾</span>
+      </button>
+
+      <div class="spacer"></div>
+
+      <button class="topbtn" onclick="togglePop('ansPop')">
+        Answers <span class="count">2</span> <span class="caret">▾</span>
+      </button>
+      <button class="topbtn" onclick="openPalette()">Ask AI <span class="count">⌘K</span></button>
+      <div class="avatar">AE</div>
+
+      <!-- Nudges popover -->
+      <div class="popover" id="nudgePop">
+        <div class="pop-head"><span class="t">Nudges · 3</span><span class="clear" onclick="event.stopPropagation();togglePop('nudgePop')">Dismiss all</span></div>
+        <div class="nudge">
+          <div class="nt">Priya is still waiting</div>
+          <div class="nd">The Q3 roadmap sign-off thread has been open 2 days. She asked for a decision by EOD.</div>
+          <span class="na">Open in deck →</span>
+        </div>
+        <div class="nudge">
+          <div class="nt">Marco hasn't replied</div>
+          <div class="nd">You followed up on the latency numbers 4 days ago. No response yet.</div>
+          <span class="na">Nudge Marco →</span>
+        </div>
+        <div class="nudge">
+          <div class="nt">Expense report closes Friday</div>
+          <div class="nd">March travel ($1,240) needs your signature before the cutoff.</div>
+          <span class="na">Sign now →</span>
+        </div>
+      </div>
+
+      <!-- Answers popover -->
+      <div class="popover" id="ansPop">
+        <div class="pop-head"><span class="t">AI Answers · 2</span><span class="clear" onclick="event.stopPropagation();togglePop('ansPop')">Clear</span></div>
+        <div class="ans-item" onclick="showAiCard()">
+          <div class="aq">What did Priya actually ask me to cut from Q3?</div>
+          <div class="am"><span class="badge">Ready</span> · 2 min ago · slots into deck</div>
+        </div>
+        <div class="ans-item">
+          <div class="aq">Summarize the auth token refresh PR risk</div>
+          <div class="am"><span class="badge run">Running</span> · started 30s ago</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- stage -->
+    <div class="stage">
+
+      <!-- ===== FOCUS / DECK VIEW ===== -->
+      <div class="deck-view">
+        <div class="deck-head">
+          <div class="eyebrow">Good morning, Ahmed · 5 things pending on you</div>
+          <h1>Clear what's waiting on you</h1>
+          <div class="sub">One decision at a time. We put the most consequential one first.</div>
+          <div class="progress">
+            <span class="label">1 of 5</span>
+            <span class="ticks">
+              <span class="tick now"></span><span class="tick"></span><span class="tick"></span><span class="tick"></span><span class="tick"></span>
+            </span>
+            <span class="label">Pending</span>
+          </div>
+        </div>
+
+        <div class="deck-wrap">
+          <div class="stack-shadow s2"></div>
+          <div class="stack-shadow s1"></div>
+
+          <!-- PRIMARY CARD (default visible) -->
+          <div class="card" id="primaryCard">
+            <div class="card-top">
+              <div class="pill-row">
+                <span class="pill urgent"><span class="d"></span>Reply needed</span>
+                <span class="pill"><span class="d"></span>Decision · EOD</span>
+              </div>
+              <span class="when">Thread waiting 2 days</span>
+            </div>
+
+            <div class="sender">
+              <div class="ava">PN</div>
+              <div>
+                <div class="who">Priya Nair</div>
+                <div class="role">VP, Product · priya.nair@microsoft.com</div>
+              </div>
+            </div>
+
+            <h2>Reply needed: Q3 roadmap sign-off</h2>
+
+            <p class="excerpt">
+              <span class="quote">"</span>Ahmed — I need your confirmation on the scope cuts before I take this to the leadership review.
+              Can you sign off that we're dropping the offline-sync milestone and pushing SSO to Q4? Need this by end of day.<span class="quote">"</span>
+            </p>
+
+            <div class="why">
+              <span class="tag">Why first</span>
+              <span class="txt">A VP is blocked on your decision, the thread has sat for 2 days, and the deadline is today. Nothing else pending carries this weight.</span>
+            </div>
+
+            <div class="actions">
+              <button class="btn primary" onclick="openPalette()">Reply &amp; confirm scope →</button>
+              <button class="btn ghost">Open thread</button>
+              <div class="right">
+                <button class="linklike">Snooze ▾</button>
+                <button class="btn ghost" onclick="nextCard()">Next →</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- AI ANSWER CARD (hidden until invoked) -->
+          <div class="card ai" id="aiCard" style="display:none">
+            <div class="card-top">
+              <div class="pill-row">
+                <span class="ai-badge"><span class="d"></span>AI Answer</span>
+                <span class="pill"><span class="d"></span>Slots into deck</span>
+              </div>
+              <span class="when">Ready · 2 min ago</span>
+            </div>
+
+            <div class="ai-q">"What did Priya actually ask me to cut from Q3?"</div>
+
+            <div class="ai-a">
+              Across the last three messages on the roadmap thread, Priya asked you to confirm <strong>two specific cuts</strong>:
+              drop the <strong>offline-sync milestone</strong> entirely, and <strong>defer SSO to Q4</strong>. She is not asking to
+              touch the analytics rebuild. Her one open question is whether dropping offline-sync affects the Contoso pilot commitment —
+              your Mar 14 note to Marco suggests it does not.
+            </div>
+
+            <div class="ai-src">
+              <span class="s">Priya Nair · 3 messages</span>
+              <span class="s">Roadmap_Q3.xlsx</span>
+              <span class="s">Your note to Marco · Mar 14</span>
+            </div>
+
+            <div class="actions" style="margin-top:22px">
+              <button class="btn primary" onclick="backToPrimary()">Use this to reply →</button>
+              <button class="btn ghost" onclick="backToPrimary()">Back to deck</button>
+              <div class="right">
+                <button class="btn ghost" onclick="nextCard()">Next pending →</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="deck-foot">
+          <button class="view-list" onclick="setMode('list')">View full list →</button>
+          <span class="hint">Or keep clearing: <span class="k">↵</span> to act · <span class="k">→</span> next · <span class="k">S</span> snooze</span>
+        </div>
+      </div>
+
+      <!-- ===== LIST VIEW ===== -->
+      <div class="list-view">
+        <div class="list-inner">
+          <aside class="list-rail">
+            <div class="rail-eyebrow">Mailboxes</div>
+            <div class="rail-item sel">Pending on me <span class="n">5</span></div>
+            <div class="rail-item">Awaiting reply <span class="n">1</span></div>
+            <div class="rail-item">Inbox <span class="n">28</span></div>
+            <div class="rail-item">FYI / Low <span class="n">12</span></div>
+            <div class="rail-eyebrow" style="margin-top:16px">Views</div>
+            <div class="rail-item">Sent</div>
+            <div class="rail-item">Snoozed <span class="n">2</span></div>
+            <div class="rail-item">Done today <span class="n">3</span></div>
+          </aside>
+
+          <main class="list-main">
+            <div class="list-header">
+              <h2>Pending on me</h2>
+              <div class="meta">5 items need a decision or reply · sorted by what's blocking others</div>
+            </div>
+            <div class="rows">
+              <div class="row sel">
+                <span class="ldot on"></span>
+                <div class="ava">PN</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Priya Nair</span><span class="tag action">Reply · EOD</span></div>
+                  <div class="subj">Reply needed: Q3 roadmap sign-off <span class="pre">— confirm we drop offline-sync and push SSO…</span></div>
+                </div>
+                <span class="time">2 days</span>
+              </div>
+              <div class="row">
+                <span class="ldot on"></span>
+                <div class="ava">BB</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Build Bot</span><span class="tag action">Approve</span></div>
+                  <div class="subj">Approve PR #4821 — auth token refresh <span class="pre">— blocking Dana's deploy to staging</span></div>
+                </div>
+                <span class="time">5h</span>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">JR</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Jordan Reyes</span><span class="tag">Respond</span></div>
+                  <div class="subj">Recruiter intro — Seattle role <span class="pre">— happy to connect you with the hiring manager…</span></div>
+                </div>
+                <span class="time">1d</span>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">CO</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Concur</span><span class="tag action">Sign</span></div>
+                  <div class="subj">Sign expense report — March travel <span class="pre">— $1,240 · closes Friday</span></div>
+                </div>
+                <span class="time">1d</span>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">DR</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Design Review</span><span class="tag">RSVP</span></div>
+                  <div class="subj">RSVP: Design review Thu 2pm <span class="pre">— agenda: triage deck + nudges menu</span></div>
+                </div>
+                <span class="time">2d</span>
+              </div>
+
+              <div class="list-header" style="border-top:1px solid var(--line)">
+                <h2 style="font-size:18px">Awaiting reply</h2>
+                <div class="meta">You're waiting on them</div>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">MD</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Marco Diaz</span><span class="tag">Sent</span></div>
+                  <div class="subj">Followed up on the latency numbers <span class="pre">— no reply in 4 days</span></div>
+                </div>
+                <span class="time">4d</span>
+              </div>
+
+              <div class="list-header" style="border-top:1px solid var(--line)">
+                <h2 style="font-size:18px">FYI · Low</h2>
+                <div class="meta">No action needed</div>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">PE</div>
+                <div class="body">
+                  <div class="line1"><span class="who">The Pragmatic Engineer</span><span class="tag">Newsletter</span></div>
+                  <div class="subj"><span class="pre">This week: platform teams, on-call economics, and more…</span></div>
+                </div>
+                <span class="time">3d</span>
+              </div>
+              <div class="row">
+                <span class="ldot off"></span>
+                <div class="ava">AZ</div>
+                <div class="body">
+                  <div class="line1"><span class="who">Azure Status</span><span class="tag">Notice</span></div>
+                  <div class="subj">Azure maintenance window Sat <span class="pre">— 2am–4am PT, West US 2</span></div>
+                </div>
+                <span class="time">3d</span>
+              </div>
+            </div>
+          </main>
+        </div>
+      </div>
+
+    </div><!-- /stage -->
+
+    <!-- ===== COMMAND PALETTE ===== -->
+    <div class="scrim" id="scrim" onclick="if(event.target===this)closePalette()">
+      <div class="palette">
+        <div class="pal-input">
+          <span class="mode">Ask AI</span>
+          <input id="palInput" type="text" value="What did Priya actually ask me to cut from Q3?" />
+          <span class="esc">esc</span>
+        </div>
+
+        <div class="pal-sec">Ask AI · runs in background</div>
+        <div class="ask-running">
+          <div class="bar">
+            <span class="spin"></span>
+            <span class="rt">Agent is working on your question…</span>
+          </div>
+          <div class="rd">Reading <b>Priya Nair's roadmap thread</b>, <b>Roadmap_Q3.xlsx</b>, and your sent notes. This runs in the background — you can keep triaging.</div>
+          <div class="where"><b>Where the answer lands:</b> it arrives as its own <b>AI Answer card that slots into your deck</b>, joining the one-at-a-time flow. You'll also find it any time under <b>Answers</b> in the top bar.</div>
+        </div>
+
+        <div class="pal-sec">Or jump to</div>
+        <div class="pal-row hl"><span class="pre">→</span><span class="label">Reply to Priya — confirm Q3 scope cuts</span><span class="meta"><span class="k">↵</span></span></div>
+        <div class="pal-row"><span class="pre">→</span><span class="label">Approve PR #4821</span><span class="sub">— auth token refresh</span></div>
+        <div class="pal-row"><span class="pre">→</span><span class="label">Switch to List view</span></div>
+        <div class="pal-row"><span class="pre">→</span><span class="label">Snooze current card until tomorrow 9am</span></div>
+      </div>
+    </div>
+
+  </div>
+
+  <div class="concept-badge">Concept 4 — Triage Deck</div>
+  <div class="hintbar">Try it · <span class="k">⌘K</span> palette · <span class="k">Focus / List</span> toggle · <span class="k">Nudges</span> menu</div>
+
+<script>
+  function setMode(m){
+    document.body.classList.toggle('list-mode', m==='list');
+    document.querySelector('.mode-deck').classList.toggle('active', m==='deck');
+    document.querySelector('.mode-list').classList.toggle('active', m==='list');
+    closeAllPops();
+  }
+  function togglePop(id){
+    var el=document.getElementById(id); var was=el.classList.contains('open');
+    closeAllPops();
+    if(!was) el.classList.add('open');
+  }
+  function closeAllPops(){ document.querySelectorAll('.popover').forEach(p=>p.classList.remove('open')); }
+  document.addEventListener('click', function(e){
+    if(!e.target.closest('.popover') && !e.target.closest('.topbtn')) closeAllPops();
+  });
+
+  function openPalette(){ document.getElementById('scrim').classList.add('open'); setTimeout(()=>{var i=document.getElementById('palInput'); i.focus(); i.select();},60); }
+  function closePalette(){ document.getElementById('scrim').classList.remove('open'); }
+
+  function showAiCard(){
+    setMode('deck');
+    document.getElementById('primaryCard').style.display='none';
+    var c=document.getElementById('aiCard'); c.style.display='block';
+    c.style.animation='none'; c.offsetHeight; c.style.animation='cardIn .22s cubic-bezier(.4,0,.2,1)';
+    closeAllPops();
+  }
+  function backToPrimary(){
+    document.getElementById('aiCard').style.display='none';
+    var c=document.getElementById('primaryCard'); c.style.display='block';
+    c.style.animation='none'; c.offsetHeight; c.style.animation='cardIn .22s cubic-bezier(.4,0,.2,1)';
+  }
+  function nextCard(){ /* demo: advance progress visual */
+    var ticks=document.querySelectorAll('.progress .tick');
+    if(ticks[0].classList.contains('now')){ ticks[0].classList.remove('now'); ticks[0].classList.add('done'); ticks[1].classList.add('now'); document.querySelector('.progress .label').textContent='2 of 5'; }
+  }
+
+  document.addEventListener('keydown', function(e){
+    if((e.metaKey||e.ctrlKey) && e.key.toLowerCase()==='k'){ e.preventDefault(); openPalette(); }
+    if(e.key==='Escape') closePalette();
+  });
+</script>
+</body>
+</html>

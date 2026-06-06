@@ -1,0 +1,436 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lumen — Palette Home</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400;1,500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="_app.css" />
+<style>
+  /* ===== Palette Home — minimal additive CSS, all reusing existing tokens ===== */
+
+  /* The Focus surface is a calm .page: one hero brief-card, then the docked palette. */
+  .home-inner{
+    max-width:680px; margin:0 auto;
+    padding:46px 40px 80px;
+    display:flex; flex-direction:column; align-items:stretch;
+  }
+
+  /* Top control row: Focus|List segmented toggle, pushed right. */
+  .home-toprow{
+    display:flex; align-items:center; justify-content:flex-end;
+    margin-bottom:30px;
+  }
+
+  /* The hero brief-card is centered and given a touch more presence (the single item). */
+  .home-hero{ margin-bottom:30px; }
+  .home-hero .brief-actions{
+    display:flex; gap:14px; align-items:center;
+    margin:18px 0 4px; padding-top:18px;
+    border-top:1px solid var(--line-soft);
+    font-family:var(--sans); font-size:12.5px;
+  }
+  .home-hero .brief-actions .b-primary{
+    font-family:var(--sans); font-size:11.5px; font-weight:600; color:var(--on-ink);
+    background:var(--ink); border:1px solid var(--ink); border-radius:7px;
+    padding:6px 14px; cursor:pointer; transition:opacity .15s ease;
+  }
+  .home-hero .brief-actions .b-primary:hover{ opacity:.85; }
+  .home-hero .brief-actions .b-link{ color:var(--gray-1); cursor:pointer; }
+  .home-hero .brief-actions .b-link:hover{ color:var(--ink); }
+  .home-hero .brief-actions .b-spacer{ flex:1; }
+  .home-hero .brief-actions .b-meta{ color:var(--gray-2); font-size:11.5px; }
+
+  /* Dock the palette into the page (reuse .cmdk look, drop the modal positioning). */
+  .cmdk.cmdk-docked{
+    position:static; transform:none; left:auto; top:auto;
+    width:100%; max-width:none; max-height:none;
+    margin:0 auto;
+  }
+  .cmdk-docked .cmdk-body{ max-height:330px; }
+
+  /* "Ask AI" mode toggle inside the palette input row (segmented, reusing .seg). */
+  .cmdk-mode{ flex:0 0 auto; }
+  .cmdk-mode.seg button{ padding:5px 12px; font-size:11.5px; }
+
+  /* Working row: a cmdk-row carrying the pulsing dev-status-dot. */
+  .cmdk-row .ic-dot{ flex:0 0 15px; display:flex; align-items:center; justify-content:center; }
+
+  /* Concept badge */
+  .concept-badge{
+    position:fixed; left:14px; bottom:12px; z-index:200;
+    font-family:var(--sans); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--gray-2); background:var(--paper);
+    border:1px solid var(--line); border-radius:7px; padding:5px 10px;
+  }
+
+  /* Nudges dropdown anchored under the .tb-nudge button. */
+  .tb-nudge-wrap{ position:relative; display:inline-flex; -webkit-app-region:no-drag; }
+  .nudge-menu{
+    position:absolute; top:calc(100% + 8px); right:0;
+    min-width:340px; max-width:360px; z-index:120;
+    background:var(--paper); border:1px solid var(--line);
+    border-radius:10px; box-shadow:0 18px 48px rgba(0,0,0,.20);
+    padding:6px; font-family:var(--sans);
+  }
+  .nudge-menu .nm-head{
+    font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    color:var(--gray-2); padding:6px 8px 8px;
+  }
+  /* a compact nudge row reusing the .nudge type scale but tightened for a menu */
+  .nudge-menu .nudge{ padding:11px 8px; }
+  .nudge-menu .nudge:last-child{ border-bottom:none; }
+  .nudge-menu .nudge .n-title{ font-size:15px; line-height:1.25; }
+  .nudge-menu .nudge .n-detail{ font-size:13px; margin-top:5px; line-height:1.45; }
+  .nudge-menu .nudge .n-actions{ margin-top:10px; gap:16px; }
+
+  /* Toggle visibility of the two states */
+  .state-list{ display:none; }
+  .window.show-list .state-focus{ display:none; }
+  .window.show-list .state-list{ display:block; }
+</style>
+</head>
+<body>
+<div class="window" id="win">
+
+  <!-- ===== TitleBar (copied from _base.html) ===== -->
+  <div class="titlebar">
+    <div class="tb-left">
+      <button type="button" class="btn-reset menu-btn" title="Menu" aria-label="Open menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+    <div class="tb-search">
+      <span class="tb-search-ic">Search</span>
+      <input id="header-search-input" type="text" class="tb-search-input" placeholder="Search your mail…" autocomplete="off" spellcheck="false" />
+      <button type="button" class="btn-reset" title="Command palette" aria-label="Open command palette"><kbd>⌘K</kbd></button>
+    </div>
+    <div class="tb-right">
+      <!-- Nudges demoted to a dropdown off this button -->
+      <div class="tb-nudge-wrap">
+        <button type="button" class="btn-reset tb-nudge" aria-label="Open nudges" aria-expanded="true">Nudges<span class="ct">3</span></button>
+        <div class="nudge-menu" role="menu" aria-label="Nudges">
+          <div class="nm-head">3 nudges</div>
+          <div class="nudge">
+            <div class="kind">Decision · 2 days open</div>
+            <div class="n-title">Priya's Q3 sign-off is still unanswered</div>
+            <div class="n-detail">Leadership locks the roadmap Friday EOD. She can't move without your scope-cut call.</div>
+            <div class="n-actions">
+              <button type="button" class="btn-reset primary">Open thread</button>
+              <button type="button" class="btn-reset">Snooze</button>
+              <button type="button" class="btn-reset">Dismiss</button>
+            </div>
+          </div>
+          <div class="nudge">
+            <div class="kind">Awaiting reply · 2 days</div>
+            <div class="n-title">Marco hasn't replied on the p99 dashboard</div>
+            <div class="n-detail">Your follow-up on the latency regression has gone quiet. Nudge him?</div>
+            <div class="n-actions">
+              <button type="button" class="btn-reset primary">Follow up</button>
+              <button type="button" class="btn-reset">Snooze</button>
+              <button type="button" class="btn-reset">Dismiss</button>
+            </div>
+          </div>
+          <div class="nudge">
+            <div class="kind">Deadline · due today</div>
+            <div class="n-title">Concur expense ($1,240) needs your signature</div>
+            <div class="n-detail">March travel report is ready to submit. Sign to release for approval.</div>
+            <div class="n-actions">
+              <button type="button" class="btn-reset primary">Sign now</button>
+              <button type="button" class="btn-reset">Snooze</button>
+              <button type="button" class="btn-reset">Dismiss</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <button type="button" class="btn-reset comp-toggle off" aria-pressed="false" aria-label="Toggle Companion panel"><span class="dot"></span>Companion</button>
+      <span class="tb-day">Fri</span>
+    </div>
+  </div>
+
+  <!-- ===== FOCUS state: calm page, hero brief-card + docked palette ===== -->
+  <div class="page state-focus">
+    <div class="home-inner">
+
+      <!-- Focus | List toggle -->
+      <div class="home-toprow">
+        <div class="seg" role="tablist" aria-label="View mode">
+          <button type="button" class="on" id="seg-focus" aria-selected="true">Focus</button>
+          <button type="button" id="seg-list" aria-selected="false">List</button>
+        </div>
+      </div>
+
+      <!-- THE single most important thing -->
+      <section class="brief-card home-hero">
+        <div class="brief-eyebrow"><span>The one that can't wait</span><span class="date">Friday, June 5</span></div>
+        <h1 class="brief-title">Priya needs your Q3<br /><em>scope-cut call by Friday EOD.</em></h1>
+        <p class="brief-lede">Leadership locks the roadmap Friday. Priya's read is to defer the notifications revamp and the admin audit log — but you own that surface, so she won't move without your sign-off. Open two days.</p>
+        <div class="brief-actions">
+          <button type="button" class="btn-reset b-primary">Open &amp; reply</button>
+          <button type="button" class="btn-reset b-link">Draft with AI</button>
+          <button type="button" class="btn-reset b-link">Snooze to tonight</button>
+          <span class="b-spacer"></span>
+          <span class="b-meta">Priya Nair · 2d ago</span>
+        </div>
+      </section>
+
+      <!-- Docked command palette = the home's hub -->
+      <div class="cmdk cmdk-docked" role="region" aria-label="Command palette">
+        <div class="cmdk-in">
+          <span class="lead">⌘K</span>
+          <input type="text" placeholder="What's still awaiting my reply?" autocomplete="off" spellcheck="false" />
+          <div class="seg cmdk-mode" role="tablist" aria-label="Palette mode">
+            <button type="button" id="m-search">Search</button>
+            <button type="button" class="on" id="m-ask" aria-selected="true">Ask AI</button>
+          </div>
+        </div>
+        <div class="cmdk-body">
+
+          <!-- Persistent accumulating answers (Ask-AI result lands HERE) -->
+          <div class="cmdk-grp">
+            <div class="gh">Answers</div>
+
+            <!-- in-progress background agent -->
+            <div class="cmdk-row">
+              <span class="ic-dot"><span class="dev-status-dot running"></span></span>
+              <div class="main">
+                <div class="t">Working… reading 14 threads</div>
+                <div class="s">“Did anyone follow up on the auth migration risks?” · background agent</div>
+              </div>
+              <span class="tag">2s</span>
+            </div>
+
+            <!-- finished AI answer -->
+            <div class="cmdk-answer">
+              <div class="at">AI answer · awaiting your reply</div>
+              <div class="ab">Three threads are waiting on <b>you</b>: Priya's Q3 sign-off (2 days), Marco's p99 latency follow-up (2 days, no reply), and the Concur expense signature due today. Dana's Seattle intro is the only one where the ball is in <b>her</b> court.</div>
+            </div>
+          </div>
+
+          <!-- Ask suggestions in Ask-AI mode -->
+          <div class="cmdk-grp">
+            <div class="gh">Ask AI</div>
+            <div class="cmdk-row sel"><div class="ic-dot"></div><div class="main"><div class="t">How much did I spend this month?</div></div></div>
+            <div class="cmdk-row"><div class="ic-dot"></div><div class="main"><div class="t">Summarize the PR #4821 review thread</div></div></div>
+            <div class="cmdk-row"><div class="ic-dot"></div><div class="main"><div class="t">What's on Friday?</div></div></div>
+          </div>
+
+          <div class="cmdk-grp">
+            <div class="gh">Go to</div>
+            <div class="cmdk-row"><div class="ic-dot"></div><div class="main"><div class="t">Inbox</div></div></div>
+            <div class="cmdk-row"><div class="ic-dot"></div><div class="main"><div class="t">Action needed</div></div></div>
+            <div class="cmdk-row"><div class="ic-dot"></div><div class="main"><div class="t">Receipts</div></div></div>
+          </div>
+        </div>
+        <div class="cmdk-foot">
+          <span><kbd>↑↓</kbd>navigate</span>
+          <span><kbd>↵</kbd>ask</span>
+          <span><kbd>⇥</kbd>switch mode</span>
+          <span><kbd>esc</kbd>close</span>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <!-- ===== LIST state: the real panes, copied from _base.html ===== -->
+  <div class="state-list">
+    <div class="panes">
+
+      <!-- Inbox -->
+      <section class="inbox">
+        <div class="inbox-head">
+          <div class="ih-top">
+            <div class="crumb">Inbox</div>
+            <button type="button" class="compose-btn">Compose</button>
+          </div>
+          <h1>Good morning, Ahmed.</h1>
+          <div class="sub"><b>12 messages</b> · 5 want your attention</div>
+        </div>
+
+        <nav class="filterbar" aria-label="Filter conversations">
+          <button type="button" class="btn-reset active" aria-pressed="true">All</button>
+          <button type="button" class="btn-reset">Action needed</button>
+          <button type="button" class="btn-reset">Awaiting reply</button>
+          <button type="button" class="btn-reset">Receipts</button>
+          <button type="button" class="btn-reset">FYI</button>
+          <div class="spacer"></div>
+          <button type="button" class="btn-reset selectall">Select all</button>
+          <span class="count">Showing all</span>
+        </nav>
+
+        <div class="list" role="listbox" aria-label="Inbox conversations">
+          <article class="mail unread opened surfaced" role="option" aria-selected="true">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label action">Action needed</div>
+            <span class="cite-tag">↗ cited in chat</span>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">Priya Nair</span>
+              <span class="subject">Q3 roadmap sign-off — need your call on scope cuts</span>
+              <span class="time">2d ago</span>
+            </div>
+            <div class="snippet">Ahmed — leadership locks the roadmap Friday EOD. I need you to confirm which two items we cut…</div>
+          </article>
+
+          <article class="mail unread" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label action">Action needed</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">Azure DevOps</span>
+              <span class="subject">PR #4821 — auth token refresh awaits your review</span>
+              <span class="time">4h ago</span>
+            </div>
+            <div class="snippet">Marco requested your review. 3 files changed · blocking the release branch.</div>
+          </article>
+
+          <article class="mail" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label awaiting">Awaiting reply</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">Dana Whitfield</span>
+              <span class="subject">Re: Seattle role — quick intro call?</span>
+              <span class="time">1d ago</span>
+            </div>
+            <div class="snippet">Following up — would love 15 minutes this week to walk you through the team and the comp band.</div>
+          </article>
+
+          <article class="mail" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label meeting">Meeting</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">Calendar</span>
+              <span class="subject">RSVP: Design review — Thu 2:00 PM</span>
+              <span class="time">3h ago</span>
+            </div>
+            <div class="snippet">5 invitees · agenda attached. Awaiting your response.</div>
+          </article>
+
+          <article class="mail unread" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label">Receipt</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">Concur</span>
+              <span class="subject">Expense report — March travel ($1,240) needs signature</span>
+              <span class="time">6h ago</span>
+            </div>
+            <div class="snippet">Your March travel report is ready to submit. Sign to release for approval.</div>
+          </article>
+
+          <article class="mail" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label awaiting">Awaiting reply</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">You → Marco Reyes</span>
+              <span class="subject">Re: latency numbers for the p99 dashboard</span>
+              <span class="time">2d ago</span>
+            </div>
+            <div class="snippet">Sent — following up on the p99 regression. No reply yet.</div>
+          </article>
+
+          <article class="mail" role="option" aria-selected="false">
+            <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+            <div class="label">FYI</div>
+            <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+            <div class="row">
+              <span class="sender">The Pragmatic Engineer</span>
+              <span class="subject">The state of AI coding tools, mid-2026</span>
+              <span class="time">8h ago</span>
+            </div>
+            <div class="snippet">This week: the new wave of agentic IDEs, and what changed for platform teams…</div>
+          </article>
+        </div>
+      </section>
+
+      <!-- Resize handle -->
+      <div class="resize-handle"></div>
+
+      <!-- Detail -->
+      <section class="detail" style="display:flex">
+        <div class="detail-bar">
+          <button type="button" class="btn-reset d-close" id="back-to-focus">← Inbox</button>
+          <div class="d-actions">
+            <button type="button" class="btn-reset">Reply</button>
+            <button type="button" class="btn-reset">Reply all</button>
+            <button type="button" class="btn-reset">Forward</button>
+            <button type="button" class="btn-reset">Smart reply</button>
+            <span class="d-sep" aria-hidden="true">·</span>
+            <button type="button" class="btn-reset">Archive</button>
+            <button type="button" class="btn-reset">Trash</button>
+            <button type="button" class="btn-reset">Delete</button>
+            <button type="button" class="btn-reset">Mark as spam</button>
+            <button type="button" class="btn-reset">Move to</button>
+            <button type="button" class="btn-reset">Snooze</button>
+          </div>
+        </div>
+        <div class="detail-scroll">
+          <div class="d-message">
+            <div class="d-label action">Action needed <button type="button" class="btn-reset d-label-x" title="Remove label">×</button></div>
+            <h1 class="d-subj">Q3 roadmap sign-off — need your call on scope cuts</h1>
+            <div class="d-meta">
+              <div class="d-from"><span class="d-name">Priya Nair</span><span class="d-email">priya.nair@microsoft.com</span></div>
+              <div class="d-time">Wed, Jun 3, 9:12 AM</div>
+            </div>
+            <div class="d-to" style="display:flex;gap:14px;align-items:center">
+              <span>to me</span>
+              <button type="button" class="btn-reset">☆ star</button>
+              <button type="button" class="btn-reset">mark unread</button>
+            </div>
+            <div class="d-rule"></div>
+            <div class="d-body">
+              <p>Ahmed —</p>
+              <p>Leadership locks the Q3 roadmap on Friday EOD. Before then I need your call on which two items we cut to protect the auth migration. My read is we defer the notifications revamp and the admin audit log, but you own that surface so I won't move without your sign-off.</p>
+              <p>Can you confirm by end of day Friday? If I don't hear back I'll have to present the conservative cut, which I don't think either of us wants.</p>
+              <p>— Priya</p>
+            </div>
+            <button type="button" class="btn-reset d-reply"><span class="ph">Reply…</span><span class="send">↵</span></button>
+          </div>
+        </div>
+      </section>
+    </div>
+  </div>
+
+</div>
+
+<div class="concept-badge">Concept 3 — Palette Home</div>
+
+<script>
+  // Focus | List toggle (Focus still renders with JS disabled)
+  (function(){
+    var win = document.getElementById('win');
+    var segFocus = document.getElementById('seg-focus');
+    var segList = document.getElementById('seg-list');
+    function show(list){
+      win.classList.toggle('show-list', list);
+      segFocus.classList.toggle('on', !list);
+      segList.classList.toggle('on', list);
+      segFocus.setAttribute('aria-selected', String(!list));
+      segList.setAttribute('aria-selected', String(list));
+    }
+    segFocus.addEventListener('click', function(){ show(false); });
+    segList.addEventListener('click', function(){ show(true); });
+    var back = document.getElementById('back-to-focus');
+    if (back) back.addEventListener('click', function(){ show(false); });
+
+    // Palette Ask AI / Search mode toggle (cosmetic)
+    var mAsk = document.getElementById('m-ask');
+    var mSearch = document.getElementById('m-search');
+    function mode(ask){
+      mAsk.classList.toggle('on', ask);
+      mSearch.classList.toggle('on', !ask);
+      mAsk.setAttribute('aria-selected', String(ask));
+      mSearch.setAttribute('aria-selected', String(!ask));
+    }
+    mAsk.addEventListener('click', function(){ mode(true); });
+    mSearch.addEventListener('click', function(){ mode(false); });
+  })();
+</script>
+</body>
+</html>

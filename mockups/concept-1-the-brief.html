@@ -1,0 +1,1208 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Lumen — Concept 1: The Brief</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400&display=swap" rel="stylesheet" />
+<style>
+  :root {
+    --ink:#111111; --ink-2:#1a1a1a; --gray-1:#666666; --gray-2:#999999; --gray-3:#c4c4c4;
+    --line:#e8e8e8; --line-soft:#eeeeee; --paper:#ffffff; --sunken:#fafafa; --highlight:#f4f4f2; --backdrop:#e9e9e7;
+    --ok:#1a7f37; --danger:#b3261e; --focus:#2563eb;
+    --on-ink:#ffffff; --on-ink-border:rgba(255,255,255,.32); --on-ink-fill:rgba(255,255,255,.14); --on-ink-faint:rgba(255,255,255,.7);
+    --serif:'Newsreader',Georgia,serif;
+    --sans:'Inter',-apple-system,BlinkMacSystemFont,sans-serif;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  html, body {
+    background: var(--backdrop);
+    font-family: var(--sans);
+    color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+  }
+
+  body {
+    min-height: 100vh;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 40px 20px;
+  }
+
+  ::selection { background: #dfe4ec; }
+
+  /* Scrollbar */
+  ::-webkit-scrollbar { width: 9px; height: 9px; }
+  ::-webkit-scrollbar-thumb { background: var(--gray-3); border-radius: 9px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  /* ============ WINDOW CHROME ============ */
+  .window {
+    position: relative;
+    width: 1280px;
+    height: 860px;
+    background: var(--paper);
+    border-radius: 12px;
+    box-shadow: 0 20px 60px rgba(0,0,0,.18);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  .titlebar {
+    height: 46px;
+    min-height: 46px;
+    border-bottom: 1px solid var(--line);
+    display: flex;
+    align-items: center;
+    padding: 0 18px;
+    gap: 18px;
+    background: var(--paper);
+    position: relative;
+    z-index: 30;
+  }
+
+  .traffic { display: flex; gap: 8px; align-items: center; }
+  .traffic span {
+    width: 11px; height: 11px; border-radius: 50%;
+    background: #e0e0e0;
+  }
+
+  .brand {
+    font-family: var(--serif);
+    font-weight: 500;
+    font-size: 17px;
+    letter-spacing: -0.01em;
+    padding-left: 4px;
+  }
+
+  .titlebar-spacer { flex: 1; }
+
+  /* segmented mode toggle */
+  .segmented {
+    display: flex;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    overflow: hidden;
+    background: var(--paper);
+  }
+  .segmented button {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    letter-spacing: .02em;
+    border: none;
+    background: transparent;
+    color: var(--gray-1);
+    padding: 5px 14px;
+    cursor: pointer;
+    transition: background .15s ease, color .15s ease;
+  }
+  .segmented button + button { border-left: 1px solid var(--line); }
+  .segmented button.active { background: var(--ink); color: var(--on-ink); }
+
+  /* nudges button */
+  .topbtn {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--gray-1);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 7px;
+    padding: 5px 12px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 7px;
+    transition: background .15s ease, border-color .15s ease, color .15s ease;
+  }
+  .topbtn:hover { background: var(--sunken); border-color: var(--gray-3); color: var(--ink); }
+  .topbtn .count {
+    font-size: 10px;
+    background: var(--ink);
+    color: var(--on-ink);
+    border-radius: 100px;
+    padding: 1px 6px;
+    line-height: 1.4;
+  }
+
+  /* search field */
+  .search {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    padding: 5px 8px 5px 12px;
+    width: 260px;
+    background: var(--sunken);
+    cursor: text;
+    transition: border-color .15s ease, background .15s ease;
+  }
+  .search:hover { border-color: var(--gray-3); }
+  .search span.ph {
+    font-size: 12.5px; color: var(--gray-2); font-style: italic;
+    font-family: var(--serif); flex: 1;
+  }
+  .kbd {
+    font-family: var(--sans);
+    font-size: 10.5px; font-weight: 600;
+    color: var(--gray-1);
+    border: 1px solid var(--line);
+    background: var(--paper);
+    border-radius: 5px;
+    padding: 2px 6px;
+    letter-spacing: .02em;
+  }
+
+  /* ============ MAIN STAGE ============ */
+  .stage {
+    flex: 1;
+    position: relative;
+    overflow: hidden;
+    background: var(--paper);
+  }
+
+  /* ---- FOCUS / BRIEF VIEW ---- */
+  .brief-scroll {
+    height: 100%;
+    overflow-y: auto;
+    background: var(--paper);
+  }
+
+  .brief {
+    max-width: 660px;
+    margin: 0 auto;
+    padding: 64px 20px 120px;
+  }
+
+  .brief-masthead {
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 18px;
+    margin-bottom: 40px;
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+  }
+  .masthead-title {
+    font-family: var(--serif);
+    font-size: 32px;
+    font-weight: 500;
+    letter-spacing: -0.015em;
+    line-height: 1;
+  }
+  .masthead-meta {
+    text-align: right;
+  }
+  .eyebrow {
+    font-family: var(--sans);
+    font-size: 10px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: .18em;
+    color: var(--gray-2);
+  }
+  .masthead-meta .date {
+    font-family: var(--serif);
+    font-size: 14px;
+    color: var(--gray-1);
+    margin-top: 4px;
+  }
+
+  /* AI ANSWER CARD (inserted at top of feed) */
+  .ai-card {
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 24px 26px;
+    margin-bottom: 36px;
+    background: var(--sunken);
+    box-shadow: 0 1px 2px rgba(0,0,0,.03);
+    position: relative;
+    animation: cardIn .4s cubic-bezier(.4,0,.2,1) both;
+  }
+  @keyframes cardIn {
+    from { opacity: 0; transform: translateY(-8px) scale(.99); }
+    to { opacity: 1; transform: none; }
+  }
+  .ai-marker {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    margin-bottom: 14px;
+  }
+  .ai-marker .dot {
+    width: 5px; height: 5px; border-radius: 50%; background: var(--ink);
+  }
+  .ai-marker .label {
+    font-family: var(--sans);
+    font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .18em;
+    color: var(--ink);
+  }
+  .ai-marker .time {
+    font-size: 10.5px; color: var(--gray-2); margin-left: auto;
+    font-family: var(--sans); letter-spacing: .04em;
+  }
+  .ai-prompt {
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 15px;
+    color: var(--gray-1);
+    margin-bottom: 12px;
+    padding-left: 12px;
+    border-left: 2px solid var(--gray-3);
+  }
+  .ai-answer {
+    font-family: var(--serif);
+    font-size: 15.5px;
+    line-height: 1.55;
+    color: var(--ink-2);
+  }
+  .ai-answer strong { font-weight: 500; }
+  .ai-actions {
+    display: flex;
+    gap: 8px;
+    margin-top: 18px;
+    padding-top: 16px;
+    border-top: 1px solid var(--line);
+  }
+
+  /* HERO BLOCK */
+  .hero {
+    margin-bottom: 52px;
+  }
+  .hero .kicker {
+    font-family: var(--sans);
+    font-size: 10.5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .2em;
+    color: var(--danger);
+    margin-bottom: 18px;
+    display: flex; align-items: center; gap: 9px;
+  }
+  .hero .kicker .dot {
+    width: 5px; height: 5px; border-radius: 50%; background: var(--danger);
+  }
+  .hero h1 {
+    font-family: var(--serif);
+    font-size: 40px;
+    font-weight: 500;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    color: var(--ink);
+    margin-bottom: 20px;
+  }
+  .hero-context {
+    font-family: var(--serif);
+    font-size: 16.5px;
+    line-height: 1.55;
+    color: var(--gray-1);
+    margin-bottom: 8px;
+    max-width: 580px;
+  }
+  .hero-context strong { color: var(--ink-2); font-weight: 500; }
+  .hero-byline {
+    font-family: var(--sans);
+    font-size: 11.5px;
+    color: var(--gray-2);
+    letter-spacing: .02em;
+    margin-bottom: 26px;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .hero-byline .sep { color: var(--gray-3); }
+  .hero-actions {
+    display: flex; align-items: center; gap: 10px;
+  }
+
+  /* buttons */
+  .btn {
+    font-family: var(--sans);
+    font-size: 12.5px;
+    font-weight: 600;
+    border-radius: 7px;
+    padding: 8px 16px;
+    cursor: pointer;
+    border: 1px solid transparent;
+    transition: opacity .15s ease, background .15s ease, border-color .15s ease, color .15s ease;
+    white-space: nowrap;
+  }
+  .btn-primary { background: var(--ink); color: var(--on-ink); }
+  .btn-primary:hover { opacity: .85; }
+  .btn-ghost { background: transparent; border-color: var(--line); color: var(--ink); }
+  .btn-ghost:hover { background: var(--sunken); border-color: var(--gray-3); }
+  .btn-sm { padding: 5px 12px; font-size: 11.5px; }
+
+  /* PENDING STACK */
+  .section-head {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    border-bottom: 1px solid var(--line);
+    padding-bottom: 12px;
+    margin-bottom: 4px;
+  }
+  .section-head h2 {
+    font-family: var(--serif);
+    font-size: 21px;
+    font-weight: 500;
+    letter-spacing: -0.01em;
+  }
+  .section-head .count-note {
+    font-family: var(--sans);
+    font-size: 11px;
+    color: var(--gray-2);
+    letter-spacing: .04em;
+  }
+
+  .pending-item {
+    display: flex;
+    align-items: flex-start;
+    gap: 18px;
+    padding: 22px 14px 22px 16px;
+    border-bottom: 1px solid var(--line-soft);
+    margin: 0 -14px;
+    border-radius: 8px;
+    transition: background .15s ease, box-shadow .15s ease;
+    cursor: default;
+  }
+  .pending-item:hover {
+    background: var(--highlight);
+    box-shadow: inset 3px 0 0 var(--ink);
+  }
+  .pending-rank {
+    font-family: var(--serif);
+    font-size: 17px;
+    color: var(--gray-3);
+    min-width: 22px;
+    padding-top: 1px;
+    font-weight: 400;
+  }
+  .pending-body { flex: 1; min-width: 0; }
+  .pending-title {
+    font-family: var(--serif);
+    font-size: 17px;
+    font-weight: 500;
+    color: var(--ink);
+    line-height: 1.3;
+    margin-bottom: 5px;
+  }
+  .pending-meta {
+    font-family: var(--sans);
+    font-size: 12px;
+    color: var(--gray-1);
+    line-height: 1.5;
+  }
+  .pending-meta .tag {
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .pending-meta .tag .dot {
+    width: 5px; height: 5px; border-radius: 50%; background: var(--gray-3);
+  }
+  .pending-meta .tag.action .dot { background: var(--ink); }
+  .pending-meta .sep { color: var(--gray-3); margin: 0 8px; }
+  .pending-action {
+    align-self: center;
+  }
+  .link-action {
+    font-family: var(--sans);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--ink);
+    background: transparent;
+    border: 1px solid var(--line);
+    border-radius: 100px;
+    padding: 6px 14px;
+    cursor: pointer;
+    white-space: nowrap;
+    transition: border-color .15s ease, color .15s ease, background .15s ease;
+  }
+  .link-action:hover { border-color: var(--ink); background: var(--paper); }
+
+  /* awaiting / fyi sub-sections */
+  .subsection { margin-top: 48px; }
+  .quiet-item {
+    display: flex; align-items: baseline; gap: 14px;
+    padding: 13px 0;
+    border-bottom: 1px solid var(--line-soft);
+  }
+  .quiet-item .qt {
+    font-family: var(--serif);
+    font-size: 15px; color: var(--ink-2);
+    flex: 1;
+  }
+  .quiet-item .qm {
+    font-family: var(--sans);
+    font-size: 11.5px; color: var(--gray-2);
+    letter-spacing: .02em;
+  }
+
+  .brief-foot {
+    margin-top: 56px;
+    text-align: center;
+    font-family: var(--serif);
+    font-style: italic;
+    font-size: 13.5px;
+    color: var(--gray-2);
+  }
+
+  /* ---- LIST VIEW ---- */
+  .list-view {
+    position: absolute;
+    inset: 0;
+    display: none;
+    background: var(--paper);
+  }
+  .list-view.show { display: flex; }
+  .list-sidebar {
+    width: 230px;
+    border-right: 1px solid var(--line);
+    padding: 28px 0;
+    background: var(--sunken);
+    flex-shrink: 0;
+  }
+  .nav-group { padding: 0 16px; margin-bottom: 26px; }
+  .nav-group .eyebrow { padding: 0 10px; margin-bottom: 12px; display: block; }
+  .nav-item {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 8px 10px;
+    border-radius: 7px;
+    font-family: var(--sans);
+    font-size: 13px; font-weight: 500;
+    color: var(--gray-1);
+    cursor: pointer;
+    transition: background .12s ease, color .12s ease;
+  }
+  .nav-item:hover { background: var(--highlight); color: var(--ink); }
+  .nav-item.active { background: var(--paper); color: var(--ink); box-shadow: inset 3px 0 0 var(--ink); }
+  .nav-item .n { font-size: 11px; color: var(--gray-2); font-weight: 400; }
+
+  .list-main { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .list-header {
+    padding: 24px 32px 18px;
+    border-bottom: 1px solid var(--line);
+    display: flex; align-items: baseline; justify-content: space-between;
+  }
+  .list-header h2 {
+    font-family: var(--serif); font-size: 26px; font-weight: 500; letter-spacing: -0.015em;
+  }
+  .list-header .sub { font-family: var(--sans); font-size: 11.5px; color: var(--gray-2); letter-spacing: .04em; }
+
+  .mail-list { overflow-y: auto; flex: 1; }
+  .mail-row {
+    display: flex; align-items: flex-start; gap: 16px;
+    padding: 16px 32px;
+    border-bottom: 1px solid var(--line-soft);
+    cursor: pointer;
+    transition: background .12s ease, box-shadow .12s ease;
+  }
+  .mail-row:hover { background: var(--sunken); }
+  .mail-row.selected { background: var(--highlight); box-shadow: inset 3px 0 0 var(--ink); }
+  .mail-row.unread .mail-from, .mail-row.unread .mail-subj { color: var(--ink); }
+  .mail-unreaddot {
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--ink); margin-top: 7px; flex-shrink: 0;
+  }
+  .mail-row:not(.unread) .mail-unreaddot { background: transparent; }
+  .mail-content { flex: 1; min-width: 0; }
+  .mail-line1 { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+  .mail-from { font-family: var(--sans); font-size: 13.5px; font-weight: 600; color: var(--ink-2); }
+  .mail-time { font-family: var(--sans); font-size: 11px; color: var(--gray-2); white-space: nowrap; }
+  .mail-subj { font-family: var(--sans); font-size: 13px; font-weight: 500; color: var(--ink-2); margin: 3px 0 2px; }
+  .mail-snip { font-family: var(--sans); font-size: 12.5px; color: var(--gray-1); line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .mail-pill {
+    display: inline-block;
+    font-family: var(--sans); font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .1em;
+    color: var(--gray-1);
+    border: 1px solid var(--line); border-radius: 100px;
+    padding: 2px 9px; margin-top: 7px;
+  }
+  .mail-pill.pending { color: var(--ink); border-color: var(--gray-3); }
+
+  /* ============ NUDGES POPOVER ============ */
+  .popover {
+    position: absolute;
+    top: 50px;
+    right: 286px;
+    width: 320px;
+    background: var(--paper);
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.16), 0 3px 10px rgba(0,0,0,.06);
+    z-index: 50;
+    overflow: hidden;
+    display: none;
+    transform-origin: top right;
+    animation: popIn .22s cubic-bezier(.4,0,.2,1) both;
+  }
+  .popover.show { display: block; }
+  @keyframes popIn {
+    from { opacity: 0; transform: scale(.97) translateY(-4px); }
+    to { opacity: 1; transform: none; }
+  }
+  .popover-head {
+    padding: 16px 20px 12px;
+    border-bottom: 1px solid var(--line-soft);
+    display: flex; align-items: baseline; justify-content: space-between;
+  }
+  .popover-head .eyebrow { font-size: 10px; }
+  .popover-head .clearall {
+    font-family: var(--sans); font-size: 11px; font-weight: 600; color: var(--gray-1);
+    background: none; border: none; cursor: pointer;
+  }
+  .popover-head .clearall:hover { color: var(--ink); }
+  .nudge {
+    padding: 14px 20px;
+    border-bottom: 1px solid var(--line-soft);
+    transition: background .12s ease;
+    cursor: pointer;
+  }
+  .nudge:hover { background: var(--sunken); }
+  .nudge:last-child { border-bottom: none; }
+  .nudge-title { font-family: var(--serif); font-size: 14.5px; font-weight: 500; color: var(--ink); margin-bottom: 4px; }
+  .nudge-sub { font-family: var(--sans); font-size: 11.5px; color: var(--gray-1); line-height: 1.45; }
+  .nudge-sub .when { color: var(--danger); font-weight: 600; }
+
+  /* ============ COMMAND PALETTE ============ */
+  .palette-backdrop {
+    position: absolute;
+    inset: 0;
+    background: rgba(17,17,17,.18);
+    backdrop-filter: blur(2px);
+    z-index: 60;
+    display: none;
+    align-items: flex-start;
+    justify-content: center;
+    padding-top: 96px;
+  }
+  .palette-backdrop.show { display: flex; }
+  .palette {
+    width: 620px;
+    background: var(--paper);
+    border-radius: 14px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.16), 0 3px 10px rgba(0,0,0,.06);
+    overflow: hidden;
+    animation: popIn .22s cubic-bezier(.4,0,.2,1) both;
+  }
+  .palette-input {
+    display: flex; align-items: center; gap: 14px;
+    padding: 18px 22px;
+    border-bottom: 1px solid var(--line);
+  }
+  .palette-mode {
+    font-family: var(--sans); font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .14em;
+    color: var(--on-ink); background: var(--ink);
+    border-radius: 6px; padding: 4px 9px;
+    white-space: nowrap;
+  }
+  .palette-input input {
+    flex: 1;
+    border: none; outline: none;
+    font-family: var(--serif);
+    font-size: 19px;
+    color: var(--ink);
+    background: transparent;
+  }
+  .palette-input input::placeholder { color: var(--gray-2); font-style: italic; }
+  .palette-hint { font-family: var(--sans); font-size: 11px; color: var(--gray-2); }
+
+  .palette-section-label {
+    font-family: var(--sans); font-size: 10px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: .16em; color: var(--gray-2);
+    padding: 14px 22px 8px;
+  }
+  .palette-row {
+    display: flex; align-items: center; gap: 14px;
+    padding: 11px 22px;
+    cursor: pointer;
+    transition: background .1s ease, box-shadow .1s ease;
+  }
+  .palette-row:hover, .palette-row.active {
+    background: var(--highlight);
+    box-shadow: inset 3px 0 0 var(--ink);
+  }
+  .palette-row .pr-dot { width: 5px; height: 5px; border-radius: 50%; background: var(--gray-3); flex-shrink: 0; }
+  .palette-row.action .pr-dot { background: var(--ink); }
+  .palette-row .pr-label { font-family: var(--sans); font-size: 13.5px; font-weight: 500; color: var(--ink-2); flex: 1; }
+  .palette-row .pr-kind { font-family: var(--sans); font-size: 10.5px; color: var(--gray-2); text-transform: uppercase; letter-spacing: .1em; }
+
+  /* Ask AI running state inside palette */
+  .ask-running {
+    padding: 22px 22px 24px;
+  }
+  .ask-running .ask-q {
+    font-family: var(--serif); font-style: italic; font-size: 16px;
+    color: var(--ink-2); margin-bottom: 16px;
+    padding-left: 12px; border-left: 2px solid var(--ink);
+  }
+  .ask-status {
+    display: flex; align-items: center; gap: 12px;
+    background: var(--sunken);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .ask-pulse { width: 8px; height: 8px; border-radius: 50%; background: var(--ink); animation: pulse 1.2s ease-in-out infinite; flex-shrink: 0; }
+  @keyframes pulse { 0%,100% { opacity: .25; transform: scale(.8);} 50% { opacity: 1; transform: scale(1);} }
+  .ask-status .as-main { font-family: var(--sans); font-size: 12.5px; font-weight: 600; color: var(--ink); }
+  .ask-status .as-sub { font-family: var(--sans); font-size: 11.5px; color: var(--gray-1); margin-top: 2px; }
+  .ask-foot {
+    margin-top: 16px;
+    font-family: var(--serif); font-style: italic; font-size: 13px; color: var(--gray-2);
+    line-height: 1.5;
+  }
+  .ask-foot strong { font-style: normal; font-family: var(--sans); font-weight: 600; font-size: 11px; text-transform: uppercase; letter-spacing: .12em; color: var(--ink); }
+
+  .palette-foot {
+    border-top: 1px solid var(--line);
+    padding: 10px 22px;
+    display: flex; align-items: center; gap: 18px;
+    background: var(--sunken);
+  }
+  .palette-foot .pf {
+    font-family: var(--sans); font-size: 10.5px; color: var(--gray-1);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .palette-foot .pf .kbd { font-size: 10px; padding: 1px 5px; }
+
+  /* concept badge */
+  .concept-badge {
+    position: fixed;
+    left: 24px;
+    bottom: 24px;
+    z-index: 200;
+    font-family: var(--sans);
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: .04em;
+    color: var(--on-ink);
+    background: var(--ink);
+    border-radius: 100px;
+    padding: 8px 16px;
+    box-shadow: 0 3px 10px rgba(0,0,0,.18);
+  }
+
+  /* toast notification when AI result lands */
+  .toast {
+    position: absolute;
+    bottom: 22px;
+    right: 22px;
+    z-index: 70;
+    background: var(--ink);
+    color: var(--on-ink);
+    border-radius: 10px;
+    padding: 14px 18px;
+    box-shadow: 0 24px 60px rgba(0,0,0,.16);
+    display: none;
+    align-items: center;
+    gap: 16px;
+    max-width: 340px;
+    animation: popIn .22s cubic-bezier(.4,0,.2,1) both;
+  }
+  .toast.show { display: flex; }
+  .toast .t-main { font-family: var(--sans); font-size: 12.5px; font-weight: 600; }
+  .toast .t-sub { font-family: var(--sans); font-size: 11px; color: var(--on-ink-faint); margin-top: 2px; }
+  .toast .t-cta {
+    font-family: var(--sans); font-size: 11.5px; font-weight: 600;
+    color: var(--on-ink); background: var(--on-ink-fill);
+    border: 1px solid var(--on-ink-border); border-radius: 6px;
+    padding: 5px 11px; cursor: pointer; white-space: nowrap;
+  }
+  .toast .t-cta:hover { background: rgba(255,255,255,.22); }
+
+  .hidden { display: none !important; }
+</style>
+</head>
+<body>
+
+  <div class="window">
+    <!-- TITLE BAR -->
+    <div class="titlebar">
+      <div class="traffic"><span></span><span></span><span></span></div>
+      <div class="brand">Lumen</div>
+
+      <div class="segmented" id="modeToggle">
+        <button class="active" data-mode="focus">Focus</button>
+        <button data-mode="list">List</button>
+      </div>
+
+      <div class="titlebar-spacer"></div>
+
+      <button class="topbtn" id="nudgesBtn">Nudges <span class="count">3</span></button>
+
+      <div class="search" id="searchTrigger">
+        <span class="ph">Search or ask anything…</span>
+        <span class="kbd">⌘K</span>
+      </div>
+    </div>
+
+    <!-- STAGE -->
+    <div class="stage">
+
+      <!-- ===== FOCUS / BRIEF ===== -->
+      <div class="brief-scroll" id="briefView">
+        <div class="brief">
+
+          <!-- masthead -->
+          <div class="brief-masthead">
+            <div class="masthead-title">The Brief</div>
+            <div class="masthead-meta">
+              <div class="eyebrow">Friday Morning</div>
+              <div class="date">June 5, 2026 · 8:42 AM</div>
+            </div>
+          </div>
+
+          <!-- AI ANSWER CARD (lives in the reading surface) -->
+          <div class="ai-card" id="aiCard">
+            <div class="ai-marker">
+              <span class="dot"></span>
+              <span class="label">AI Answer</span>
+              <span class="time">Returned 7 min ago</span>
+            </div>
+            <div class="ai-prompt">"Summarize where the latency thread with Marco landed and draft a nudge."</div>
+            <div class="ai-answer">
+              Marco confirmed the p95 dropped to <strong>182ms</strong> after the connection-pool change, but he never answered your question about <strong>p99 under peak load</strong> — that's the number Priya will ask about for the roadmap sign-off. I've drafted a two-line nudge asking only for the p99 figure so you're not blocked. <strong>Review before sending.</strong>
+            </div>
+            <div class="ai-actions">
+              <button class="btn btn-primary btn-sm">Open draft →</button>
+              <button class="btn btn-ghost btn-sm">Dismiss</button>
+            </div>
+          </div>
+
+          <!-- HERO: the single most important thing -->
+          <div class="hero">
+            <div class="kicker"><span class="dot"></span>Needs you · Due end of day</div>
+            <h1>Priya needs your sign-off on the Q3 roadmap scope cuts.</h1>
+            <p class="hero-context">
+              She asked you to <strong>confirm the two features being cut</strong> so engineering can lock the sprint plan. The thread has been waiting <strong>two days</strong>, and her last message ends with "need this before I present to leadership Friday."
+            </p>
+            <div class="hero-byline">
+              <span>Priya Nair · VP, Product</span>
+              <span class="sep">·</span>
+              <span>Reply needed: Q3 roadmap sign-off</span>
+              <span class="sep">·</span>
+              <span>2 days waiting</span>
+            </div>
+            <div class="hero-actions">
+              <button class="btn btn-primary">Reply →</button>
+              <button class="btn btn-ghost">Open thread</button>
+              <button class="btn btn-ghost">Snooze to 11 AM</button>
+            </div>
+          </div>
+
+          <!-- ALSO PENDING -->
+          <div class="section-head">
+            <h2>Also pending on you</h2>
+            <span class="count-note">4 items</span>
+          </div>
+
+          <div class="pending-item">
+            <div class="pending-rank">1</div>
+            <div class="pending-body">
+              <div class="pending-title">Approve PR #4821 — auth token refresh</div>
+              <div class="pending-meta">
+                <span class="tag action"><span class="dot"></span>Blocking a teammate</span>
+                <span class="sep">·</span>
+                from build-bot · waiting since yesterday 4:10 PM
+              </div>
+            </div>
+            <div class="pending-action"><button class="link-action">Review →</button></div>
+          </div>
+
+          <div class="pending-item">
+            <div class="pending-rank">2</div>
+            <div class="pending-body">
+              <div class="pending-title">Sign expense report — March travel</div>
+              <div class="pending-meta">
+                <span class="tag"><span class="dot"></span>$1,240 · auto-reminder</span>
+                <span class="sep">·</span>
+                from Concur · second reminder
+              </div>
+            </div>
+            <div class="pending-action"><button class="link-action">Sign →</button></div>
+          </div>
+
+          <div class="pending-item">
+            <div class="pending-rank">3</div>
+            <div class="pending-body">
+              <div class="pending-title">Respond to recruiter intro for the Seattle role</div>
+              <div class="pending-meta">
+                <span class="tag"><span class="dot"></span>Personal · no deadline</span>
+                <span class="sep">·</span>
+                from Dana Brooks · 3 days old
+              </div>
+            </div>
+            <div class="pending-action"><button class="link-action">Reply →</button></div>
+          </div>
+
+          <div class="pending-item">
+            <div class="pending-rank">4</div>
+            <div class="pending-body">
+              <div class="pending-title">RSVP: Design review — Thursday 2:00 PM</div>
+              <div class="pending-meta">
+                <span class="tag"><span class="dot"></span>Calendar · awaiting response</span>
+                <span class="sep">·</span>
+                from Lena Ortiz · 12 attendees
+              </div>
+            </div>
+            <div class="pending-action"><button class="link-action">Respond →</button></div>
+          </div>
+
+          <!-- AWAITING REPLY -->
+          <div class="subsection">
+            <div class="section-head">
+              <h2>Waiting on others</h2>
+              <span class="count-note">1 item</span>
+            </div>
+            <div class="quiet-item">
+              <div class="qt">Followed up with Marco on the latency numbers</div>
+              <div class="qm">Sent · no reply in 2 days</div>
+            </div>
+          </div>
+
+          <!-- FYI -->
+          <div class="subsection">
+            <div class="section-head">
+              <h2>For your information</h2>
+              <span class="count-note">low priority</span>
+            </div>
+            <div class="quiet-item">
+              <div class="qt">The Pragmatic Engineer — this week's issue</div>
+              <div class="qm">Newsletter · 6:00 AM</div>
+            </div>
+            <div class="quiet-item">
+              <div class="qt">Azure maintenance window — Saturday 1–4 AM PT</div>
+              <div class="qm">Infra notice · no action</div>
+            </div>
+          </div>
+
+          <div class="brief-foot">You're all caught up below this line. — Lumen</div>
+
+        </div>
+      </div>
+
+      <!-- ===== LIST VIEW ===== -->
+      <div class="list-view" id="listView">
+        <div class="list-sidebar">
+          <div class="nav-group">
+            <span class="eyebrow">Mailboxes</span>
+            <div class="nav-item active"><span>Inbox</span><span class="n">12</span></div>
+            <div class="nav-item"><span>Needs reply</span><span class="n">5</span></div>
+            <div class="nav-item"><span>Awaiting</span><span class="n">1</span></div>
+            <div class="nav-item"><span>Sent</span><span class="n"></span></div>
+            <div class="nav-item"><span>Archive</span><span class="n"></span></div>
+          </div>
+          <div class="nav-group">
+            <span class="eyebrow">Views</span>
+            <div class="nav-item"><span>Newsletters</span><span class="n">8</span></div>
+            <div class="nav-item"><span>Notifications</span><span class="n">21</span></div>
+            <div class="nav-item"><span>Snoozed</span><span class="n">2</span></div>
+          </div>
+        </div>
+
+        <div class="list-main">
+          <div class="list-header">
+            <h2>Inbox</h2>
+            <span class="sub">12 conversations · 5 need reply</span>
+          </div>
+          <div class="mail-list">
+
+            <div class="mail-row unread selected">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Priya Nair</span>
+                  <span class="mail-time">Wed 5:18 PM</span>
+                </div>
+                <div class="mail-subj">Reply needed: Q3 roadmap sign-off</div>
+                <div class="mail-snip">Ahmed — need you to confirm the two features being cut before I present to leadership Friday…</div>
+                <span class="mail-pill pending">Needs reply · Due today</span>
+              </div>
+            </div>
+
+            <div class="mail-row unread">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">build-bot</span>
+                  <span class="mail-time">Thu 4:10 PM</span>
+                </div>
+                <div class="mail-subj">Approve PR #4821 — auth token refresh</div>
+                <div class="mail-snip">1 reviewer required. This pull request is blocking deployment for j.tan…</div>
+                <span class="mail-pill pending">Blocking teammate</span>
+              </div>
+            </div>
+
+            <div class="mail-row unread">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Dana Brooks</span>
+                  <span class="mail-time">Tue 9:02 AM</span>
+                </div>
+                <div class="mail-subj">Intro — Senior PM role, Seattle</div>
+                <div class="mail-snip">Hi Ahmed, reaching out about a role I think you'd be a strong fit for…</div>
+                <span class="mail-pill">Personal</span>
+              </div>
+            </div>
+
+            <div class="mail-row">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Concur</span>
+                  <span class="mail-time">Tue 7:30 AM</span>
+                </div>
+                <div class="mail-subj">Action required: March travel report ($1,240)</div>
+                <div class="mail-snip">Your expense report is awaiting your signature. This is your second reminder…</div>
+                <span class="mail-pill pending">Sign</span>
+              </div>
+            </div>
+
+            <div class="mail-row">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Lena Ortiz</span>
+                  <span class="mail-time">Mon 3:44 PM</span>
+                </div>
+                <div class="mail-subj">Design review — Thursday 2:00 PM</div>
+                <div class="mail-snip">Sending the invite for this week's design review. Please RSVP so I can finalize the room…</div>
+                <span class="mail-pill">RSVP</span>
+              </div>
+            </div>
+
+            <div class="mail-row">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Me → Marco Reyes</span>
+                  <span class="mail-time">Mon 11:20 AM</span>
+                </div>
+                <div class="mail-subj">Re: latency numbers for the roadmap</div>
+                <div class="mail-snip">Following up — do we have the p99 under peak load yet? Need it for Priya's review…</div>
+                <span class="mail-pill">Awaiting reply</span>
+              </div>
+            </div>
+
+            <div class="mail-row">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">The Pragmatic Engineer</span>
+                  <span class="mail-time">6:00 AM</span>
+                </div>
+                <div class="mail-subj">The hidden cost of platform migrations</div>
+                <div class="mail-snip">This week: what three staff engineers learned shipping a multi-year migration…</div>
+                <span class="mail-pill">Newsletter</span>
+              </div>
+            </div>
+
+            <div class="mail-row">
+              <div class="mail-unreaddot"></div>
+              <div class="mail-content">
+                <div class="mail-line1">
+                  <span class="mail-from">Azure Notifications</span>
+                  <span class="mail-time">Thu 6:15 AM</span>
+                </div>
+                <div class="mail-subj">Scheduled maintenance — Saturday 1–4 AM PT</div>
+                <div class="mail-snip">A maintenance window is scheduled for your subscription. No action is required…</div>
+                <span class="mail-pill">FYI</span>
+              </div>
+            </div>
+
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== NUDGES POPOVER ===== -->
+      <div class="popover" id="nudgesPopover">
+        <div class="popover-head">
+          <span class="eyebrow">Nudges</span>
+          <button class="clearall">Clear all</button>
+        </div>
+        <div class="nudge">
+          <div class="nudge-title">Priya is still waiting</div>
+          <div class="nudge-sub">Q3 roadmap sign-off · <span class="when">due end of day</span> · 2 days unanswered</div>
+        </div>
+        <div class="nudge">
+          <div class="nudge-title">PR #4821 is blocking a teammate</div>
+          <div class="nudge-sub">j.tan can't deploy until you approve · 16h waiting</div>
+        </div>
+        <div class="nudge">
+          <div class="nudge-title">Marco never sent the p99 number</div>
+          <div class="nudge-sub">Your follow-up has gone <span class="when">2 days</span> without a reply</div>
+        </div>
+      </div>
+
+      <!-- ===== COMMAND PALETTE ===== -->
+      <div class="palette-backdrop" id="paletteBackdrop">
+        <div class="palette">
+          <div class="palette-input">
+            <span class="palette-mode" id="paletteMode">Ask AI</span>
+            <input id="paletteInput" type="text" value="What's blocking the Q3 roadmap and who do I need to chase?" />
+            <span class="palette-hint" id="paletteHint">↵ to run</span>
+          </div>
+
+          <!-- Ask-AI running (background agent) -->
+          <div class="ask-running" id="askRunning">
+            <div class="ask-q">"What's blocking the Q3 roadmap and who do I need to chase?"</div>
+            <div class="ask-status">
+              <span class="ask-pulse"></span>
+              <div>
+                <div class="as-main">Agent running in the background…</div>
+                <div class="as-sub">Reading 14 threads · checking PR status · cross-referencing your calendar</div>
+              </div>
+            </div>
+            <div class="ask-foot">
+              <strong>Where the answer lands:</strong> &nbsp;Close this — keep working. When the agent finishes, the result is inserted as an <em>AI Answer</em> card at the top of your Brief, and a quiet toast lets you jump to it.
+            </div>
+          </div>
+
+          <!-- default command list -->
+          <div id="commandList">
+            <div class="palette-section-label">Suggested</div>
+            <div class="palette-row action"><span class="pr-dot"></span><span class="pr-label">Reply to Priya — Q3 roadmap sign-off</span><span class="pr-kind">Action</span></div>
+            <div class="palette-row action"><span class="pr-dot"></span><span class="pr-label">Approve PR #4821</span><span class="pr-kind">Action</span></div>
+            <div class="palette-section-label">Navigate</div>
+            <div class="palette-row"><span class="pr-dot"></span><span class="pr-label">Go to Needs reply</span><span class="pr-kind">View</span></div>
+            <div class="palette-row"><span class="pr-dot"></span><span class="pr-label">Switch to List mode</span><span class="pr-kind">View</span></div>
+            <div class="palette-section-label">Ask AI</div>
+            <div class="palette-row"><span class="pr-dot"></span><span class="pr-label">Summarize everything pending on me today</span><span class="pr-kind">Agent</span></div>
+          </div>
+
+          <div class="palette-foot">
+            <span class="pf"><span class="kbd">↑↓</span> navigate</span>
+            <span class="pf"><span class="kbd">↵</span> select</span>
+            <span class="pf"><span class="kbd">⌘↵</span> run as agent</span>
+            <span class="pf"><span class="kbd">esc</span> close</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- ===== TOAST (AI result landed) ===== -->
+      <div class="toast" id="aiToast">
+        <div>
+          <div class="t-main">Your AI answer is ready</div>
+          <div class="t-sub">Added to the top of your Brief</div>
+        </div>
+        <button class="t-cta" id="toastJump">View →</button>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="concept-badge">Concept 1 — The Brief</div>
+
+  <script>
+    (function () {
+      var briefView = document.getElementById('briefView');
+      var listView = document.getElementById('listView');
+      var modeToggle = document.getElementById('modeToggle');
+
+      // Mode toggle
+      modeToggle.querySelectorAll('button').forEach(function (b) {
+        b.addEventListener('click', function () {
+          modeToggle.querySelectorAll('button').forEach(function (x) { x.classList.remove('active'); });
+          b.classList.add('active');
+          var mode = b.getAttribute('data-mode');
+          if (mode === 'list') {
+            listView.classList.add('show');
+            briefView.classList.add('hidden');
+          } else {
+            listView.classList.remove('show');
+            briefView.classList.remove('hidden');
+          }
+        });
+      });
+
+      // Nudges popover
+      var nudgesBtn = document.getElementById('nudgesBtn');
+      var nudgesPopover = document.getElementById('nudgesPopover');
+      nudgesBtn.addEventListener('click', function (e) {
+        e.stopPropagation();
+        nudgesPopover.classList.toggle('show');
+      });
+      document.addEventListener('click', function (e) {
+        if (!nudgesPopover.contains(e.target) && e.target !== nudgesBtn) {
+          nudgesPopover.classList.remove('show');
+        }
+      });
+
+      // Command palette
+      var paletteBackdrop = document.getElementById('paletteBackdrop');
+      var searchTrigger = document.getElementById('searchTrigger');
+      var paletteInput = document.getElementById('paletteInput');
+      var askRunning = document.getElementById('askRunning');
+      var commandList = document.getElementById('commandList');
+      var paletteMode = document.getElementById('paletteMode');
+      var aiToast = document.getElementById('aiToast');
+
+      function openPalette() {
+        paletteBackdrop.classList.add('show');
+        askRunning.classList.add('hidden');
+        commandList.classList.remove('hidden');
+        paletteMode.textContent = 'Ask AI';
+        setTimeout(function () { paletteInput.focus(); paletteInput.select(); }, 60);
+      }
+      function closePalette() { paletteBackdrop.classList.remove('show'); }
+
+      searchTrigger.addEventListener('click', openPalette);
+
+      document.addEventListener('keydown', function (e) {
+        if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+          e.preventDefault();
+          if (paletteBackdrop.classList.contains('show')) closePalette(); else openPalette();
+        }
+        if (e.key === 'Escape') closePalette();
+        if (e.key === 'Enter' && paletteBackdrop.classList.contains('show') && !askRunning.classList.contains('hidden') === false) {
+          // run the agent
+          runAgent();
+        }
+      });
+
+      paletteInput.addEventListener('keydown', function (e) {
+        if (e.key === 'Enter') { e.preventDefault(); runAgent(); }
+      });
+
+      function runAgent() {
+        commandList.classList.add('hidden');
+        askRunning.classList.remove('hidden');
+        document.querySelector('.ask-q').textContent = '"' + paletteInput.value + '"';
+        // After a beat, "close to background" and surface the toast
+        setTimeout(function () {
+          closePalette();
+          setTimeout(function () {
+            aiToast.classList.add('show');
+          }, 600);
+        }, 2200);
+      }
+
+      paletteBackdrop.addEventListener('click', function (e) {
+        if (e.target === paletteBackdrop) closePalette();
+      });
+
+      // Toast → jump to brief + flash the AI card
+      var toastJump = document.getElementById('toastJump');
+      toastJump.addEventListener('click', function () {
+        aiToast.classList.remove('show');
+        // ensure focus mode
+        modeToggle.querySelector('[data-mode="focus"]').click();
+        var card = document.getElementById('aiCard');
+        briefView.scrollTo({ top: 0, behavior: 'smooth' });
+        card.style.animation = 'none';
+        void card.offsetWidth;
+        card.style.animation = 'cardIn .5s cubic-bezier(.4,0,.2,1) both';
+      });
+    })();
+  </script>
+
+</body>
+</html>

@@ -1,0 +1,463 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Lumen — Spotlight Strip</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,wght@0,400;0,500;1,400;1,500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="_app.css" />
+<style>
+  /* === Spotlight Strip — NEW arrangement only, built on existing tokens === */
+
+  /* The spotlight is pinned at the top of .inbox, above the list, scrolling-independent */
+  .spotlight{
+    border-bottom:1px solid var(--line-soft);
+    background:var(--paper);
+    flex:0 0 auto;
+  }
+  /* Focus|List toggle sits in the inbox head, inline with the crumb */
+  .ih-top .spot-seg{ margin-left:auto; }
+
+  /* the pinned brief-card, tuned to sit in a narrow pane */
+  .spotlight .brief-card{
+    margin:14px 22px 0;
+    padding:18px 20px 14px;
+  }
+  .spotlight .brief-title{ font-size:21px; margin-top:11px; }
+  .spotlight .brief-lede{ font-size:14.5px; margin-top:11px; }
+  .spotlight .brief-rule{ margin:16px 0 2px; }
+
+  /* primary + ghost action row reusing existing button vocab */
+  .spot-actions{
+    display:flex; align-items:center; gap:16px;
+    margin-top:14px;
+  }
+  .spot-actions .compose-btn{ padding:6px 14px; }
+  .spot-ghost{
+    font-family:var(--sans); font-size:12px; color:var(--gray-1); cursor:pointer;
+  }
+  .spot-ghost:hover{ color:var(--ink); }
+
+  /* compact "Pending on you (5)" cluster under the spotlight */
+  .spot-pending{
+    margin:2px 22px 16px;
+    padding-top:4px;
+  }
+
+  /* collapsed thin summary strip — one row, existing tokens */
+  .spot-strip{
+    display:none;
+    align-items:center; gap:12px;
+    margin:0; padding:10px 22px;
+    border-bottom:1px solid var(--line-soft);
+    background:var(--highlight);
+    box-shadow:inset 2px 0 0 var(--ink);
+    cursor:pointer;
+  }
+  .spot-strip .ss-eyebrow{
+    font-size:10px; letter-spacing:.16em; text-transform:uppercase; color:var(--gray-2);
+    flex:0 0 auto;
+  }
+  .spot-strip .ss-main{
+    font-family:var(--serif); font-size:14px; color:var(--ink-2);
+    flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis;
+  }
+  .spot-strip .ss-main b{ font-weight:600; color:var(--ink); }
+  .spot-strip .ss-cta{ font-size:11.5px; color:var(--gray-1); flex:0 0 auto; }
+  .spot-strip:hover .ss-cta{ color:var(--ink); }
+
+  /* collapsed state swaps full spotlight for the thin strip */
+  .inbox.collapsed .spotlight{ display:none; }
+  .inbox.collapsed .spot-strip{ display:flex; }
+
+  /* Nudges dropdown anchored under .tb-nudge */
+  .tb-right{ position:relative; }
+  .nudge-pop{
+    position:absolute; top:calc(100% + 10px); right:96px;
+    width:340px; z-index:120;
+  }
+  .nudge-pop .dev-status-head{ display:flex; justify-content:space-between; align-items:baseline; }
+  .np-row{ padding:11px 6px; border-top:1px solid var(--line-soft); }
+  .np-row:first-of-type{ border-top:none; }
+  .np-kind{
+    font-size:9.5px; letter-spacing:.16em; text-transform:uppercase; color:var(--gray-2);
+    margin-bottom:5px;
+  }
+  .np-title{
+    font-family:var(--serif); font-size:14.5px; font-weight:500; line-height:1.3; color:var(--ink);
+  }
+  .np-detail{ font-size:11.5px; color:var(--gray-1); margin-top:3px; line-height:1.45; }
+  .np-actions{ display:flex; gap:14px; margin-top:9px; font-size:11.5px; }
+  .np-actions button{ color:var(--gray-1); cursor:pointer; background:transparent; border:none; padding:0; font-family:var(--sans); }
+  .np-actions button.primary{ color:var(--ink); font-weight:500; }
+  .np-actions button:hover{ color:var(--ink); }
+
+  /* concept badge */
+  .concept-badge{
+    position:fixed; left:14px; bottom:12px; z-index:300;
+    font-family:var(--sans); font-size:10.5px; letter-spacing:.14em; text-transform:uppercase;
+    color:var(--gray-2); background:var(--paper);
+    border:1px solid var(--line); border-radius:7px; padding:4px 9px;
+  }
+</style>
+</head>
+<body>
+<div class="window reading">
+
+  <!-- ===== TitleBar ===== -->
+  <div class="titlebar">
+    <div class="tb-left">
+      <button type="button" class="btn-reset menu-btn" title="Menu" aria-label="Open menu">
+        <span></span><span></span><span></span>
+      </button>
+    </div>
+    <div class="tb-search">
+      <span class="tb-search-ic">Search</span>
+      <input id="header-search-input" type="text" class="tb-search-input" placeholder="Search your mail…" autocomplete="off" spellcheck="false" />
+      <button type="button" class="btn-reset" title="Command palette" aria-label="Open command palette"><kbd>⌘K</kbd></button>
+    </div>
+    <div class="tb-right">
+      <button type="button" class="btn-reset tb-nudge" aria-label="Open nudges">Nudges<span class="ct">3</span></button>
+      <button type="button" class="btn-reset comp-toggle" aria-pressed="true" aria-label="Toggle Companion panel"><span class="dot"></span>Companion</button>
+      <span class="tb-day">Fri</span>
+
+      <!-- Nudges dropdown (reuses dev-status-panel popover vocabulary) -->
+      <div class="dev-status-panel nudge-pop" role="menu" aria-label="Nudges">
+        <div class="dev-status-head"><span>Nudges</span><span class="dev-row-count">3</span></div>
+        <div class="np-row">
+          <div class="np-kind">Awaiting reply · 2 days</div>
+          <div class="np-title">Priya is still waiting on the Q3 scope-cut call</div>
+          <div class="np-detail">Leadership locks the roadmap Friday EOD. No reply sent yet.</div>
+          <div class="np-actions">
+            <button type="button" class="primary">Reply</button>
+            <button type="button">Snooze</button>
+            <button type="button">Dismiss</button>
+          </div>
+        </div>
+        <div class="np-row">
+          <div class="np-kind">Deadline · today</div>
+          <div class="np-title">Concur expense report needs your signature</div>
+          <div class="np-detail">March travel, $1,240 — sign to release for approval.</div>
+          <div class="np-actions">
+            <button type="button" class="primary">Open</button>
+            <button type="button">Snooze</button>
+            <button type="button">Dismiss</button>
+          </div>
+        </div>
+        <div class="np-row">
+          <div class="np-kind">No response · 2 days</div>
+          <div class="np-title">Marco hasn't replied about the p99 numbers</div>
+          <div class="np-detail">Your follow-up on the latency regression is still unanswered.</div>
+          <div class="np-actions">
+            <button type="button" class="primary">Nudge again</button>
+            <button type="button">Snooze</button>
+            <button type="button">Dismiss</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ===== Panes ===== -->
+  <div class="panes">
+
+    <!-- ----- Inbox with pinned Spotlight ----- -->
+    <section class="inbox" id="inbox">
+      <div class="inbox-head">
+        <div class="ih-top">
+          <div class="crumb">Inbox</div>
+          <div class="seg spot-seg" role="tablist" aria-label="Inbox mode">
+            <button type="button" class="on" id="seg-focus" aria-selected="true">Focus</button>
+            <button type="button" id="seg-list" aria-selected="false">List</button>
+          </div>
+        </div>
+        <h1>Good morning, Ahmed.</h1>
+        <div class="sub"><b>12 messages</b> · 5 want your attention</div>
+      </div>
+
+      <!-- collapsed thin summary strip (shown only in List mode) -->
+      <button type="button" class="spot-strip" id="spotStrip" aria-label="Expand spotlight">
+        <span class="ss-eyebrow">Spotlight</span>
+        <span class="ss-main"><b>Priya Nair</b> — Q3 roadmap sign-off needs your scope-cut call · <b>5 pending</b></span>
+        <span class="ss-cta">Expand ↓</span>
+      </button>
+
+      <!-- pinned spotlight: THE one item + pending cluster -->
+      <div class="spotlight" id="spotlight">
+        <section class="brief-card">
+          <div class="brief-eyebrow"><span>The one that can't wait</span><span class="date">Open 2 days</span></div>
+          <h1 class="brief-title">Priya needs your <em>Q3 scope-cut call</em> before Friday EOD.</h1>
+          <p class="brief-lede">Leadership locks the roadmap Friday. Confirm which two items you cut to protect the auth migration — she won't move without your sign-off.</p>
+          <hr class="brief-rule" />
+          <div class="spot-actions">
+            <button type="button" class="compose-btn">Reply →</button>
+            <button type="button" class="btn-reset spot-ghost">Open thread</button>
+            <button type="button" class="btn-reset spot-ghost">Snooze</button>
+            <button type="button" class="btn-reset spot-ghost">Ask AI to draft</button>
+          </div>
+        </section>
+
+        <div class="spot-pending brief">
+          <div class="brief-sec">
+            <div class="h"><span>Pending on you</span><span class="n">5</span></div>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Azure DevOps</span> <span class="b-sub">PR #4821 awaits your review — blocking release</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Dana Whitfield</span> <span class="b-sub">Seattle role — 15-min intro call</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Concur</span> <span class="b-sub">Sign March expense report ($1,240)</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Calendar</span> <span class="b-sub">RSVP design review — Thu 2:00 PM</span></span></button>
+            <button type="button" class="btn-reset brief-item"><span class="b-mark">—</span><span class="b-main"><span class="b-name">Marco Reyes</span> <span class="b-sub">No reply on p99 latency follow-up</span></span></button>
+          </div>
+        </div>
+      </div>
+
+      <nav class="filterbar" aria-label="Filter conversations">
+        <button type="button" class="btn-reset active" aria-pressed="true">All</button>
+        <button type="button" class="btn-reset">Action needed</button>
+        <button type="button" class="btn-reset">Awaiting reply</button>
+        <button type="button" class="btn-reset">Receipts</button>
+        <button type="button" class="btn-reset">FYI</button>
+        <div class="spacer"></div>
+        <button type="button" class="btn-reset selectall">Select all</button>
+        <span class="count">Showing all</span>
+      </nav>
+
+      <div class="list" role="listbox" aria-label="Inbox conversations">
+        <article class="mail unread opened surfaced" role="option" aria-selected="true">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label action">Action needed</div>
+          <span class="cite-tag">↗ cited in chat</span>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Priya Nair</span>
+            <span class="subject">Q3 roadmap sign-off — need your call on scope cuts</span>
+            <span class="time">2d ago</span>
+          </div>
+          <div class="snippet">Ahmed — leadership locks the roadmap Friday EOD. I need you to confirm which two items we cut…</div>
+        </article>
+
+        <article class="mail unread" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label action">Action needed</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Azure DevOps</span>
+            <span class="subject">PR #4821 — auth token refresh awaits your review</span>
+            <span class="time">4h ago</span>
+          </div>
+          <div class="snippet">Marco requested your review. 3 files changed · blocking the release branch.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label awaiting">Awaiting reply</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Dana Whitfield</span>
+            <span class="subject">Re: Seattle role — quick intro call?</span>
+            <span class="time">1d ago</span>
+          </div>
+          <div class="snippet">Following up — would love 15 minutes this week to walk you through the team and the comp band.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label meeting">Meeting</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Calendar</span>
+            <span class="subject">RSVP: Design review — Thu 2:00 PM</span>
+            <span class="time">3h ago</span>
+          </div>
+          <div class="snippet">5 invitees · agenda attached. Awaiting your response.</div>
+        </article>
+
+        <article class="mail unread" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label">Receipt</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">Concur</span>
+            <span class="subject">Expense report — March travel ($1,240) needs signature</span>
+            <span class="time">6h ago</span>
+          </div>
+          <div class="snippet">Your March travel report is ready to submit. Sign to release for approval.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label awaiting">Awaiting reply</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">You → Marco Reyes</span>
+            <span class="subject">Re: latency numbers for the p99 dashboard</span>
+            <span class="time">2d ago</span>
+          </div>
+          <div class="snippet">Sent — following up on the p99 regression. No reply yet.</div>
+        </article>
+
+        <article class="mail" role="option" aria-selected="false">
+          <input type="checkbox" class="mail-check" aria-label="Select conversation" />
+          <div class="label">FYI</div>
+          <div class="mail-actions"><button type="button" class="row-act">Snooze</button></div>
+          <div class="row">
+            <span class="sender">The Pragmatic Engineer</span>
+            <span class="subject">The state of AI coding tools, mid-2026</span>
+            <span class="time">8h ago</span>
+          </div>
+          <div class="snippet">This week: the new wave of agentic IDEs, and what changed for platform teams…</div>
+        </article>
+      </div>
+    </section>
+
+    <!-- ----- Resize handle ----- -->
+    <div class="resize-handle"></div>
+
+    <!-- ----- Detail ----- -->
+    <section class="detail" style="display:flex">
+      <div class="detail-bar">
+        <button type="button" class="btn-reset d-close">← Inbox</button>
+        <div class="d-actions">
+          <button type="button" class="btn-reset">Reply</button>
+          <button type="button" class="btn-reset">Reply all</button>
+          <button type="button" class="btn-reset">Forward</button>
+          <button type="button" class="btn-reset">Smart reply</button>
+          <span class="d-sep" aria-hidden="true">·</span>
+          <button type="button" class="btn-reset">Archive</button>
+          <button type="button" class="btn-reset">Trash</button>
+          <button type="button" class="btn-reset">Delete</button>
+          <button type="button" class="btn-reset">Mark as spam</button>
+          <button type="button" class="btn-reset">Move to</button>
+          <button type="button" class="btn-reset">Snooze</button>
+        </div>
+      </div>
+      <div class="detail-scroll">
+        <div class="d-message">
+          <div class="d-label action">Action needed <button type="button" class="btn-reset d-label-x" title="Remove label">×</button></div>
+          <h1 class="d-subj">Q3 roadmap sign-off — need your call on scope cuts</h1>
+          <div class="d-meta">
+            <div class="d-from"><span class="d-name">Priya Nair</span><span class="d-email">priya.nair@microsoft.com</span></div>
+            <div class="d-time">Wed, Jun 3, 9:12 AM</div>
+          </div>
+          <div class="d-to" style="display:flex;gap:14px;align-items:center">
+            <span>to me</span>
+            <button type="button" class="btn-reset">☆ star</button>
+            <button type="button" class="btn-reset">mark unread</button>
+          </div>
+          <div class="d-rule"></div>
+          <div class="d-body">
+            <p>Ahmed —</p>
+            <p>Leadership locks the Q3 roadmap on Friday EOD. Before then I need your call on which two items we cut to protect the auth migration. My read is we defer the notifications revamp and the admin audit log, but you own that surface so I won't move without your sign-off.</p>
+            <p>Can you confirm by end of day Friday? If I don't hear back I'll have to present the conservative cut, which I don't think either of us wants.</p>
+            <p>— Priya</p>
+          </div>
+          <button type="button" class="btn-reset d-reply"><span class="ph">Reply…</span><span class="send">↵</span></button>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- ===== Floating Companion — Ask-AI results land HERE ===== -->
+  <aside class="companion">
+    <div class="comp-head">
+      <div class="eyebrow">Companion</div>
+      <div class="title-row">
+        <h2>Beside your mail</h2>
+        <div class="comp-head-right">
+          <span class="status">caught up</span>
+          <button type="button" class="btn-reset comp-expand" title="Expand">Expand</button>
+          <button type="button" class="btn-reset comp-close" title="Hide companion">✕</button>
+        </div>
+      </div>
+    </div>
+    <div class="thread">
+      <div class="daystamp"><span>From the palette · ⌘K</span></div>
+
+      <!-- the Ask-AI prompt was dispatched from ⌘K and handed off here -->
+      <div class="msg user">
+        <div class="bubble">What's still awaiting my reply?</div>
+      </div>
+
+      <div class="msg bot">
+        <div class="who">Companion</div>
+        <div class="body">
+          <p>Three threads are still waiting on you. The oldest — and most urgent — is <b>Priya's Q3 scope-cut call</b>, open two days with a Friday EOD lock. <b>Dana Whitfield</b> followed up about the Seattle intro call, and <b>Marco</b> never replied to your p99 latency follow-up from two days ago.</p>
+        </div>
+        <button type="button" class="cardref">
+          <div class="cr-top">
+            <span class="cr-from">Priya Nair</span>
+            <span class="cr-label">Action needed</span>
+          </div>
+          <div class="cr-subj">Q3 roadmap sign-off — need your call on scope cuts</div>
+          <div class="cr-arrow">Open thread →</div>
+        </button>
+      </div>
+    </div>
+    <div class="composer">
+      <div class="suggest">
+        <button class="chip">What's still awaiting my reply?</button>
+        <button class="chip">How much did I spend this month?</button>
+        <button class="chip">What's on Friday?</button>
+      </div>
+      <div class="input-wrap">
+        <input type="text" placeholder="Ask about your mail…" autocomplete="off" />
+        <button type="button" class="btn-reset send">Ask ↵</button>
+      </div>
+      <div class="typing-hint">Asking surfaces the relevant mail on the left</div>
+    </div>
+  </aside>
+
+  <!-- ===== Command palette — Ask-AI mode, hands off to the Companion ===== -->
+  <div class="cmdk-scrim">
+    <div class="cmdk" role="dialog" aria-label="Command palette">
+      <div class="cmdk-in">
+        <span class="lead">Ask AI</span>
+        <input type="text" value="What's still awaiting my reply?" autocomplete="off" spellcheck="false" />
+      </div>
+      <div class="cmdk-body">
+        <div class="cmdk-grp">
+          <div class="gh">Ask AI</div>
+          <div class="cmdk-answer sel">
+            <div class="at"><span class="dev-status-dot running" aria-hidden="true"></span> Working — answer opens in the Companion</div>
+            <div class="ab">Dispatching a background agent to scan your threads. The reply lands in the <b>Companion</b> on the right when it's ready.</div>
+          </div>
+        </div>
+        <div class="cmdk-grp">
+          <div class="gh">Go to</div>
+          <div class="cmdk-row"><div class="main"><div class="t">Inbox</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">Receipts</div></div></div>
+          <div class="cmdk-row"><div class="main"><div class="t">Action needed</div></div></div>
+        </div>
+      </div>
+      <div class="cmdk-foot">
+        <span><kbd>↑↓</kbd>navigate</span>
+        <span><kbd>↵</kbd>ask AI</span>
+        <span><kbd>esc</kbd>close</span>
+      </div>
+    </div>
+  </div>
+
+  <div class="concept-badge">Concept 2 · Spotlight Strip</div>
+</div>
+
+<script>
+  // Focus | List toggle: collapses the pinned spotlight to a thin summary strip.
+  (function(){
+    var inbox = document.getElementById('inbox');
+    var segFocus = document.getElementById('seg-focus');
+    var segList = document.getElementById('seg-list');
+    var strip = document.getElementById('spotStrip');
+    function setMode(collapsed){
+      inbox.classList.toggle('collapsed', collapsed);
+      segFocus.classList.toggle('on', !collapsed);
+      segList.classList.toggle('on', collapsed);
+      segFocus.setAttribute('aria-selected', String(!collapsed));
+      segList.setAttribute('aria-selected', String(collapsed));
+    }
+    segFocus.addEventListener('click', function(){ setMode(false); });
+    segList.addEventListener('click', function(){ setMode(true); });
+    strip.addEventListener('click', function(){ setMode(false); });
+  })();
+</script>
+</body>
+</html>
