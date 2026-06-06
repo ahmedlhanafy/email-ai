@@ -1,7 +1,8 @@
 import { app } from 'electron'
 import { join } from 'path'
 import { readFileSync, existsSync } from 'fs'
-import type { ChatProvider } from '@shared/domain/ai'
+import type { ChatProvider, AiFeature, AiRoute } from '@shared/domain/ai'
+import { AI_FEATURES } from '@shared/domain/ai'
 import type {
   ProviderMode,
   ThemePreference,
@@ -39,7 +40,37 @@ export interface AppConfig {
   theme: ThemePreference
   /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
   composeInNewWindow: boolean
+  /**
+   * Sync cutoff: mail OLDER than this epoch-ms instant is not backfilled (caps how much history we
+   * pull/store). `null` means "no explicit date set" → a rolling default window of the last
+   * DEFAULT_SYNC_WINDOW_MONTHS months (see effectiveSyncSince). Incremental sync of NEW mail is
+   * unaffected. Changing this re-walks each account so the new window takes effect.
+   */
+  syncSince: number | null
   logLevel: 'silly' | 'debug' | 'info' | 'warn' | 'error'
+  /** Per-feature provider+model routing. Each AI feature resolves its backend independently here. */
+  aiRouting: Record<AiFeature, AiRoute>
+}
+
+/** Built-in default model for each cloud provider, used when an AiRoute's model is null. */
+export const CLOUD_DEFAULT_MODEL: Record<'anthropic' | 'openai', string> = {
+  anthropic: 'claude-sonnet-4-6',
+  openai: 'gpt-5.4'
+}
+
+/** Default sync window when the user hasn't pinned a cutoff date: the last N calendar months. */
+export const DEFAULT_SYNC_WINDOW_MONTHS = 3
+
+/** The rolling default cutoff (now minus DEFAULT_SYNC_WINDOW_MONTHS) as epoch ms. */
+export function defaultSyncSince(now = Date.now()): number {
+  const d = new Date(now)
+  d.setMonth(d.getMonth() - DEFAULT_SYNC_WINDOW_MONTHS)
+  return d.getTime()
+}
+
+/** Resolve the stored (possibly null) cutoff to a concrete epoch-ms instant for provider queries. */
+export function effectiveSyncSince(syncSince: number | null, now = Date.now()): number {
+  return typeof syncSince === 'number' && Number.isFinite(syncSince) ? syncSince : defaultSyncSince(now)
 }
 
 const DEFAULTS: AppConfig = {
@@ -47,14 +78,22 @@ const DEFAULTS: AppConfig = {
   ollamaBaseUrl: 'http://localhost:11434',
   ollamaModel: 'llama3.2:3b',
   chatProvider: 'ollama',
-  chatModel: 'claude-3-5-haiku-latest',
+  chatModel: 'claude-sonnet-4-6',
   embeddingModel: 'Xenova/bge-small-en-v1.5',
   embeddingDim: 384,
   quietHours: { start: 22 * 60, end: 8 * 60, enabled: true },
   notificationsEnabled: true,
   theme: 'system',
   composeInNewWindow: false,
-  logLevel: 'info'
+  syncSince: null,
+  logLevel: 'info',
+  aiRouting: {
+    labeling: { provider: 'ollama', model: null },
+    ask: { provider: 'ollama', model: null },
+    reply: { provider: 'ollama', model: null },
+    brief: { provider: 'anthropic', model: null },
+    agent: { provider: 'anthropic', model: null }
+  }
 }
 
 export class ConfigStore {
@@ -83,6 +122,17 @@ export class ConfigStore {
     if (process.env.OLLAMA_BASE_URL) env.ollamaBaseUrl = process.env.OLLAMA_BASE_URL
     const merged = { ...DEFAULTS, ...fromDisk, ...env }
     merged.quietHours = normalizeQuietHours(fromDisk.quietHours, merged.quietHours)
+    // Guard against a corrupt persisted cutoff (e.g. a string or NaN) → fall back to the rolling default.
+    merged.syncSince =
+      typeof merged.syncSince === 'number' && Number.isFinite(merged.syncSince) ? merged.syncSince : null
+    // Migrate aiRouting: old config.json predates per-feature routing and has no aiRouting at all.
+    // Backfill any missing feature (or the whole map) from DEFAULTS so every AI_FEATURES key is present.
+    const storedRouting = (fromDisk.aiRouting ?? {}) as Partial<Record<AiFeature, AiRoute>>
+    const routing = {} as Record<AiFeature, AiRoute>
+    for (const feature of AI_FEATURES) {
+      routing[feature] = storedRouting[feature] ?? DEFAULTS.aiRouting[feature]
+    }
+    merged.aiRouting = routing
     return merged
   }
 
@@ -107,12 +157,19 @@ export class ConfigStore {
       quietHours: { ...c.quietHours },
       notificationsEnabled: c.notificationsEnabled,
       theme: c.theme,
-      composeInNewWindow: c.composeInNewWindow
+      composeInNewWindow: c.composeInNewWindow,
+      syncSince: c.syncSince,
+      aiRouting: deepCopyRouting(c.aiRouting)
     }
   }
 
-  update(patch: Partial<AppConfig>): AppConfig {
-    this.current = { ...this.current, ...patch }
+  update(patch: Partial<Omit<AppConfig, 'aiRouting'>> & { aiRouting?: Partial<Record<AiFeature, AiRoute>> }): AppConfig {
+    const { aiRouting: routingPatch, ...rest } = patch
+    this.current = { ...this.current, ...rest }
+    // Per-feature merge: a single-feature change must not blow away the other features' routes.
+    if (routingPatch) {
+      this.current.aiRouting = { ...this.current.aiRouting, ...routingPatch }
+    }
     try {
       // Atomic write: a crash mid-write can never corrupt config.json (old or new, never partial).
       atomicWriteFileSync(this.file, JSON.stringify(this.current, null, 2))
@@ -147,6 +204,15 @@ function normalizeQuietHours(
     end: clampMinutes(end, fallback.end),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : fallback.enabled
   }
+}
+
+/** Deep-copy the routing map so safeView callers can't mutate the ConfigStore's internal state. */
+function deepCopyRouting(routing: Record<AiFeature, AiRoute>): Record<AiFeature, AiRoute> {
+  const out = {} as Record<AiFeature, AiRoute>
+  for (const feature of AI_FEATURES) {
+    out[feature] = { ...routing[feature] }
+  }
+  return out
 }
 
 function clampMinutes(v: number, fallback: number): number {

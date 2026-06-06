@@ -6,7 +6,8 @@ import type { ProviderFamily, AiLabelDef } from '@shared/domain/model'
 import { OTHER_AI_LABEL_NAME } from '@shared/domain/model'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId, AccountId } from '@shared/domain/ids'
-import type { ChatProvider } from '@shared/domain/ai'
+import type { ChatProvider, AiFeature } from '@shared/domain/ai'
+import { AI_FEATURES, CLOUD_MODELS, providerForModel } from '@shared/domain/ai'
 import type { ThemePreference, SettingsView } from '@shared/domain/settings'
 
 const addProviders: Array<{ family: ProviderFamily; label: string }> = [
@@ -71,7 +72,12 @@ export function SettingsPage(): JSX.Element {
             {tab === 'accounts' ? <AccountsSection /> : null}
             {tab === 'appearance' ? <AppearanceSection settings={settings} /> : null}
             {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
-            {tab === 'ai' ? <AiSettingsSection /> : null}
+            {tab === 'ai' ? (
+              <>
+                <AiSettingsSection />
+                <AiRoutingSection />
+              </>
+            ) : null}
             {tab === 'labels' ? <AiLabelsSection /> : null}
             {tab === 'general' ? <GeneralSection settings={settings} /> : null}
           </div>
@@ -371,6 +377,30 @@ const PROVIDER_MODES: Array<{ value: 'mock' | 'real'; label: string }> = [
   { value: 'mock', label: 'Mock (seeded demo data)' }
 ]
 
+/** The rolling default sync cutoff shown when no date is pinned: today minus 3 months. */
+function defaultSyncSince(): number {
+  const d = new Date()
+  d.setMonth(d.getMonth() - 3)
+  return d.getTime()
+}
+
+/** epoch ms -> "YYYY-MM-DD" in LOCAL time, for a <input type="date"> value. */
+function msToDateInput(ms: number): string {
+  const d = new Date(ms)
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+/** "YYYY-MM-DD" -> epoch ms at LOCAL midnight, or null if unparseable. */
+function dateInputToMs(v: string): number | null {
+  const m = v.match(/^(\d{4})-(\d{2})-(\d{2})$/)
+  if (!m) return null
+  const ms = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3])).getTime()
+  return Number.isFinite(ms) ? ms : null
+}
+
 /** General: provider mode + Ollama base URL/model (on-device chat backend). */
 function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
@@ -410,6 +440,27 @@ function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.El
           ))}
         </select>
         <div className="set-hint">Applies to newly-added accounts.</div>
+      </div>
+      <div className="set-field">
+        <label className="set-label" htmlFor="sync-since">
+          Sync mail since
+        </label>
+        <input
+          id="sync-since"
+          type="date"
+          className="set-input"
+          value={msToDateInput(settings.syncSince ?? defaultSyncSince())}
+          max={msToDateInput(Date.now())}
+          disabled={settingsBusy}
+          onChange={(e) => {
+            const ms = dateInputToMs(e.target.value)
+            if (ms !== null) void saveSettings({ syncSince: ms })
+          }}
+        />
+        <div className="set-hint">
+          Mail older than this date isn’t synced. Defaults to the last 3 months; changing it re-syncs
+          your accounts.
+        </div>
       </div>
       <div className="set-field">
         <label className="set-label" htmlFor="ollama-url">
@@ -472,86 +523,23 @@ const aiInputStyle: React.CSSProperties = {
   width: '100%'
 }
 
-const aiChatProviders: Array<{ value: ChatProvider; label: string }> = [
-  { value: 'ollama', label: 'On-device (Ollama)' },
-  { value: 'anthropic', label: 'Anthropic (cloud)' },
-  { value: 'openai', label: 'OpenAI (cloud)' }
-]
-
-/** Suggested default models per cloud provider (editable). */
-const DEFAULT_MODEL: Record<'anthropic' | 'openai', string> = {
-  anthropic: 'claude-3-5-haiku-latest',
-  openai: 'gpt-4o-mini'
+/** Human label for each cloud provider, used in the API-keys section headers. */
+const CLOUD_PROVIDER_LABEL: Record<'anthropic' | 'openai', string> = {
+  anthropic: 'Anthropic',
+  openai: 'OpenAI'
 }
 
 /**
- * AI section of Settings: pick the chat provider, choose a model, and (for cloud providers) enter a
- * write-only API key. The key is NEVER displayed — only a "key set ✓" status sourced from
- * aiStatus.hasKey. Save persists via ai:setProvider / ai:setKey; Test re-probes via ai:status.
+ * AI · API keys: write-only BYOK key entry, one field per cloud provider. The key value is NEVER
+ * displayed — each row shows only a "key set ✓" status sourced from aiStatus.hasKey[provider]. Keys
+ * persist via ai:setKey; the per-feature model is chosen in AiRoutingSection below. A bottom block
+ * mirrors the resolved AI status for quick diagnostics.
  */
 function AiSettingsSection(): JSX.Element {
   const aiStatus = useStore((s) => s.aiStatus)
-  const setAiProvider = useStore((s) => s.setAiProvider)
-  const setAiKey = useStore((s) => s.setAiKey)
   const refreshAiStatus = useStore((s) => s.refreshAiStatus)
   const pushToast = useStore((s) => s.pushToast)
-
-  // Local form state (provider/model are draft edits until Save; key is transient + write-only).
-  const [provider, setProvider] = useState<ChatProvider>(aiStatus?.chatProvider ?? 'ollama')
-  const [model, setModel] = useState<string>(aiStatus?.chatModel ?? '')
-  const [key, setKey] = useState('')
-  const [busy, setBusy] = useState(false)
   const [testing, setTesting] = useState(false)
-
-  const isCloud = provider === 'anthropic' || provider === 'openai'
-  const keyConfigured = isCloud && aiStatus ? aiStatus.hasKey[provider] : false
-
-  const onPickProvider = (p: ChatProvider): void => {
-    setProvider(p)
-    setKey('')
-    // Seed a sensible default model for cloud providers if the field is empty.
-    if ((p === 'anthropic' || p === 'openai') && !model.trim()) setModel(DEFAULT_MODEL[p])
-  }
-
-  const onSave = async (): Promise<void> => {
-    setBusy(true)
-    try {
-      if (isCloud && key.trim()) {
-        await setAiKey(provider, key.trim())
-        setKey('')
-      }
-      await setAiProvider(provider, isCloud ? model.trim() : undefined)
-      const next = useStore.getState().aiStatus
-      if (next) {
-        setProvider(next.chatProvider)
-        setModel(next.chatModel ?? '')
-      }
-      pushToast({
-        level: next?.chatAvailable ? 'success' : 'info',
-        message: next?.chatAvailable
-          ? `AI ready · ${next.chatProvider}`
-          : 'Saved — chat backend not reachable (using fallback)'
-      })
-    } catch (e) {
-      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const onClearKey = async (): Promise<void> => {
-    if (!isCloud) return
-    setBusy(true)
-    try {
-      await setAiKey(provider, '')
-      setKey('')
-      pushToast({ level: 'info', message: 'API key cleared' })
-    } catch (e) {
-      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
-    } finally {
-      setBusy(false)
-    }
-  }
 
   const onTest = async (): Promise<void> => {
     setTesting(true)
@@ -571,77 +559,18 @@ function AiSettingsSection(): JSX.Element {
 
   return (
     <section className="set-section">
-      <div className="set-h">AI · chat provider</div>
+      <div className="set-h">AI · API keys</div>
+      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 12 }}>
+        Paste a write-only key for each cloud provider you want to use. Keys are stored on this device
+        and never shown again — choose which model uses them in per-feature routing below.
+      </p>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10, marginBottom: 12 }}>
-        <select
-          aria-label="Chat provider"
-          value={provider}
-          disabled={busy}
-          onChange={(e) => onPickProvider(e.target.value as ChatProvider)}
-          style={{ ...aiInputStyle, cursor: busy ? 'default' : 'pointer' }}
-        >
-          {aiChatProviders.map((p) => (
-            <option key={p.value} value={p.value}>
-              {p.label}
-            </option>
-          ))}
-        </select>
-
-        {isCloud ? (
-          <>
-            <input
-              type="text"
-              aria-label="Model id"
-              value={model}
-              placeholder="Model id"
-              disabled={busy}
-              onChange={(e) => setModel(e.target.value)}
-              style={aiInputStyle}
-            />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <input
-                type="password"
-                aria-label="API key"
-                value={key}
-                placeholder={keyConfigured ? 'Replace API key…' : 'Paste API key…'}
-                disabled={busy}
-                autoComplete="off"
-                onChange={(e) => setKey(e.target.value)}
-                style={{ ...aiInputStyle, flex: 1 }}
-              />
-              {keyConfigured ? (
-                <span className="set-status-ok" style={{ fontSize: 12, whiteSpace: 'nowrap' }}>
-                  key set ✓
-                </span>
-              ) : (
-                <span style={{ fontSize: 12, color: 'var(--gray-2)', whiteSpace: 'nowrap' }}>no key</span>
-              )}
-            </div>
-            {keyConfigured ? (
-              <button
-                type="button"
-                className="btn-reset"
-                disabled={busy}
-                style={{ fontSize: 11.5, color: 'var(--gray-1)' }}
-                onClick={() => void onClearKey()}
-              >
-                Clear stored key
-              </button>
-            ) : null}
-          </>
-        ) : null}
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 12 }}>
+        <ApiKeyField provider="anthropic" />
+        <ApiKeyField provider="openai" />
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
-        <button
-          type="button"
-          disabled={busy}
-          onClick={() => void onSave()}
-          style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
-        >
-          {busy ? 'Saving…' : 'Save'}
-        </button>
         <button
           type="button"
           disabled={testing}
@@ -678,6 +607,352 @@ function AiSettingsSection(): JSX.Element {
         <div>Loading…</div>
       )}
     </section>
+  )
+}
+
+/**
+ * One cloud provider's write-only API-key field. Shows "key set ✓" when aiStatus.hasKey[provider] is
+ * true; Save stores a new/replacement key, Clear removes the stored one. The key value is transient
+ * (never round-tripped back from main) — only the boolean status is.
+ */
+function ApiKeyField({ provider }: { provider: 'anthropic' | 'openai' }): JSX.Element {
+  const aiStatus = useStore((s) => s.aiStatus)
+  const setAiKey = useStore((s) => s.setAiKey)
+  const pushToast = useStore((s) => s.pushToast)
+  const [key, setKey] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const keyConfigured = aiStatus ? aiStatus.hasKey[provider] : false
+
+  const onSave = async (): Promise<void> => {
+    if (!key.trim()) return
+    setBusy(true)
+    try {
+      await setAiKey(provider, key.trim())
+      setKey('')
+      pushToast({ level: 'success', message: `${CLOUD_PROVIDER_LABEL[provider]} key saved` })
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onClear = async (): Promise<void> => {
+    setBusy(true)
+    try {
+      await setAiKey(provider, '')
+      setKey('')
+      pushToast({ level: 'info', message: `${CLOUD_PROVIDER_LABEL[provider]} key cleared` })
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontFamily: 'var(--sans)', fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+          {CLOUD_PROVIDER_LABEL[provider]}
+        </span>
+        {keyConfigured ? (
+          <span className="set-status-ok" style={{ fontSize: 11, whiteSpace: 'nowrap' }}>
+            key set ✓
+          </span>
+        ) : (
+          <span style={{ fontSize: 11, color: 'var(--gray-2)', whiteSpace: 'nowrap' }}>no key</span>
+        )}
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <input
+          type="password"
+          aria-label={`${CLOUD_PROVIDER_LABEL[provider]} API key`}
+          value={key}
+          placeholder={keyConfigured ? 'Replace API key…' : 'Paste API key…'}
+          disabled={busy}
+          autoComplete="off"
+          onChange={(e) => setKey(e.target.value)}
+          style={{ ...aiInputStyle, flex: 1 }}
+        />
+        <button
+          type="button"
+          disabled={busy || !key.trim()}
+          onClick={() => void onSave()}
+          style={{ ...addBtnStyle, opacity: busy || !key.trim() ? 0.55 : 1, cursor: busy || !key.trim() ? 'default' : 'pointer' }}
+        >
+          {busy ? 'Saving…' : 'Save'}
+        </button>
+      </div>
+      {keyConfigured ? (
+        <button
+          type="button"
+          className="btn-reset"
+          disabled={busy}
+          style={{ fontSize: 11.5, color: 'var(--gray-1)', alignSelf: 'flex-start' }}
+          onClick={() => void onClear()}
+        >
+          Clear stored key
+        </button>
+      ) : null}
+    </div>
+  )
+}
+
+/** Human-facing labels for each independently-routable AI feature, ordered as in AI_FEATURES. */
+const AI_FEATURE_LABELS: Record<AiFeature, string> = {
+  labeling: 'Labeling',
+  brief: 'Brief',
+  agent: 'Agent',
+  ask: 'Ask',
+  reply: 'Reply'
+}
+
+/** One-line "what this feature does" helpers, shown under each routing row's label. */
+const AI_FEATURE_HINTS: Record<AiFeature, string> = {
+  labeling: 'Sorts incoming mail into your labels.',
+  brief: 'Writes the Focus-mode editorial brief.',
+  agent: 'Powers the Companion (needs tool use).',
+  ask: 'Answers questions about your mail.',
+  reply: 'Drafts replies on your behalf.'
+}
+
+/** The single sentinel option value for the on-device Ollama backend (model is implied by settings). */
+const OLLAMA_OPTION = 'ollama'
+/** The sentinel option value that reveals the manual provider+id inputs for an off-catalog model. */
+const CUSTOM_OPTION = 'custom'
+
+/**
+ * Per-feature AI routing: for each feature (Labeling / Brief / Agent / Ask / Reply) the user picks a
+ * single model from a catalog-backed dropdown (the model implies its provider). Routes save
+ * individually via saveSettings; the live per-feature chips come from aiStatus.features. API keys are
+ * managed by AiSettingsSection above — a routing row that points at a keyless cloud model still
+ * saves, it just isn't "ready" until that provider's key is added there. 'agent' never offers the
+ * on-device option (Ollama has no tool use).
+ */
+function AiRoutingSection(): JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const aiStatus = useStore((s) => s.aiStatus)
+
+  if (!settings || !aiStatus) {
+    return (
+      <section className="set-section">
+        <div className="set-h">AI · per-feature routing</div>
+        <div style={{ color: 'var(--gray-2)', fontSize: 12.5 }}>Loading…</div>
+      </section>
+    )
+  }
+
+  // A main process running pre-routing code returns a settings view with no aiRouting. Guide a restart
+  // rather than rendering rows backed by undefined.
+  if (!settings.aiRouting) {
+    return (
+      <section className="set-section">
+        <div className="set-h">AI · per-feature routing</div>
+        <div style={{ color: 'var(--gray-1)', fontSize: 12.5, lineHeight: 1.6 }}>
+          Restart the app to enable per-feature routing.
+        </div>
+      </section>
+    )
+  }
+
+  return (
+    <section className="set-section">
+      <div className="set-h">AI · per-feature routing</div>
+      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 14 }}>
+        Route each AI feature to its own model. Cloud models use the API keys you set in AI · API keys
+        above.
+      </p>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
+        {AI_FEATURES.map((feature) => (
+          <AiRouteRow key={feature} feature={feature} />
+        ))}
+      </div>
+    </section>
+  )
+}
+
+/**
+ * A single feature's routing row: label + status chip, then ONE model <select> whose option values
+ * encode provider+id (`${provider}:${id}`). Picking an option persists {provider, model} in a single
+ * step (model=null for the on-device Ollama option). Cloud models are grouped by provider in
+ * <optgroup>s and disabled until that provider's key is set. A saved model that isn't in the catalog
+ * selects the "Custom…" option, which reveals prefilled provider + id inputs.
+ */
+function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const aiStatus = useStore((s) => s.aiStatus)
+  const saveSettings = useStore((s) => s.saveSettings)
+  const refreshAiStatus = useStore((s) => s.refreshAiStatus)
+  const pushToast = useStore((s) => s.pushToast)
+
+  const route = settings?.aiRouting?.[feature]
+  const featureStatus = aiStatus?.features?.[feature]
+
+  const isAgent = feature === 'agent'
+
+  // The saved route resolves to a known catalog model when providerForModel recognizes its id; a
+  // non-null model that isn't in the catalog is a "custom" id (manual provider+id inputs are shown).
+  const savedProvider = route?.provider ?? 'ollama'
+  const savedModel = route?.model ?? null
+  const isCustom =
+    savedModel != null && (savedProvider === 'anthropic' || savedProvider === 'openai') &&
+    providerForModel(savedModel) == null
+
+  // The <select> value: 'ollama' for on-device, '<provider>:<id>' for a catalog model, 'custom' when
+  // the saved cloud model isn't in the catalog.
+  const selectValue =
+    savedProvider === 'ollama'
+      ? OLLAMA_OPTION
+      : isCustom
+        ? CUSTOM_OPTION
+        : `${savedProvider}:${savedModel ?? ''}`
+
+  // Draft state for the Custom… inputs; seeded from the persisted route.
+  const [customProvider, setCustomProvider] = useState<'anthropic' | 'openai'>(
+    savedProvider === 'openai' ? 'openai' : 'anthropic'
+  )
+  const [customModel, setCustomModel] = useState<string>(savedModel ?? '')
+  const [busy, setBusy] = useState(false)
+
+  // Re-seed the Custom… inputs when the persisted route changes (e.g. after a refresh).
+  useEffect(() => {
+    if (isCustom) {
+      setCustomProvider(savedProvider === 'openai' ? 'openai' : 'anthropic')
+      setCustomModel(savedModel ?? '')
+    }
+  }, [isCustom, savedProvider, savedModel])
+
+  // A cloud route needs a stored key to actually run; we still let the user save a keyless route.
+  const effectiveProvider: ChatProvider = isCustom ? customProvider : savedProvider
+  const needsKey =
+    (effectiveProvider === 'anthropic' || effectiveProvider === 'openai') && aiStatus
+      ? aiStatus.hasKey[effectiveProvider] === false
+      : false
+  const available = featureStatus?.available ?? false
+
+  const persist = async (next: { provider: ChatProvider; model: string | null }): Promise<void> => {
+    setBusy(true)
+    try {
+      await saveSettings({
+        aiRouting: { [feature]: { provider: next.provider, model: next.model } }
+      })
+      // saveSettings only refreshes aiStatus for legacy chat fields — pull it so the chips update.
+      await refreshAiStatus()
+    } catch (e) {
+      pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onPickModel = (value: string): void => {
+    if (value === OLLAMA_OPTION) {
+      void persist({ provider: 'ollama', model: null })
+      return
+    }
+    if (value === CUSTOM_OPTION) {
+      // Persist the current Custom… draft (or just switch provider if no id typed yet).
+      void persist({ provider: customProvider, model: customModel.trim() || null })
+      return
+    }
+    // '<provider>:<id>' — split on the first ':' so model ids that contain ':' survive.
+    const sep = value.indexOf(':')
+    const prov = value.slice(0, sep) as 'anthropic' | 'openai'
+    const id = value.slice(sep + 1)
+    void persist({ provider: prov, model: id })
+  }
+
+  const onCustomBlur = (): void => {
+    const id = customModel.trim()
+    if (savedProvider === customProvider && (savedModel ?? '') === id) return
+    void persist({ provider: customProvider, model: id || null })
+  }
+
+  return (
+    <div
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 8,
+        opacity: busy ? 0.7 : 1,
+        ...(needsKey ? { borderLeft: '2px solid var(--line)', paddingLeft: 12, marginLeft: -2 } : {})
+      }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontFamily: 'var(--sans)', fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+          {AI_FEATURE_LABELS[feature]}
+        </span>
+        <span
+          className={available ? 'set-status-ok' : 'set-status-bad'}
+          style={{ fontSize: 11, whiteSpace: 'nowrap' }}
+        >
+          {available ? 'ready' : needsKey ? 'needs key' : 'off'}
+        </span>
+      </div>
+      <div style={{ fontSize: 11.5, color: 'var(--gray-2)' }}>{AI_FEATURE_HINTS[feature]}</div>
+
+      <select
+        aria-label={`${AI_FEATURE_LABELS[feature]} model`}
+        value={selectValue}
+        disabled={busy}
+        onChange={(e) => onPickModel(e.target.value)}
+        style={{ ...aiInputStyle, cursor: busy ? 'default' : 'pointer' }}
+      >
+        {/* Agent needs tool use, which the on-device backend lacks — never offer Ollama there. */}
+        {!isAgent ? <option value={OLLAMA_OPTION}>On-device (Ollama)</option> : null}
+        {(['anthropic', 'openai'] as const).map((prov) => {
+          const keyless = aiStatus ? aiStatus.hasKey[prov] === false : false
+          return (
+            <optgroup key={prov} label={CLOUD_PROVIDER_LABEL[prov]}>
+              {CLOUD_MODELS[prov].map((m) => (
+                <option key={m.id} value={`${prov}:${m.id}`} disabled={keyless}>
+                  {m.label}
+                  {keyless ? ' — needs key' : ''}
+                </option>
+              ))}
+            </optgroup>
+          )
+        })}
+        <option value={CUSTOM_OPTION}>Custom…</option>
+      </select>
+
+      {isCustom ? (
+        <div style={{ display: 'flex', gap: 8 }}>
+          <select
+            aria-label={`${AI_FEATURE_LABELS[feature]} custom provider`}
+            value={customProvider}
+            disabled={busy}
+            onChange={(e) => {
+              const p = e.target.value as 'anthropic' | 'openai'
+              setCustomProvider(p)
+              void persist({ provider: p, model: customModel.trim() || null })
+            }}
+            style={{ ...aiInputStyle, width: 'auto', cursor: busy ? 'default' : 'pointer' }}
+          >
+            <option value="anthropic">Anthropic</option>
+            <option value="openai">OpenAI</option>
+          </select>
+          <input
+            type="text"
+            aria-label={`${AI_FEATURE_LABELS[feature]} custom model id`}
+            value={customModel}
+            placeholder="Model id"
+            disabled={busy}
+            onChange={(e) => setCustomModel(e.target.value)}
+            onBlur={onCustomBlur}
+            style={{ ...aiInputStyle, flex: 1 }}
+          />
+        </div>
+      ) : null}
+
+      {needsKey ? (
+        <div style={{ fontSize: 11.5, color: 'var(--gray-1)' }}>
+          Add a key in AI · API keys above to turn this on.
+        </div>
+      ) : null}
+    </div>
   )
 }
 

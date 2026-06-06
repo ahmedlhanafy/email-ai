@@ -1,4 +1,4 @@
-import type { ChatProvider } from './ai'
+import type { ChatProvider, AiFeature, AiRoute } from './ai'
 
 /** Use seeded mock providers, or real Gmail/Graph adapters (which require OAuth setup). */
 export type ProviderMode = 'mock' | 'real'
@@ -35,6 +35,13 @@ export interface SettingsView {
   theme: ThemePreference
   /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
   composeInNewWindow: boolean
+  /**
+   * Sync cutoff (epoch ms): mail older than this isn't synced. `null` = the rolling default window
+   * (the last few months); a number is a user-pinned date. Changing it re-syncs each account.
+   */
+  syncSince: number | null
+  /** Per-feature provider+model routing (renderer-safe; NO keys). */
+  aiRouting: Record<AiFeature, AiRoute>
 }
 
 /**
@@ -43,4 +50,6 @@ export interface SettingsView {
  * (AI reconfigure when ai/ollama fields change; quiet-hours/notifications read live by the heartbeat).
  * Returns the refreshed SettingsView.
  */
-export type SettingsPatch = Partial<SettingsView>
+export type SettingsPatch = Partial<Omit<SettingsView, 'aiRouting'>> & {
+  aiRouting?: Partial<Record<AiFeature, AiRoute>>
+}
