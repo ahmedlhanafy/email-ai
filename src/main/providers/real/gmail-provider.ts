@@ -335,11 +335,17 @@ export class GmailProvider implements MailProvider {
       anchorHistoryId = profile.data.historyId ?? null
     }
 
+    // Cap how far back we walk: Gmail's `after:` takes epoch SECONDS and filters on the message's
+    // internal date, so the list only ever yields mail within the configured sync window.
+    const since = this.deps.syncSinceMs?.()
+    const query = since != null ? `after:${Math.floor(since / 1000)}` : undefined
+
     const list = await this.run('messages.list', () =>
       gmail.users.messages.list({
         userId: USER_ID,
         maxResults: BACKFILL_PAGE_SIZE,
-        pageToken: pageToken ?? undefined
+        pageToken: pageToken ?? undefined,
+        q: query
       })
     )
     const refs = list.data.messages ?? []

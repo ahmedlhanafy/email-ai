@@ -21,6 +21,12 @@ export interface ProviderDeps {
   logger: Logger
   /** push simulation cadence for mocks (ms); 0 disables */
   tickMs?: number
+  /**
+   * The current sync cutoff as epoch ms: real providers skip backfilling mail older than this. Read
+   * live (it's a getter, not a snapshot) so a settings change is picked up by the next backfill walk.
+   * Absent → no cutoff (fetch full history).
+   */
+  syncSinceMs?: () => number
 }
 
 // Stable ids so sync_state survives restarts.
