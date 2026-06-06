@@ -50,6 +50,7 @@ export class ComposeAssistService {
         // Generative task: opt into a little warmth (the harness default is deterministic 0).
         temperature: 0.3,
         maxTokens: 800,
+        feature: 'reply',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {

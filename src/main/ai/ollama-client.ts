@@ -1,9 +1,7 @@
 import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions } from './types'
 import type { Logger } from '../core/logger'
-
-interface OllamaChatResponse {
-  message?: { content?: string }
-}
+import { createOllama, type OllamaProvider } from 'ollama-ai-provider-v2'
+import { streamText, type JSONValue, type ModelMessage } from 'ai'
 
 interface OllamaTagsResponse {
   models?: Array<{ name?: string; model?: string }>
@@ -24,10 +22,12 @@ function withContext(messages: ChatMessage[], opts?: ChatOptions): ChatMessage[]
   )
 }
 
-/** Minimal Ollama HTTP client for on-device chat/labeling. */
+/** Minimal Ollama chat client for on-device chat/labeling, via the Vercel AI SDK (ollama-ai-provider-v2). */
 export class OllamaClient implements ChatBackend {
   /** Resolved to an actually-installed tag by available(); falls back to the configured name. */
   private resolvedModel: string | null = null
+  /** Lazily-built AI SDK ollama provider bound to this.baseUrl. */
+  private sdkProvider: OllamaProvider | null = null
 
   constructor(
     private baseUrl: string,
@@ -58,64 +58,55 @@ export class OllamaClient implements ChatBackend {
   }
 
   async chat(messages: ChatMessage[], opts?: ChatOptions): Promise<string> {
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(this.body(messages, opts, false)),
-      signal: requestSignal(opts)
-    })
-    if (!res.ok) throw new Error(`Ollama chat failed: ${res.status} ${res.statusText}`)
-    const data = (await res.json()) as OllamaChatResponse
-    return data.message?.content ?? ''
+    let out = ''
+    for await (const c of this.chatStream(messages, opts)) out += c.delta
+    return out
   }
 
   /**
-   * Stream a chat completion. Ollama emits newline-delimited JSON objects, each with a partial
-   * message.content; the terminal object has done:true. We re-emit them as ChatChunk deltas.
+   * Stream a chat completion via streamText against the ollama provider. We re-emit text deltas as
+   * ChatChunks, ending with a terminal done chunk.
    */
   async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
-    const res = await fetch(`${this.baseUrl}/api/chat`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify(this.body(messages, opts, true)),
-      signal: requestSignal(opts)
+    const result = streamText({
+      model: this.languageModel(),
+      messages: this.toModelMessages(withContext(messages, opts)),
+      abortSignal: requestSignal(opts),
+      temperature: opts?.temperature ?? 0,
+      maxOutputTokens: opts?.maxTokens ?? 512,
+      ...this.formatOption(opts)
     })
-    if (!res.ok || !res.body) throw new Error(`Ollama chat failed: ${res.status} ${res.statusText}`)
-    const reader = res.body.getReader()
-    const decoder = new TextDecoder()
-    let buf = ''
-    for (;;) {
-      const { value, done } = await reader.read()
-      if (done) break
-      buf += decoder.decode(value, { stream: true })
-      let nl: number
-      while ((nl = buf.indexOf('\n')) !== -1) {
-        const line = buf.slice(0, nl).trim()
-        buf = buf.slice(nl + 1)
-        if (!line) continue
-        const obj = JSON.parse(line) as OllamaChatResponse & { done?: boolean }
-        const delta = obj.message?.content ?? ''
-        if (delta) yield { delta, done: false }
-        if (obj.done) {
-          yield { delta: '', done: true }
-          return
-        }
-      }
+
+    for await (const delta of result.textStream) {
+      if (delta) yield { delta, done: false }
     }
     yield { delta: '', done: true }
   }
 
-  private body(messages: ChatMessage[], opts: ChatOptions | undefined, stream: boolean): unknown {
-    return {
-      model: this.resolvedModel ?? this.model,
-      messages: withContext(messages, opts),
-      stream,
-      // Ollama supports a JSON Schema object directly as `format` (newer builds) or 'json'.
-      format: opts?.jsonSchema ?? (opts?.json ? 'json' : undefined),
-      options: {
-        temperature: opts?.temperature ?? 0,
-        num_predict: opts?.maxTokens ?? 512
-      }
+  private languageModel(): ReturnType<OllamaProvider> {
+    if (!this.sdkProvider) {
+      this.sdkProvider = createOllama({ baseURL: `${this.baseUrl}/api` })
     }
+    return this.sdkProvider(this.resolvedModel ?? this.model)
+  }
+
+  private toModelMessages(messages: ChatMessage[]): ModelMessage[] {
+    return messages.map((m) => ({ role: m.role, content: m.content }))
+  }
+
+  /**
+   * Map our json/jsonSchema hint onto Ollama's native `format`: a JSON Schema object directly (newer
+   * builds) or the 'json' string. Passed through providerOptions.ollama.format.
+   */
+  private formatOption(
+    opts?: ChatOptions
+  ): { providerOptions: { ollama: { format: JSONValue } } } | Record<string, never> {
+    const format: JSONValue | undefined = opts?.jsonSchema
+      ? (opts.jsonSchema as JSONValue)
+      : opts?.json
+        ? 'json'
+        : undefined
+    if (format === undefined) return {}
+    return { providerOptions: { ollama: { format } } }
   }
 }

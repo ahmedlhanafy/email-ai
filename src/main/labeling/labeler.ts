@@ -122,7 +122,7 @@ export class Labeler {
             }
           ],
           // deterministic single-label classification; tiny JSON output
-          { json: true, temperature: 0, maxTokens: 64 }
+          { json: true, temperature: 0, maxTokens: 64, feature: 'labeling' }
         )
         const parsed = rawLabelSchema.safeParse(JSON.parse(out))
         const def = parsed.success ? byName.get(parsed.data.label) : undefined
@@ -133,8 +133,11 @@ export class Labeler {
           `LLM label failed validation; using heuristic. raw=${out}`
         )
       } catch (e) {
-        if (e instanceof NoChatBackendError) this.useLLM = false
-        else this.log.warn('LLM label error; using heuristic', e)
+        // Don't permanently disable LLM labeling on a transient backend outage: the labeling route may
+        // be briefly unreachable at boot (Ollama not up yet) or get fixed later in Settings. Fall back
+        // to the heuristic for THIS message and re-attempt on the next — AIService caches its
+        // availability probe so retrying stays cheap.
+        if (!(e instanceof NoChatBackendError)) this.log.warn('LLM label error; using heuristic', e)
       }
     }
 

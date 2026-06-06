@@ -1,19 +1,50 @@
-import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions, type ChatProvider } from './types'
+import {
+  requestSignal,
+  type ChatBackend,
+  type ChatChunk,
+  type ChatMessage,
+  type ChatOptions,
+  type ChatProvider,
+  type ChatTool,
+  type ToolChatMessage,
+  type ToolStreamChunk
+} from './types'
 import type { Logger } from '../core/logger'
+import { createAnthropic, type AnthropicProvider } from '@ai-sdk/anthropic'
+import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai'
+import {
+  jsonSchema,
+  stepCountIs,
+  streamText,
+  tool,
+  type JSONValue,
+  type LanguageModel,
+  type ModelMessage,
+  type ProviderMetadata,
+  type ToolSet
+} from 'ai'
 
 /**
- * Cloud chat backend for Anthropic (Messages API) and OpenAI (Chat Completions), via direct HTTPS
- * fetch — no SDK deps. CHAT-ONLY by privacy decision: embeddings never leave the device, so this
+ * Cloud chat backend for Anthropic and OpenAI, via the Vercel AI SDK (`ai` + `@ai-sdk/anthropic` /
+ * `@ai-sdk/openai`). CHAT-ONLY by privacy decision: embeddings never leave the device, so this
  * backend has no embed() and OnDeviceAI keeps owning embeddings.
  *
  * Anthropic: a single cacheable system block carries ChatOptions.cacheableContext with
- * cache_control: ephemeral (prompt caching), plus a behavioral system instruction. OpenAI: streams
- * with stream:true and folds the context into a system message.
+ * cacheControl: ephemeral (prompt caching), placed FIRST + stable so the cache prefix is reused;
+ * the per-call behavioral instruction + jsonInstruction come AFTER and are NOT cached. OpenAI: the
+ * context is folded into a system message and the reasoning-model tuning (max output tokens /
+ * reasoning effort / no temperature) is mapped onto providerOptions.openai.
  *
- * JSON/jsonSchema is honored by INSTRUCTING the model (Anthropic has no response_format; OpenAI uses
- * json_object). Consumers still zod-validate and salvage on drift, exactly like the Ollama path.
+ * JSON/jsonSchema is honored by INSTRUCTING the model (no provider response_format here; consumers
+ * still zod-validate and salvage on drift, exactly like the Ollama path).
+ *
+ * available() still uses raw fetch reachability probes (GET /v1/models) — they spend no tokens and
+ * the 401/403 detection must stay so AIService can fall back.
  */
 export class CloudProvider implements ChatBackend {
+  /** Lazily-built AI SDK provider factory (createAnthropic/createOpenAI), bound to this.apiKey. */
+  private sdkProvider: AnthropicProvider | OpenAIProvider | null = null
+
   constructor(
     private provider: 'anthropic' | 'openai',
     /** Resolved lazily from SecretStore by AIService; passed in already-decrypted, never re-exposed. */
@@ -62,156 +93,276 @@ export class CloudProvider implements ChatBackend {
     return out
   }
 
-  chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
-    return this.provider === 'anthropic'
-      ? this.anthropicStream(messages, opts)
-      : this.openaiStream(messages, opts)
-  }
+  async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
+    const modelId = opts?.modelOverride ?? this.model
+    const model = this.languageModel(modelId)
 
-  // ---- Anthropic Messages API (SSE + prompt caching) ----
-
-  private async *anthropicStream(
-    messages: ChatMessage[],
-    opts?: ChatOptions
-  ): AsyncIterable<ChatChunk> {
-    // Anthropic takes system separately and only user/assistant turns in `messages`.
-    const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content)
-    const turns = messages
-      .filter((m) => m.role !== 'system')
-      .map((m) => ({ role: m.role as 'user' | 'assistant', content: m.content }))
-
-    const instruction = [systemParts.join('\n\n'), this.jsonInstruction(opts)]
-      .filter(Boolean)
-      .join('\n\n')
-
-    // System is an array of blocks so the large retrieved-context block can be marked cacheable.
-    // ORDER MATTERS: the cacheable context block must come FIRST and be stable across calls — the
-    // cache prefix is matched from the start of the system array. The instruction varies per call,
-    // so it goes second with NO cache_control (putting it first would invalidate the cache prefix
-    // every time and guarantee 0% cache reuse).
-    const system: Array<Record<string, unknown>> = []
-    if (opts?.cacheableContext) {
-      system.push({
-        type: 'text',
-        text: opts.cacheableContext,
-        cache_control: { type: 'ephemeral' }
-      })
-    }
-    if (instruction) system.push({ type: 'text', text: instruction })
-
-    const res = await fetch('https://api.anthropic.com/v1/messages', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        'x-api-key': this.apiKey,
-        'anthropic-version': '2024-06-01'
-      },
-      body: JSON.stringify({
-        model: opts?.modelOverride ?? this.model,
-        max_tokens: opts?.maxTokens ?? 1024,
-        temperature: opts?.temperature ?? 0,
-        stream: true,
-        ...(system.length > 0 ? { system } : {}),
-        messages: turns.length > 0 ? turns : [{ role: 'user', content: '' }]
-      }),
-      signal: requestSignal(opts)
+    const result = streamText({
+      model,
+      messages: this.buildPlainMessages(messages, opts),
+      abortSignal: requestSignal(opts),
+      ...this.tuning(modelId, opts, false)
     })
-    if (!res.ok || !res.body) {
-      const detail = res.body ? await res.text().catch(() => '') : ''
-      throw new Error(`Anthropic chat failed: ${res.status} ${res.statusText} ${detail}`.trim())
+
+    for await (const delta of result.textStream) {
+      if (delta) yield { delta, done: false }
     }
 
-    for await (const data of sseEvents(res.body)) {
-      let evt: AnthropicEvent
-      try {
-        evt = JSON.parse(data) as AnthropicEvent
-      } catch {
-        continue
-      }
-      if (evt.type === 'message_start' && evt.message?.usage) {
-        // Surface prompt-cache effectiveness: a non-zero cache_read means the cacheable context
-        // block (placed first) was reused; cache_creation is the one-time cost of writing it.
-        const u = evt.message.usage
-        this.log.debug(
-          `anthropic usage: cache_read=${u.cache_read_input_tokens ?? 0} ` +
-            `cache_creation=${u.cache_creation_input_tokens ?? 0} input=${u.input_tokens ?? 0}`
-        )
-      } else if (
-        evt.type === 'content_block_delta' &&
-        evt.delta?.type === 'text_delta' &&
-        evt.delta.text
-      ) {
-        yield { delta: evt.delta.text, done: false }
-      } else if (evt.type === 'message_stop') {
-        yield { delta: '', done: true }
-        return
-      } else if (evt.type === 'error') {
-        throw new Error(`Anthropic stream error: ${evt.error?.message ?? 'unknown'}`)
-      }
-    }
+    // Surface Anthropic prompt-cache effectiveness once the stream completes: a non-zero cache_read
+    // means the cacheable context block (placed first) was reused; cache_creation is the one-time
+    // cost of writing it. Mirrors the debug log the old raw-fetch path emitted on message_start.
+    if (this.provider === 'anthropic') await this.logAnthropicUsage(result.providerMetadata)
+
     yield { delta: '', done: true }
   }
 
-  // ---- OpenAI Chat Completions (SSE) ----
-
-  private async *openaiStream(
-    messages: ChatMessage[],
+  /**
+   * Native tool-use streaming for the agent loop. Translates ToolChatMessage[] (which may carry
+   * assistant tool_use turns + tool_result turns) into AI SDK ModelMessages, streams the response,
+   * and yields text deltas + fully-assembled tool calls, ending with a done chunk whose stopReason
+   * tells the caller whether to run tools and continue ('tool_use') or stop ('end').
+   *
+   * The agent loop EXECUTES the tools itself, so the tools here have NO execute() and the stream is
+   * capped to a single step — the model emits its tool calls and we stop, never auto-running them.
+   */
+  async *chatWithToolsStream(
+    messages: ToolChatMessage[],
+    tools: ChatTool[],
     opts?: ChatOptions
-  ): AsyncIterable<ChatChunk> {
-    const msgs: ChatMessage[] = []
+  ): AsyncIterable<ToolStreamChunk> {
+    const modelId = opts?.modelOverride ?? this.model
+    const model = this.languageModel(modelId)
+
+    const result = streamText({
+      model,
+      messages: this.buildToolMessages(messages, opts),
+      tools: this.buildTools(tools),
+      // Don't auto-run tools: no execute() is attached and a single step means streamText emits the
+      // tool calls and finishes (finishReason 'tool-calls') instead of looping. The agent runs them.
+      stopWhen: stepCountIs(1),
+      abortSignal: requestSignal(opts),
+      ...this.tuning(modelId, opts, true)
+    })
+
+    let sawToolCall = false
+    for await (const part of result.fullStream) {
+      if (part.type === 'text-delta') {
+        if (part.text) yield { type: 'text', delta: part.text }
+      } else if (part.type === 'tool-call') {
+        // part.input is already a parsed object (the SDK assembles the streamed JSON for us); the id
+        // field is toolCallId and the name field is toolName.
+        sawToolCall = true
+        yield {
+          type: 'tool_call',
+          call: {
+            id: part.toolCallId,
+            name: part.toolName,
+            input: (part.input ?? {}) as Record<string, unknown>
+          }
+        }
+      } else if (part.type === 'finish') {
+        // 'tool-calls' => the model wants the loop to run tools and continue; anything else is 'end'.
+        const stopReason =
+          part.finishReason === 'tool-calls' || sawToolCall ? 'tool_use' : 'end'
+        if (this.provider === 'anthropic') await this.logAnthropicUsage(result.providerMetadata)
+        yield { type: 'done', stopReason }
+        return
+      } else if (part.type === 'error') {
+        throw part.error instanceof Error ? part.error : new Error(String(part.error))
+      }
+    }
+    yield { type: 'done', stopReason: sawToolCall ? 'tool_use' : 'end' }
+  }
+
+  // ---- AI SDK provider + model resolution ----
+
+  private languageModel(modelId: string): LanguageModel {
+    if (!this.sdkProvider) {
+      this.sdkProvider =
+        this.provider === 'anthropic'
+          ? createAnthropic({ apiKey: this.apiKey })
+          : createOpenAI({ apiKey: this.apiKey })
+    }
+    return this.sdkProvider(modelId)
+  }
+
+  // ---- Message building ----
+
+  /**
+   * Plain chat messages -> AI SDK ModelMessages, with the cacheableContext + jsonInstruction folded
+   * in. Anthropic gets a system block array (cacheable context FIRST + ephemeral cacheControl, the
+   * per-call instruction SECOND with no cacheControl — the cache prefix is matched from the start, so
+   * the stable block must precede the volatile one). OpenAI folds the context into the system string.
+   */
+  private buildPlainMessages(messages: ChatMessage[], opts?: ChatOptions): ModelMessage[] {
+    const out: ModelMessage[] = []
     const instruction = this.jsonInstruction(opts)
+
+    if (this.provider === 'anthropic') {
+      const systemParts = messages.filter((m) => m.role === 'system').map((m) => m.content)
+      const behavioral = [systemParts.join('\n\n'), instruction].filter(Boolean).join('\n\n')
+
+      if (opts?.cacheableContext) {
+        // Cacheable context as its own system message, FIRST + stable, marked ephemeral.
+        out.push({
+          role: 'system',
+          content: opts.cacheableContext,
+          providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } }
+        })
+      }
+      // Per-call behavioral instruction SECOND, NOT cached (varies per call).
+      if (behavioral) out.push({ role: 'system', content: behavioral })
+
+      for (const m of messages) {
+        if (m.role !== 'system') out.push({ role: m.role, content: m.content })
+      }
+      return out
+    }
+
+    // OpenAI: fold the context into a single leading system message, like the old path did.
     if (opts?.cacheableContext || instruction) {
       const sysIdx = messages.findIndex((m) => m.role === 'system')
       const baseSys = sysIdx === -1 ? '' : messages[sysIdx].content
-      const sys = [baseSys, opts?.cacheableContext ? `Reference context:\n${opts.cacheableContext}` : '', instruction]
+      const sys = [
+        baseSys,
+        opts?.cacheableContext ? `Reference context:\n${opts.cacheableContext}` : '',
+        instruction
+      ]
         .filter(Boolean)
         .join('\n\n')
-      msgs.push({ role: 'system', content: sys })
-      for (const m of messages) if (m.role !== 'system') msgs.push(m)
+      out.push({ role: 'system', content: sys })
+      for (const m of messages) if (m.role !== 'system') out.push({ role: m.role, content: m.content })
     } else {
-      msgs.push(...messages)
+      for (const m of messages) out.push({ role: m.role, content: m.content })
+    }
+    return out
+  }
+
+  /**
+   * Tool-loop messages -> AI SDK ModelMessages. assistant turns carry text + tool-call parts; tool
+   * turns become tool messages of tool-result parts; system/user pass through. The cacheableContext
+   * is prepended as an ephemeral-cached system block (Anthropic), same approach as buildPlainMessages.
+   */
+  private buildToolMessages(messages: ToolChatMessage[], opts?: ChatOptions): ModelMessage[] {
+    const out: ModelMessage[] = []
+
+    if (this.provider === 'anthropic' && opts?.cacheableContext) {
+      out.push({
+        role: 'system',
+        content: opts.cacheableContext,
+        providerOptions: { anthropic: { cacheControl: { type: 'ephemeral' } } }
+      })
+    } else if (this.provider === 'openai' && opts?.cacheableContext) {
+      out.push({ role: 'system', content: `Reference context:\n${opts.cacheableContext}` })
     }
 
-    const res = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${this.apiKey}`
-      },
-      body: JSON.stringify({
-        model: opts?.modelOverride ?? this.model,
-        temperature: opts?.temperature ?? 0,
-        max_tokens: opts?.maxTokens ?? 1024,
-        stream: true,
-        ...(opts?.json || opts?.jsonSchema ? { response_format: { type: 'json_object' } } : {}),
-        messages: msgs
-      }),
-      signal: requestSignal(opts)
-    })
-    if (!res.ok || !res.body) {
-      const detail = res.body ? await res.text().catch(() => '') : ''
-      throw new Error(`OpenAI chat failed: ${res.status} ${res.statusText} ${detail}`.trim())
+    for (const m of messages) {
+      if (m.role === 'system') {
+        out.push({ role: 'system', content: m.content })
+      } else if (m.role === 'user') {
+        out.push({ role: 'user', content: m.content })
+      } else if (m.role === 'assistant') {
+        const content: Array<
+          | { type: 'text'; text: string }
+          | { type: 'tool-call'; toolCallId: string; toolName: string; input: unknown }
+        > = []
+        if (m.content) content.push({ type: 'text', text: m.content })
+        for (const tc of m.toolCalls ?? []) {
+          content.push({ type: 'tool-call', toolCallId: tc.id, toolName: tc.name, input: tc.input })
+        }
+        out.push({ role: 'assistant', content })
+      } else if (m.role === 'tool') {
+        out.push({
+          role: 'tool',
+          content: m.results.map((r) => ({
+            type: 'tool-result' as const,
+            toolCallId: r.toolCallId,
+            toolName: '',
+            output: r.isError
+              ? { type: 'error-text' as const, value: r.content }
+              : { type: 'text' as const, value: r.content }
+          }))
+        })
+      }
     }
+    return out
+  }
 
-    for await (const data of sseEvents(res.body)) {
-      if (data === '[DONE]') {
-        yield { delta: '', done: true }
-        return
+  /** ChatTool[] -> AI SDK ToolSet. inputSchema is the raw JSON Schema; no execute() (agent runs them). */
+  private buildTools(tools: ChatTool[]): ToolSet {
+    const set: ToolSet = {}
+    for (const t of tools) {
+      set[t.name] = tool({
+        description: t.description,
+        inputSchema: jsonSchema(t.inputSchema as Parameters<typeof jsonSchema>[0])
+      })
+    }
+    return set
+  }
+
+  // ---- Tuning ----
+
+  /**
+   * Map our ChatOptions onto streamText's token/temperature/reasoning options + providerOptions.
+   *
+   * OpenAI GPT-5 / o-series are reasoning models: `maxOutputTokens` is shared by the (invisible)
+   * reasoning tokens AND the visible output, so a small budget gets eaten by reasoning and the answer
+   * is truncated (e.g. our JSON brief never closes -> parse fails). Give a generous floor so the
+   * output isn't starved. These models also reject a custom temperature, so it's OMITTED. A low
+   * reasoning_effort lowers latency/cost for plain calls, but OpenAI rejects it ALONGSIDE function
+   * tools on gpt-5 in /v1/chat/completions, so it's only set when there are no tools.
+   *
+   * Other models: standard maxOutputTokens + temperature.
+   */
+  private tuning(
+    model: string,
+    opts: ChatOptions | undefined,
+    withTools: boolean
+  ): {
+    maxOutputTokens: number
+    temperature?: number
+    providerOptions?: Record<string, Record<string, JSONValue>>
+  } {
+    if (this.provider === 'openai') {
+      const reasoning = /^(o\d|gpt-5)/i.test(model)
+      if (reasoning) {
+        return {
+          maxOutputTokens: Math.max(opts?.maxTokens ?? 1024, 8192),
+          // OMIT temperature for reasoning models.
+          ...(withTools
+            ? {}
+            : { providerOptions: { openai: { reasoningEffort: 'low' } } })
+        }
       }
-      let evt: OpenAIChunk
-      try {
-        evt = JSON.parse(data) as OpenAIChunk
-      } catch {
-        continue
-      }
-      const delta = evt.choices?.[0]?.delta?.content ?? ''
-      if (delta) yield { delta, done: false }
-      if (evt.choices?.[0]?.finish_reason) {
-        yield { delta: '', done: true }
-        return
+      return {
+        maxOutputTokens: opts?.maxTokens ?? 1024,
+        temperature: opts?.temperature ?? 0
       }
     }
-    yield { delta: '', done: true }
+    // Anthropic.
+    return {
+      maxOutputTokens: opts?.maxTokens ?? 1024,
+      temperature: opts?.temperature ?? 0
+    }
+  }
+
+  /** Log Anthropic cache effectiveness from the result's providerMetadata once the stream finishes. */
+  private async logAnthropicUsage(
+    metadataPromise: PromiseLike<ProviderMetadata | undefined> | undefined
+  ): Promise<void> {
+    try {
+      const metadata = metadataPromise ? await metadataPromise : undefined
+      const anth = metadata?.anthropic as
+        | { cacheReadInputTokens?: number; cacheCreationInputTokens?: number }
+        | undefined
+      if (!anth) return
+      this.log.debug(
+        `anthropic usage: cache_read=${anth.cacheReadInputTokens ?? 0} ` +
+          `cache_creation=${anth.cacheCreationInputTokens ?? 0}`
+      )
+    } catch {
+      // never let usage logging break a completed stream
+    }
   }
 
   /** Cloud providers have no native JSON-schema enforcement here; instruct the model instead. */
@@ -227,44 +378,4 @@ export class CloudProvider implements ChatBackend {
     }
     return ''
   }
-}
-
-// ---- SSE line framing shared by both providers ----
-
-/**
- * Parse a fetch ReadableStream of Server-Sent Events into the raw `data:` payloads. Yields each
- * data string (the JSON between `data: ` and the blank-line event boundary).
- */
-async function* sseEvents(body: ReadableStream<Uint8Array>): AsyncIterable<string> {
-  const reader = body.getReader()
-  const decoder = new TextDecoder()
-  let buf = ''
-  for (;;) {
-    const { value, done } = await reader.read()
-    if (done) break
-    buf += decoder.decode(value, { stream: true })
-    let nl: number
-    while ((nl = buf.indexOf('\n')) !== -1) {
-      const line = buf.slice(0, nl).replace(/\r$/, '')
-      buf = buf.slice(nl + 1)
-      if (line.startsWith('data:')) yield line.slice(5).trim()
-    }
-  }
-}
-
-interface AnthropicEvent {
-  type: string
-  delta?: { type?: string; text?: string }
-  error?: { message?: string }
-  message?: {
-    usage?: {
-      input_tokens?: number
-      cache_read_input_tokens?: number
-      cache_creation_input_tokens?: number
-    }
-  }
-}
-
-interface OpenAIChunk {
-  choices?: Array<{ delta?: { content?: string }; finish_reason?: string | null }>
 }

@@ -56,6 +56,7 @@ export class SmartReplyService {
         temperature: 0.3,
         maxTokens: 600,
         cacheableContext: context,
+        feature: 'reply',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {

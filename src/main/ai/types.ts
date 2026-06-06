@@ -18,6 +18,54 @@ export interface ChatChunk {
   done: boolean
 }
 
+/** A tool the model may call during a chatWithToolsStream run (native provider tool-use). */
+export interface ChatTool {
+  name: string
+  description: string
+  inputSchema: Record<string, unknown>
+}
+
+/** A single native tool call emitted by the model: provider id + name + parsed JSON input. */
+export interface ToolCall {
+  id: string
+  name: string
+  input: Record<string, unknown>
+}
+
+/** The result of executing a ToolCall, fed back into the next turn of the tool loop. */
+export interface ToolResultMsg {
+  toolCallId: string
+  content: string
+  isError?: boolean
+}
+
+/**
+ * Messages for the tool loop. Supports assistant turns that carry native tool_use calls and tool
+ * turns that carry the results of executing them (mapped to provider-specific shapes by the backend).
+ */
+export type ToolChatMessage =
+  | { role: 'system'; content: string }
+  | { role: 'user'; content: string }
+  | { role: 'assistant'; content: string; toolCalls?: ToolCall[] }
+  | { role: 'tool'; results: ToolResultMsg[] }
+
+/**
+ * One chunk of a native tool-use stream: incremental assistant text, a fully-assembled tool call, or
+ * the terminal marker carrying the stop reason ('tool_use' means the agent loop should run the tools
+ * and continue; 'end' means the assistant finished its turn).
+ */
+export type ToolStreamChunk =
+  | { type: 'text'; delta: string }
+  | { type: 'tool_call'; call: ToolCall }
+  | { type: 'done'; stopReason: 'end' | 'tool_use' }
+
+export class NoToolSupportError extends Error {
+  constructor() {
+    super('Active chat backend does not support tool use (cloud key required).')
+    this.name = 'NoToolSupportError'
+  }
+}
+
 export interface ChatOptions {
   /** hint the model to emit JSON (consumers MUST still validate — local models drift) */
   json?: boolean
@@ -47,6 +95,8 @@ export interface ChatOptions {
    * ask/draftReply handlers to stop wasting tokens once the renderer abandons a run.
    */
   signal?: AbortSignal
+  /** Route this call to a specific feature's configured backend (config.aiRouting[feature]). Unset → the legacy global provider. */
+  feature?: import('@shared/domain/ai').AiFeature
 }
 
 /**
@@ -65,6 +115,18 @@ export interface AIService {
    * NoChatBackendError when no chat backend is reachable.
    */
   chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk>
+
+  /**
+   * Native tool-use streaming for an agent loop: yields assistant text deltas + fully-assembled tool
+   * calls, ending with a done chunk whose stopReason tells the caller whether to run the tools and
+   * continue ('tool_use') or stop ('end'). Throws NoToolSupportError when the active backend can't do
+   * native tool use (Ollama); throws NoChatBackendError when no chat backend is reachable.
+   */
+  chatWithToolsStream(
+    messages: ToolChatMessage[],
+    tools: ChatTool[],
+    opts?: ChatOptions
+  ): AsyncIterable<ToolStreamChunk>
 
   /** Cheap capability probe (cached). */
   capabilities(): AICapabilities
@@ -97,6 +159,16 @@ export interface ChatBackend {
   chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk>
   /** True iff the backend is reachable + configured right now (resolves model where applicable). */
   available(): Promise<boolean>
+  /**
+   * Native tool-use streaming. Present only on backends that support native provider tool-calling
+   * (the cloud providers); absent on Ollama. OnDeviceAI checks for it and throws NoToolSupportError
+   * when the resolved backend lacks it.
+   */
+  chatWithToolsStream?(
+    messages: ToolChatMessage[],
+    tools: ChatTool[],
+    opts?: ChatOptions
+  ): AsyncIterable<ToolStreamChunk>
 }
 
 /**
