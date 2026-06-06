@@ -22,6 +22,9 @@ import type { Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
 import type { SettingsView, SettingsPatch } from '../domain/settings'
+import type { BriefResult } from '../domain/brief'
+import type { AgentEvent } from '../domain/agent'
+import type { DecomposeResult } from '../domain/decompose'
 
 // Request/response channels (renderer -> main, awaited).
 export interface IpcRequestMap {
@@ -115,6 +118,10 @@ export interface IpcRequestMap {
    */
   'ask:queryStream': { req: { question: string; accountIds?: AccountId[] }; res: { runId: string } }
 
+  /** AI "decompose": break a thread into TL;DR / key points / asks / deadlines / a suggested reply.
+   *  aiAvailable:false when the 'ask' route has no reachable backend (UI shows a connect-a-model note). */
+  'email:decompose': { req: { threadId: ThreadId }; res: DecomposeResult }
+
   // ---- smart reply / smart compose (Phase 6) ----
   /**
    * Draft a suggested reply body for a thread. Returns a `runId` immediately; the suggested body then
@@ -137,6 +144,16 @@ export interface IpcRequestMap {
    * user dismisses a streaming answer/draft.
    */
   'ai:cancel': { req: { runId: string }; res: { ok: true } }
+
+  // ---- companion agent (agentic runs) ----
+  /** Start an agentic run. Returns { runId } immediately; the agent's work streams as 'agent:event'
+   *  { runId, event } and terminates with a single { type:'final' } (or 'error'/'unavailable'). */
+  'agent:run': { req: { goal: string; accountIds?: AccountId[]; threadId?: ThreadId | null }; res: { runId: string } }
+  /** Resolve a pending proposed action (propose+confirm). The renderer executes the action itself via
+   *  its existing triage/compose store actions, then calls this with the outcome so the agent resumes. */
+  'agent:approve': { req: { runId: string; actionId: string; approved: boolean; resultSummary?: string }; res: { ok: true } }
+  /** Abort an in-flight agent run (aborts the backend request + rejects any pending approval). */
+  'agent:cancel': { req: { runId: string }; res: { ok: true } }
 
   // ---- contacts (compose autocomplete) ----
   /**
@@ -175,6 +192,12 @@ export interface IpcRequestMap {
 
   // ---- catch-me-up (Phase 6) ----
   'catchup:get': { req: { accountIds?: AccountId[]; sinceHours?: number }; res: Digest }
+
+  // ---- briefing mode ----
+  /** Generate (or return a cached) AI-ranked "morning brief" of the inbox: a hero item, items
+   *  pending on the user, threads awaiting others, and FYIs. aiAvailable:false when no chat backend
+   *  is reachable (renderer shows an empty "connect AI" state — there is no extractive fallback). */
+  'brief:get': { req: { accountIds?: AccountId[] }; res: BriefResult }
 
   // ---- reminders + nudges (Phase 6) ----
   'reminders:list': { req: Record<string, never>; res: Reminder[] }
@@ -487,6 +510,8 @@ export interface IpcEventMap {
   'ai:chunk': { runId: string; delta: string }
   /** Terminal event for an 'ai:draftReply' run: `text` is the full accumulated reply body. */
   'ai:done': { runId: string; text: string }
+  /** One streamed agent event for the run identified by runId. Ignore stale runIds in the renderer. */
+  'agent:event': { runId: string; event: AgentEvent }
   'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>

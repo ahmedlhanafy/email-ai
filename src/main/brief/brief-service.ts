@@ -1,0 +1,464 @@
+import { z } from 'zod'
+import type { AccountId } from '@shared/domain/ids'
+import type { Brief, BriefItem, BriefResult, BriefSlot } from '@shared/domain/brief'
+import type { Message } from '@shared/domain/model'
+import type { Repositories } from '../storage/repositories'
+import type { AIService } from '../ai/types'
+import { NoChatBackendError } from '../ai/types'
+import type { Logger } from '../core/logger'
+
+/** AI categories that route a thread to the low-priority FYI bucket rather than "owes a reply". */
+const FYI_CATEGORIES = new Set(['Newsletter', 'Social', 'FYI', 'Receipt'])
+/** Known AI category names — used to pull the right thread label out of the (mixed-source) set. */
+const AI_CATEGORIES = new Set([
+  'Action needed',
+  'Awaiting reply',
+  'Meeting',
+  'Receipt',
+  'Newsletter',
+  'Social',
+  'FYI'
+])
+
+const HOUR_MS = 3600_000
+const DAY_MS = 24 * HOUR_MS
+
+/** How many top-scored candidates we hand the LLM (bounds the prompt). */
+const TOP_K = 18
+const SNIPPET_CAP = 200
+/** Re-use a freshly-generated brief for this long when the candidate set is unchanged. */
+const CACHE_TTL_MS = 5 * 60_000
+
+/** Cues in inbound body/snippet that signal a real deadline / urgency. */
+const DEADLINE_RE = /\b(by|before|due|deadline|EOD|end of day|tomorrow|today|asap|urgent|blocking|sign-?off|respond by)\b/i
+/** Subject/snippet escalators that bump the deterministic score. */
+const ESCALATION_RE = /(blocking|blocked|sign-?off|urgent|asap)/i
+
+/** One deterministic Stage-1 candidate: the real thread/message anchors plus extracted signals. */
+interface Candidate {
+  id: number
+  threadId: BriefItem['threadId']
+  messageId: BriefItem['messageId']
+  fromName: string
+  subject: string
+  snippet: string
+  slot: BriefSlot
+  aiCategory: string | null
+  tags: string[]
+  ageMs: number
+  unread: boolean
+  deadlinePhrase: string | null
+  waitingSince: number
+  score: number
+}
+
+const briefItemSchema = z.object({
+  id: z.number(),
+  title: z.string().optional(),
+  summary: z.string().optional(),
+  actionVerb: z.string().optional(),
+  reasons: z.array(z.string()).optional(),
+  deadline: z.string().nullable().optional()
+})
+
+const llmBriefSchema = z.object({
+  lede: z.string().min(1),
+  hero: z.number().nullable(),
+  heroTitle: z.string().optional(),
+  heroSummary: z.string().optional(),
+  heroDeadline: z.string().nullable().optional(),
+  heroActionVerb: z.string().optional(),
+  heroReasons: z.array(z.string()).optional(),
+  pending: z.array(briefItemSchema),
+  awaiting: z.array(briefItemSchema),
+  fyi: z.array(z.object({ id: z.number(), title: z.string().optional() }))
+})
+
+type LlmBrief = z.infer<typeof llmBriefSchema>
+
+/**
+ * "Briefing mode" — a calm, editorial "morning brief" over the inbox. A fully-offline Stage 1
+ * deterministically retrieves + scores candidate threads and slots them (awaiting / pending / fyi);
+ * Stage 2 makes ONE zod-validated LLM call to rank, write the lede, and annotate the kept candidates.
+ * Every returned item is grounded back to a real Stage-1 candidate (hallucinated ids are dropped), and
+ * the whole brief is suppressed (aiAvailable:false) when no chat backend is reachable or the LLM output
+ * is unusable — we never fabricate a brief.
+ */
+export class BriefService {
+  private lastBrief: { brief: Brief; generatedAt: number; signature: string } | null = null
+
+  constructor(
+    private repos: Repositories,
+    private ai: AIService,
+    private log: Logger
+  ) {}
+
+  async getBrief(opts: { accountIds?: AccountId[] }): Promise<BriefResult> {
+    const now = Date.now()
+
+    // ---- Stage 1: deterministic candidate generation + feature extraction (offline) ----
+    const candidates = this.buildCandidates(opts.accountIds, now)
+
+    // Empty inbox: a calm "all caught up" brief is correct UX and needs no LLM — short-circuit so the
+    // model can never fabricate an "overnight volume" lede over zero candidates.
+    if (candidates.length === 0) {
+      return { aiAvailable: true, brief: this.emptyBrief(this.computeEyebrow(now), now) }
+    }
+
+    const signature = candidates
+      .map((c) => `${c.threadId}:${c.waitingSince}:${c.unread ? 1 : 0}`)
+      .join('|')
+
+    if (
+      this.lastBrief &&
+      this.lastBrief.signature === signature &&
+      now - this.lastBrief.generatedAt < CACHE_TTL_MS
+    ) {
+      return { aiAvailable: true, brief: this.lastBrief.brief }
+    }
+
+    const eyebrow = this.computeEyebrow(now)
+
+    // ---- Stage 2: LLM rank + generate (required — no extractive fallback) ----
+    let llm: LlmBrief | null
+    try {
+      llm = await this.generate(candidates)
+    } catch (e) {
+      if (e instanceof NoChatBackendError) this.log.warn('no chat backend; suppressing brief')
+      else this.log.warn('brief generation error; suppressing brief', e)
+      return { aiAvailable: false }
+    }
+    if (!llm) return { aiAvailable: false }
+
+    const brief = this.assemble(llm, candidates, eyebrow, now)
+    this.lastBrief = { brief, generatedAt: now, signature }
+    return { aiAvailable: true, brief }
+  }
+
+  /** Stage 1: retrieve inbox threads, extract signals, slot, score, and keep the top K. */
+  private buildCandidates(accountIds: AccountId[] | undefined, now: number): Candidate[] {
+    const threads = this.repos.threads.list({ accountIds, folder: 'inbox', limit: 150 })
+    const selfSet = this.buildSelfSet()
+
+    const scored: Candidate[] = []
+    for (const t of threads) {
+      const msgs = this.repos.messages
+        .listByThread(t.id)
+        .slice()
+        .sort((a, b) => a.date - b.date)
+      if (msgs.length === 0) continue
+
+      const last = msgs[msgs.length - 1]
+      const isSelf = (m: Message): boolean => selfSet.has(m.from.email.toLowerCase())
+      const lastIsInbound = !isSelf(last)
+      const lastInbound = [...msgs].reverse().find((m) => !isSelf(m)) ?? null
+      const lastOutbound = [...msgs].reverse().find((m) => isSelf(m)) ?? null
+      const hasPriorInbound = msgs.slice(0, -1).some((m) => !isSelf(m))
+      const ageMs = now - last.date
+      const unread = t.unreadCount > 0
+
+      const aiCategory =
+        t.labels.find((l) => l.source !== 'manual' && AI_CATEGORIES.has(l.name))?.name ?? null
+
+      // Directly addressed: self appears in the last message's To (vs cc-only / bcc fan-out).
+      const directlyAddressed = last.to.some((a) => selfSet.has(a.email.toLowerCase()))
+
+      // Deadline cue from the most recent inbound message's text.
+      const inboundText = lastInbound?.bodyText || lastInbound?.snippet || ''
+      const deadlineMatch = inboundText.match(DEADLINE_RE)
+      const deadlineCue = !!deadlineMatch
+      const deadlinePhrase = deadlineMatch ? this.surroundingPhrase(inboundText, deadlineMatch) : null
+
+      // ---- slot ----
+      let slot: BriefSlot
+      if (!lastIsInbound && hasPriorInbound && ageMs > DAY_MS) {
+        slot = 'awaiting'
+      } else if (lastIsInbound && (!aiCategory || !FYI_CATEGORIES.has(aiCategory))) {
+        slot = 'pending'
+      } else if (aiCategory && FYI_CATEGORIES.has(aiCategory)) {
+        slot = 'fyi'
+      } else {
+        continue
+      }
+
+      // ---- score (deterministic, transparent) ----
+      const categoryBase =
+        aiCategory === 'Action needed'
+          ? 50
+          : aiCategory === 'Awaiting reply'
+            ? 20
+            : aiCategory === 'Meeting'
+              ? 15
+              : 0
+      const ageDays = ageMs / DAY_MS
+      const escalates = ESCALATION_RE.test(`${last.subject} ${t.snippet}`)
+      const score =
+        categoryBase +
+        (lastIsInbound ? 40 : 0) +
+        (unread ? 15 : 0) +
+        (deadlineCue ? 35 : 0) +
+        (directlyAddressed ? 20 : 0) +
+        Math.min(ageDays * 5, 30) +
+        (escalates ? 25 : 0)
+
+      // ---- waitingSince anchor ----
+      const waitingSince =
+        slot === 'pending'
+          ? (lastInbound?.date ?? last.date)
+          : slot === 'awaiting'
+            ? (lastOutbound?.date ?? last.date)
+            : last.date
+
+      // ---- human-readable reason tags ----
+      const tags: string[] = []
+      if (lastIsInbound) tags.push('Needs reply')
+      if (slot === 'awaiting') tags.push('Waiting on them')
+      if (deadlineCue) tags.push('Has a deadline')
+      if (directlyAddressed) tags.push('Addressed to you')
+      if (unread) tags.push('Unread')
+      if (escalates) tags.push('Flagged urgent')
+      if (aiCategory) tags.push(aiCategory)
+
+      const fromAddr = (lastIsInbound ? lastInbound?.from : last.from) ?? last.from
+      scored.push({
+        id: 0,
+        threadId: t.id,
+        messageId: last.id,
+        fromName: fromAddr.name || fromAddr.email,
+        subject: last.subject || t.subject,
+        snippet: (t.snippet || last.snippet || '').slice(0, SNIPPET_CAP),
+        slot,
+        aiCategory,
+        tags,
+        ageMs,
+        unread,
+        deadlinePhrase,
+        waitingSince,
+        score
+      })
+    }
+
+    scored.sort((a, b) => b.score - a.score)
+    const kept = scored.slice(0, TOP_K)
+    kept.forEach((c, i) => (c.id = i))
+    return kept
+  }
+
+  /** Lowercased set of every address that counts as "me" across all accounts (email + aliases). */
+  private buildSelfSet(): Set<string> {
+    const set = new Set<string>()
+    for (const a of this.repos.accounts.list()) {
+      const add = (s: string): void => {
+        const v = s.toLowerCase().trim()
+        if (v) set.add(v)
+      }
+      add(a.email)
+      for (const alias of a.aliases) add(alias)
+    }
+    return set
+  }
+
+  /** A short window of text around a regex match, for a readable deadline phrase. */
+  private surroundingPhrase(text: string, match: RegExpMatchArray): string {
+    const idx = match.index ?? 0
+    const start = Math.max(0, idx - 20)
+    const end = Math.min(text.length, idx + match[0].length + 30)
+    return text
+      .slice(start, end)
+      .replace(/\s+/g, ' ')
+      .trim()
+  }
+
+  /** A deterministic "all caught up" brief for an empty candidate set (no LLM, no fabrication). */
+  private emptyBrief(eyebrow: string, now: number): Brief {
+    return {
+      generatedAt: now,
+      eyebrow,
+      lede: 'Your inbox is clear — nothing is waiting on you right now.',
+      hero: null,
+      pending: [],
+      awaiting: [],
+      fyi: [],
+      counts: { total: 0, pending: 0, awaiting: 0, fyi: 0 }
+    }
+  }
+
+  /** Time-of-day eyebrow from the current local time, e.g. 'Friday Morning'. */
+  private computeEyebrow(now: number): string {
+    const d = new Date(now)
+    const weekday = d.toLocaleDateString(undefined, { weekday: 'long' })
+    const hour = d.getHours()
+    const part = hour < 12 ? 'Morning' : hour < 18 ? 'Afternoon' : 'Evening'
+    return `${weekday} ${part}`
+  }
+
+  /**
+   * Stage 2: one JSON-mode LLM call that ranks the kept candidates, writes the editorial lede, and
+   * annotates each item. Returns the zod-validated payload, or null when JSON.parse / validation fails.
+   * Throws NoChatBackendError up to the caller (so it can suppress the brief).
+   */
+  private async generate(candidates: Candidate[]): Promise<LlmBrief | null> {
+    const context = candidates.map((c) => ({
+      id: c.id,
+      from: c.fromName,
+      subject: c.subject,
+      snippet: c.snippet.slice(0, SNIPPET_CAP),
+      slot: c.slot,
+      category: c.aiCategory,
+      tags: c.tags,
+      ageHours: Math.round(c.ageMs / HOUR_MS),
+      deadline: c.deadlinePhrase ?? null,
+      unread: c.unread
+    }))
+
+    // True, deterministic counts so the editorial lede can't invent volume/figures (the one part of
+    // the brief with no per-item candidate to ground against).
+    const counts = {
+      pending: candidates.filter((c) => c.slot === 'pending').length,
+      awaiting: candidates.filter((c) => c.slot === 'awaiting').length,
+      fyi: candidates.filter((c) => c.slot === 'fyi').length
+    }
+
+    const out = await this.ai.chat(
+      [
+        {
+          role: 'system',
+          content:
+            'You write a concise, calm, concrete "morning brief" over the user\'s inbox. You are given ' +
+            'a list of inbox candidates, each with a numeric id and signals (sender, subject, snippet, ' +
+            'slot, category, tags, ageHours, deadline, unread).\n\n' +
+            'Respond ONLY with JSON, no markdown, no preamble, exactly this shape:\n' +
+            '{"lede":"<2-3 sentence editorial lede>","hero":<id|null>,"heroTitle":"...","heroSummary":"...",' +
+            '"heroDeadline":"...|null","heroActionVerb":"...","heroReasons":["..."],' +
+            '"pending":[{"id":<id>,"title":"...","summary":"...","actionVerb":"...","reasons":["..."],"deadline":"...|null"}],' +
+            '"awaiting":[{"id":<id>,"title":"...","summary":"...","reasons":["..."]}],' +
+            '"fyi":[{"id":<id>,"title":"..."}]}\n\n' +
+            'RULES:\n' +
+            '- ONLY use ids from the provided candidates. NEVER invent ids, people, topics, or facts.\n' +
+            '- Use each id AT MOST ONCE across hero/pending/awaiting/fyi.\n' +
+            "- Put each item where its candidate's slot says. The hero may be PROMOTED from a 'pending' candidate; set hero to null when nothing is urgent.\n" +
+            '- The lede opens with the volume, then names who is waiting on the user / what is urgent — editorial and specific, e.g. "Ten messages overnight. Two people are waiting on you, including Priya\'s roadmap sign-off due Thursday. Nothing else is on fire."\n' +
+            '- Titles are short and action-oriented. Summaries are one concrete line. Never use bare counts like "multiple items".\n' +
+            '- The ONLY numbers you may state in the lede are the true counts given below. Do not invent or estimate any other figure (no "overnight", no made-up totals).'
+        },
+        {
+          role: 'user',
+          content:
+            `True counts (use ONLY these in the lede): ${counts.pending} pending on you, ` +
+            `${counts.awaiting} awaiting others, ${counts.fyi} FYI, ${context.length} total candidates.\n\n` +
+            `Inbox candidates (${context.length}):\n\n${JSON.stringify(context)}`
+        }
+      ],
+      { json: true, temperature: 0, maxTokens: 700, feature: 'brief' }
+    )
+
+    let raw: unknown
+    try {
+      raw = JSON.parse(out)
+    } catch {
+      this.log.warn(`brief LLM returned non-JSON; suppressing brief. raw=${out}`)
+      return null
+    }
+    const parsed = llmBriefSchema.safeParse(raw)
+    if (!parsed.success) {
+      this.log.warn(
+        `brief LLM failed validation; suppressing brief. error=${parsed.error.message} raw=${out}`
+      )
+      return null
+    }
+    return parsed.data
+  }
+
+  /**
+   * Ground the LLM payload back to Stage-1 candidates: drop any id that isn't a real candidate, dedupe
+   * across slots (highest priority wins: hero > pending > awaiting > fyi), and merge the LLM's prose
+   * with the deterministic anchors (threadId/messageId/fromName/waitingSince/score/slot). Missing prose
+   * falls back to the subject + a slot-appropriate action verb.
+   */
+  private assemble(llm: LlmBrief, candidates: Candidate[], eyebrow: string, now: number): Brief {
+    const byId = new Map<number, Candidate>(candidates.map((c) => [c.id, c]))
+    const used = new Set<number>()
+
+    const verbFor = (slot: BriefSlot): string => (slot === 'pending' ? 'Reply' : 'Open')
+
+    const build = (
+      id: number,
+      slot: BriefSlot,
+      llmItem?: z.infer<typeof briefItemSchema> & {
+        title?: string
+        summary?: string
+        deadline?: string | null
+        actionVerb?: string
+        reasons?: string[]
+      }
+    ): BriefItem | null => {
+      const c = byId.get(id)
+      if (!c) return null // anti-hallucination: id not in candidate map
+      if (used.has(id)) return null // dedupe across slots
+      // Re-ground direction: Stage-1's deterministic slot is authoritative for non-hero items, so the
+      // model can't flip an 'awaiting' (you're waiting on them) into 'pending' (you owe a reply) — that
+      // inversion would render an awaiting thread under "Also pending on you" with a "Reply" verb. Hero
+      // is exempt (it's an intentional promotion of a pending/action candidate).
+      if (slot !== 'hero' && c.slot !== slot) return null
+      used.add(id)
+      return {
+        threadId: c.threadId,
+        messageId: c.messageId,
+        title: llmItem?.title?.trim() || c.subject,
+        summary: llmItem?.summary?.trim() ?? '',
+        fromName: c.fromName,
+        slot,
+        reasonTags: llmItem?.reasons && llmItem.reasons.length > 0 ? llmItem.reasons : c.tags,
+        deadline: llmItem?.deadline ?? c.deadlinePhrase,
+        actionVerb: llmItem?.actionVerb?.trim() || verbFor(slot),
+        waitingSince: c.waitingSince,
+        score: c.score
+      }
+    }
+
+    // Hero first so it claims its id before the pending/awaiting/fyi passes.
+    let hero: BriefItem | null = null
+    if (llm.hero != null) {
+      hero = build(llm.hero, 'hero', {
+        id: llm.hero,
+        title: llm.heroTitle,
+        summary: llm.heroSummary,
+        deadline: llm.heroDeadline ?? null,
+        actionVerb: llm.heroActionVerb,
+        reasons: llm.heroReasons
+      })
+    }
+
+    const pending: BriefItem[] = []
+    for (const it of llm.pending) {
+      const item = build(it.id, 'pending', it)
+      if (item) pending.push(item)
+    }
+    const awaiting: BriefItem[] = []
+    for (const it of llm.awaiting) {
+      const item = build(it.id, 'awaiting', it)
+      if (item) awaiting.push(item)
+    }
+    const fyi: BriefItem[] = []
+    for (const it of llm.fyi) {
+      const item = build(it.id, 'fyi', it)
+      if (item) fyi.push(item)
+    }
+
+    return {
+      generatedAt: now,
+      eyebrow,
+      lede: llm.lede,
+      hero,
+      pending,
+      awaiting,
+      fyi,
+      counts: {
+        total: (hero ? 1 : 0) + pending.length + awaiting.length + fyi.length,
+        pending: pending.length,
+        awaiting: awaiting.length,
+        fyi: fyi.length
+      }
+    }
+  }
+}

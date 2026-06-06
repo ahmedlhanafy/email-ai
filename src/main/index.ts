@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'path'
 import { resolvePaths } from './core/paths'
 import { loadDotEnv } from './core/load-env'
-import { ConfigStore } from './core/config'
+import { ConfigStore, effectiveSyncSince } from './core/config'
 import { createLogger } from './core/logger'
 import { IpcRegistry } from './ipc/registry'
 import { EventBus } from './core/event-bus'
@@ -23,6 +23,9 @@ import { QueryService } from './nlquery/query-service'
 import { SmartReplyService } from './replies/smart-reply-service'
 import { ComposeAssistService } from './replies/compose-assist-service'
 import { CatchMeUpService } from './catchup/catchup-service'
+import { BriefService } from './brief/brief-service'
+import { DecomposeService } from './decompose/decompose-service'
+import { AgentService } from './agent/agent-service'
 import { HeartbeatService } from './heartbeat/heartbeat-service'
 import { NewMailNotifier } from './heartbeat/new-mail-notifier'
 import { Notifier } from './heartbeat/notifier'
@@ -53,7 +56,12 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   const mode = core.config.get().providerMode
   const providers = new ProviderRegistry(
     repos,
-    { secrets: core.secrets, logger: core.logger.child('provider'), tickMs: 0 },
+    {
+      secrets: core.secrets,
+      logger: core.logger.child('provider'),
+      tickMs: 0,
+      syncSinceMs: () => effectiveSyncSince(core.config.get().syncSince)
+    },
     mode
   )
   providers.ensureAccountRows()
@@ -94,6 +102,9 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   const smartReply = new SmartReplyService(repos, ai, core.logger.child('reply'))
   const composeAssist = new ComposeAssistService(ai, core.logger.child('compose-assist'))
   const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
+  const brief = new BriefService(repos, ai, core.logger.child('brief'))
+  const decompose = new DecomposeService(repos, ai, core.logger.child('decompose'))
+  const agent = new AgentService(repos, ai, search, smartReply, brief, core.logger.child('agent'))
   const heartbeat = new HeartbeatService(
     repos,
     ai,
@@ -133,6 +144,9 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     smartReply,
     composeAssist,
     catchUp,
+    brief,
+    decompose,
+    agent,
     heartbeat,
     snooze,
     devStatus

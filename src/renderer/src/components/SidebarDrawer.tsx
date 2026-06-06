@@ -52,8 +52,10 @@ export function SidebarDrawer(): JSX.Element {
   const snoozedView = useStore((s) => s.snoozedView)
   const activeLabel = useStore((s) => s.activeLabel)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
+  const sidebarPinned = useStore((s) => s.sidebarPinned)
   const nudges = useStore((s) => s.nudges)
   const setSidebar = useStore((s) => s.setSidebar)
+  const setSidebarPinned = useStore((s) => s.setSidebarPinned)
   const setFolder = useStore((s) => s.setFolder)
   const showSnoozed = useStore((s) => s.showSnoozed)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
@@ -88,25 +90,55 @@ export function SidebarDrawer(): JSX.Element {
   const countFor = (name: string): number =>
     threads.filter((t) => t.labels.some((l) => l.name === name)).length
 
+  // When the sidebar is pinned (permanently docked) it shouldn't collapse after navigating.
+  const closeAfterNav = (): void => {
+    if (!sidebarPinned) setSidebar(false)
+  }
+
   const pickFolder = (f: WellKnownFolder): void => {
     void setFolder(f)
-    setSidebar(false)
+    closeAfterNav()
   }
 
   const pickLabel = (name: string): void => {
     setActiveLabel(name)
-    setSidebar(false)
+    closeAfterNav()
   }
 
   return (
     <>
-      <div className={'scrim' + (sidebarOpen ? ' show' : '')} onClick={() => setSidebar(false)}></div>
-      <aside className={'sidebar' + (sidebarOpen ? ' open' : '')}>
+      <div
+        className={'scrim' + (sidebarOpen && !sidebarPinned ? ' show' : '')}
+        onClick={() => setSidebar(false)}
+      ></div>
+      <aside className={'sidebar' + (sidebarOpen || sidebarPinned ? ' open' : '') + (sidebarPinned ? ' pinned' : '')}>
         <div className="sb-acct">
           <div className="now">
             <div className="nm">{accountName}</div>
             <div className="em">{account?.email ?? ''}</div>
           </div>
+          <button
+            type="button"
+            className={'btn-reset sb-pin' + (sidebarPinned ? ' on' : '')}
+            aria-pressed={sidebarPinned}
+            title={sidebarPinned ? 'Unpin sidebar' : 'Keep sidebar open'}
+            aria-label={sidebarPinned ? 'Unpin sidebar' : 'Keep sidebar open'}
+            onClick={() => setSidebarPinned(!sidebarPinned)}
+          >
+            <svg
+              width="15"
+              height="15"
+              viewBox="0 0 24 24"
+              fill={sidebarPinned ? 'currentColor' : 'none'}
+              stroke="currentColor"
+              strokeWidth="1.6"
+              strokeLinecap="round"
+              strokeLinejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M9 4h6M10 4l-.6 7-3 2v1h11.2v-1l-3-2L11 4M12 16v4" />
+            </svg>
+          </button>
         </div>
 
         <nav className="sb-nav">
@@ -129,7 +161,7 @@ export function SidebarDrawer(): JSX.Element {
               aria-pressed={snoozedView}
               onClick={() => {
                 void showSnoozed()
-                setSidebar(false)
+                closeAfterNav()
               }}
             >
               <span>Snoozed</span>

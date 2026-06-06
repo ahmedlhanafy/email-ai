@@ -6,6 +6,7 @@ import { registerComposeHandlers } from './handlers/compose'
 import { registerAccountsHandlers } from './handlers/accounts'
 import { registerSyncHandlers } from './handlers/sync'
 import { registerAiHandlers } from './handlers/ai'
+import { registerAgentHandlers } from './handlers/agent'
 import { registerSearchHandlers } from './handlers/search'
 import { registerFeatureHandlers } from './handlers/features'
 import { registerSettingsHandlers } from './handlers/settings'
@@ -23,6 +24,7 @@ export function registerAll(c: AppContainer): void {
   registerAccountsHandlers(c)
   registerSyncHandlers(c)
   registerAiHandlers(c)
+  registerAgentHandlers(c)
   registerSearchHandlers(c)
   registerFeatureHandlers(c)
   registerSettingsHandlers(c)

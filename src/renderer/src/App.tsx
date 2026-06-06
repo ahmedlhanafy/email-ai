@@ -6,6 +6,7 @@ import { InboxPane } from './components/InboxPane'
 import { SearchResultsPane } from './components/SearchResultsPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { DetailPane } from './components/DetailPane'
+import { BriefPane } from './components/BriefPane'
 import { CompanionPane } from './components/CompanionPane'
 import { SidebarDrawer } from './components/SidebarDrawer'
 import { CommandPalette } from './components/CommandPalette'
@@ -24,6 +25,8 @@ export function App(): JSX.Element {
   const companionFull = useStore((s) => s.companionFull)
   const settingsOpen = useStore((s) => s.settingsOpen)
   const nudgesOpen = useStore((s) => s.nudgesOpen)
+  const briefMode = useStore((s) => s.briefMode)
+  const sidebarPinned = useStore((s) => s.sidebarPinned)
   const searchActive = useStore((s) => s.search.active)
 
   const init = useStore((s) => s.init)
@@ -34,6 +37,7 @@ export function App(): JSX.Element {
   const pushToast = useStore((s) => s.pushToast)
   const onAskChunk = useStore((s) => s.onAskChunk)
   const onAskDone = useStore((s) => s.onAskDone)
+  const onAgentEvent = useStore((s) => s.onAgentEvent)
   const onAiChunk = useStore((s) => s.onAiChunk)
   const onAiDone = useStore((s) => s.onAiDone)
   const onModelProgress = useStore((s) => s.onModelProgress)
@@ -52,6 +56,7 @@ export function App(): JSX.Element {
   // Streaming AI surfaces (runId-keyed; the store applies the stale-run guard).
   useIpcEvent('ask:chunk', (p) => onAskChunk(p))
   useIpcEvent('ask:done', (p) => onAskDone(p))
+  useIpcEvent('agent:event', (p) => onAgentEvent(p))
   useIpcEvent('ai:chunk', (p) => onAiChunk(p))
   useIpcEvent('ai:done', (p) => onAiDone(p))
   // First-run on-device model download progress → non-blocking banner.
@@ -159,7 +164,8 @@ export function App(): JSX.Element {
     )
   }
 
-  const windowClass = 'window' + (companionFull ? ' comp-full' : '')
+  const windowClass =
+    'window' + (companionFull ? ' comp-full' : '') + (sidebarPinned ? ' sidebar-pinned' : '')
   // Settings/Nudges take over the content area as full pages; the floating Companion steps aside.
   const pageOpen = settingsOpen || nudgesOpen
 
@@ -170,6 +176,10 @@ export function App(): JSX.Element {
         <SettingsPage />
       ) : nudgesOpen ? (
         <NudgesPage />
+      ) : briefMode && !searchActive ? (
+        <div className="panes brief-stage">
+          <BriefPane />
+        </div>
       ) : (
         <div className="panes">
           {searchActive ? <SearchResultsPane /> : <InboxPane />}

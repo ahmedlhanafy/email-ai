@@ -7,6 +7,12 @@ export function registerFeatureHandlers(c: AppContainer): void {
     c.catchUp.getDigest({ accountIds, sinceHours })
   )
 
+  // ---- briefing mode ----
+  c.registry.handle('brief:get', ({ accountIds }) => c.brief.getBrief({ accountIds }))
+
+  // ---- email decomposition (Companion cards) ----
+  c.registry.handle('email:decompose', ({ threadId }) => c.decompose.decompose(threadId))
+
   // ---- reminders ----
   c.registry.handle('reminders:list', () => c.heartbeat.listReminders())
   c.registry.handle('reminders:create', ({ title, dueAt, kind, note, messageId, threadId }) =>

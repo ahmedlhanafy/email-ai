@@ -26,8 +26,12 @@ import type { AICapabilities, ChatProvider } from '@shared/domain/ai'
 import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
+import type { Brief } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
+import type { AgentEvent, AgentCitation } from '@shared/domain/agent'
+import type { EmailBreakdown } from '@shared/domain/decompose'
+import type { AgentRun, AgentStepVM } from './agentVm'
 import { applyTheme } from './theme'
 import {
   htmlToPlainText,
@@ -168,6 +172,27 @@ export interface ComposePrefill {
 function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
+
+/** Merge agent citations, de-duping by messageId and preserving first-seen order. */
+function mergeCitations(prev: AgentCitation[], next: AgentCitation[]): AgentCitation[] {
+  const seen = new Set(prev.map((c) => c.messageId))
+  const out = [...prev]
+  for (const c of next) {
+    if (!seen.has(c.messageId)) {
+      seen.add(c.messageId)
+      out.push(c)
+    }
+  }
+  return out
+}
+
+/**
+ * Events for a run we've started locally but not yet stamped with its server runId (the
+ * invoke('agent:run') round-trip hasn't resolved). The main process can emit the first
+ * narration/tool_call before that returns; we buffer those here and flush the ones matching the
+ * stamped runId (discarding any from a superseded prior run, which carry a different runId).
+ */
+let pendingAgentEvents: { runId: string; event: AgentEvent }[] = []
 
 /**
  * The threads actually rendered in the inbox list: the folder-scoped `threads` narrowed by the
@@ -325,8 +350,25 @@ interface AppState {
   ask: AskResult | null
   asking: boolean
   catchupLoading: boolean
+  /** The current AI-generated Brief (Focus mode), or null before first load / when AI is unavailable. */
+  brief: Brief | null
+  /** True while a brief:get round-trip is in flight. */
+  briefLoading: boolean
+  /** True when Focus/Briefing mode is active (the full-width brief replaces the inbox+detail). */
+  briefMode: boolean
+  /** False once brief:get reports AI is unavailable — drives the "connect an AI model" empty state. */
+  briefAiAvailable: boolean
   chat: ChatTurn[]
   chatAsking: boolean
+  /** The current agentic Companion run (the agent workspace), or null when idle. */
+  agentRun: AgentRun | null
+  /** runId of the live agent:run; events for any other runId are ignored (stale guard). */
+  agentRunId: string | null
+  /**
+   * Per-thread AI "decomposition" (TL;DR / key points / asks / deadlines / suggested reply), keyed by
+   * threadId. Populated on demand via decomposeEmail; cached so a second open is instant.
+   */
+  decompositions: Record<string, { loading: boolean; breakdown?: EmailBreakdown; error?: string }>
   /** runId of the most-recently-started ask:queryStream run; deltas for any other runId are ignored. */
   askRunId: string | null
   /** runId of the in-flight ai:draftReply stream, else null. Deltas for stale runIds are dropped. */
@@ -343,6 +385,8 @@ interface AppState {
   companionOpen: boolean
   companionFull: boolean
   sidebarOpen: boolean
+  /** when true the left sidebar is docked permanently visible (content shifts right); persisted to localStorage */
+  sidebarPinned: boolean
   cmdkOpen: boolean
   settingsOpen: boolean
   nudgesOpen: boolean
@@ -369,6 +413,8 @@ interface AppState {
   setCompanion: (on: boolean) => void
   setCompanionFull: (on: boolean) => void
   setSidebar: (on: boolean) => void
+  /** Dock/undock the left sidebar so it stays permanently visible (persisted). */
+  setSidebarPinned: (on: boolean) => void
   setCmdk: (on: boolean) => void
   setSettings: (on: boolean) => void
   setNudges: (on: boolean) => void
@@ -467,7 +513,33 @@ interface AppState {
   onAskChunk: (p: { runId: string; delta: string }) => void
   /** ask:queryStream terminal event; finalizes the turn (citations/usedLLM) + surfaces cited threads. */
   onAskDone: (p: { runId: string; citations: Citation[]; usedLLM: boolean; noEvidence: boolean }) => void
+  // ---- Companion agent (agentic run) ----
+  /**
+   * Start an agentic Companion run for `goal`. No-op when blank or a run is already running/awaiting.
+   * Cancels any prior run best-effort, seeds a fresh agentRun, and kicks off 'agent:run'.
+   */
+  runAgent: (goal: string) => Promise<void>
+  /** 'agent:event' handler — reduces a streamed AgentEvent into agentRun (stale-run guarded). */
+  onAgentEvent: (p: { runId: string; event: AgentEvent }) => void
+  /**
+   * Resolve an awaiting proposal step. When approved, executes it renderer-side via the existing
+   * triage/compose actions (never auto-sends), then acks the agent with a short resultSummary.
+   */
+  approveAction: (actionId: string, approved: boolean) => Promise<void>
+  /** Cancel the live agent run (best-effort) and clear the run id. */
+  cancelAgent: () => void
+  /**
+   * AI-decompose a thread into TL;DR / key points / asks / deadlines / a suggested reply. Cached:
+   * a no-op when a breakdown is already present for `threadId`. Sets an error when no cloud model.
+   */
+  decomposeEmail: (threadId: ThreadId) => Promise<void>
+  /** Reset the agent workspace back to its empty state ("New task"). */
+  resetAgent: () => void
   loadCatchup: () => Promise<void>
+  /** Toggle Focus/Briefing mode. Lazily loads the brief the first time it's turned on. */
+  setBriefMode: (on: boolean) => void
+  /** Fetch (or regenerate) the AI Brief. Sets briefAiAvailable=false when no model is connected. */
+  loadBrief: () => Promise<void>
   loadNudges: () => Promise<void>
   refreshNudges: () => Promise<void>
   dismissNudge: (id: string) => Promise<void>
@@ -572,6 +644,16 @@ function loadInboxWidth(): number {
   return 420
 }
 
+const SIDEBAR_PINNED_KEY = 'ui.sidebarPinned'
+
+function loadSidebarPinned(): boolean {
+  try {
+    return localStorage.getItem(SIDEBAR_PINNED_KEY) === '1'
+  } catch {
+    return false
+  }
+}
+
 export const useStore = create<AppState>((set, get) => ({
   ready: false,
   view: 'mail',
@@ -604,9 +686,16 @@ export const useStore = create<AppState>((set, get) => ({
   ask: null,
   asking: false,
   catchupLoading: false,
+  brief: null,
+  briefLoading: false,
+  briefMode: false,
+  briefAiAvailable: true,
   chat: [],
   chatAsking: false,
   askRunId: null,
+  agentRun: null,
+  agentRunId: null,
+  decompositions: {},
   draftRunId: null,
   draftingReply: false,
   composeAssistRunId: null,
@@ -615,6 +704,7 @@ export const useStore = create<AppState>((set, get) => ({
   companionOpen: true,
   companionFull: false,
   sidebarOpen: false,
+  sidebarPinned: loadSidebarPinned(),
   cmdkOpen: false,
   settingsOpen: false,
   nudgesOpen: false,
@@ -660,6 +750,15 @@ export const useStore = create<AppState>((set, get) => ({
   },
   setSidebar(on) {
     set({ sidebarOpen: on })
+  },
+  setSidebarPinned(on) {
+    // Pinning docks the sidebar permanently; unpinning collapses the drawer back to hidden.
+    set({ sidebarPinned: on, sidebarOpen: false })
+    try {
+      localStorage.setItem(SIDEBAR_PINNED_KEY, on ? '1' : '0')
+    } catch {
+      /* ignore */
+    }
   },
   setCmdk(on) {
     set({ cmdkOpen: on })
@@ -1378,6 +1477,325 @@ export const useStore = create<AppState>((set, get) => ({
     set({ chat: [], askRunId: null, chatAsking: false })
   },
 
+  // ---- Companion agent (agentic run) ----
+  async runAgent(goal) {
+    const g = goal.trim()
+    const cur = get().agentRun
+    if (!g) return
+    if (cur && (cur.status === 'running' || cur.status === 'awaiting')) return
+    // Supersede any prior run server-side so it stops consuming tokens.
+    const prevId = get().agentRunId
+    if (prevId) void invoke('agent:cancel', { runId: prevId }).catch(() => {})
+    const localId = crypto.randomUUID()
+    const seed: AgentRun = {
+      id: localId,
+      goal: g,
+      status: 'running',
+      narration: '',
+      steps: [],
+      drafts: [],
+      summary: null,
+      citations: []
+    }
+    set({ agentRun: seed, agentRunId: null })
+    try {
+      const { runId } = await invoke('agent:run', { goal: g })
+      // Stamp the run with its server id; events keyed on runId now match (stale guard).
+      set((s) =>
+        s.agentRun && s.agentRun.id === localId
+          ? { agentRunId: runId, agentRun: { ...s.agentRun, id: runId } }
+          : { agentRunId: runId }
+      )
+      // Replay any events that arrived before the id was stamped (matching this runId only).
+      const buffered = pendingAgentEvents.filter((b) => b.runId === runId)
+      pendingAgentEvents = []
+      for (const b of buffered) get().onAgentEvent(b)
+    } catch (e) {
+      pendingAgentEvents = []
+      const msg = errMsg(e)
+      set((s) =>
+        s.agentRun
+          ? { agentRun: { ...s.agentRun, status: 'error', summary: msg }, agentRunId: null }
+          : {}
+      )
+    }
+  },
+
+  onAgentEvent({ runId, event }) {
+    // Stale guard: only the live run mutates the workspace.
+    if (runId !== get().agentRunId) {
+      // A run is seeded locally but its server runId isn't stamped yet → buffer (flushed in runAgent
+      // once the id is known, filtered to that runId). Otherwise it's a genuinely stale run → drop.
+      if (get().agentRunId === null && get().agentRun?.status === 'running') {
+        pendingAgentEvents.push({ runId, event })
+      }
+      return
+    }
+    const run = get().agentRun
+    if (!run) return
+    const sid = (): string => crypto.randomUUID()
+
+    switch (event.type) {
+      case 'narration': {
+        // Accumulate prose, and keep a trailing narration step so it renders inline in order.
+        const narration = run.narration + event.delta
+        const steps = [...run.steps]
+        const last = steps[steps.length - 1]
+        if (last && last.kind === 'narration') {
+          steps[steps.length - 1] = { ...last, text: last.text + event.delta }
+        } else {
+          steps.push({ kind: 'narration', id: sid(), text: event.delta })
+        }
+        set({ agentRun: { ...run, narration, steps } })
+        return
+      }
+      case 'tool_call': {
+        const step: AgentStepVM = {
+          kind: 'tool',
+          id: sid(),
+          callId: event.callId,
+          tool: event.tool,
+          label: event.label,
+          status: 'running'
+        }
+        set({ agentRun: { ...run, steps: [...run.steps, step] } })
+        return
+      }
+      case 'observation': {
+        const citations = mergeCitations(run.citations, event.citations)
+        const steps = run.steps.map((st) =>
+          st.kind === 'tool' && st.callId === event.callId
+            ? { ...st, status: 'done' as const, summary: event.summary, citations: event.citations }
+            : st
+        )
+        const surfaced = [
+          ...new Set([
+            ...event.citations.map((c) => c.threadId),
+            ...get().surfaced
+          ])
+        ]
+        set({ agentRun: { ...run, steps, citations }, surfaced })
+        return
+      }
+      case 'proposal': {
+        const a = event.action
+        const step: AgentStepVM = {
+          kind: 'proposal',
+          id: sid(),
+          actionId: a.actionId,
+          tool: a.tool,
+          label: a.label,
+          detail: a.detail,
+          input: a.input,
+          status: 'awaiting'
+        }
+        set({ agentRun: { ...run, status: 'awaiting', steps: [...run.steps, step] } })
+        return
+      }
+      case 'action_result': {
+        const steps = run.steps.map((st) =>
+          st.kind === 'proposal' && st.actionId === event.actionId
+            ? {
+                ...st,
+                status: event.skipped ? ('skipped' as const) : ('approved' as const),
+                resultSummary: event.summary
+              }
+            : st
+        )
+        // Resume the agent loop after a resolved proposal.
+        const status = run.status === 'awaiting' ? 'running' : run.status
+        set({ agentRun: { ...run, status, steps } })
+        return
+      }
+      case 'draft': {
+        const draft = { threadId: event.threadId, subject: event.subject, body: event.body }
+        const step: AgentStepVM = {
+          kind: 'draft',
+          id: sid(),
+          threadId: event.threadId,
+          subject: event.subject,
+          body: event.body
+        }
+        set({
+          agentRun: { ...run, drafts: [...run.drafts, draft], steps: [...run.steps, step] }
+        })
+        return
+      }
+      case 'final': {
+        const citations = mergeCitations(run.citations, event.citations)
+        // The final turn's text streamed as a trailing narration step AND returns as the summary; drop
+        // that duplicate so the same prose doesn't render both inline and in the summary block.
+        const steps = [...run.steps]
+        const last = steps[steps.length - 1]
+        if (last && last.kind === 'narration' && last.text.trim() === event.summary.trim()) {
+          steps.pop()
+        }
+        set({
+          agentRun: { ...run, status: 'done', summary: event.summary, citations, steps },
+          agentRunId: null
+        })
+        return
+      }
+      case 'error': {
+        set({ agentRun: { ...run, status: 'error', summary: event.message }, agentRunId: null })
+        return
+      }
+      case 'unavailable': {
+        set({ agentRun: { ...run, status: 'unavailable' }, agentRunId: null })
+        return
+      }
+    }
+  },
+
+  async approveAction(actionId, approved) {
+    const run = get().agentRun
+    if (!run) return
+    const step = run.steps.find(
+      (st): st is Extract<AgentStepVM, { kind: 'proposal' }> =>
+        st.kind === 'proposal' && st.actionId === actionId && st.status === 'awaiting'
+    )
+    if (!step) return
+    const runId = get().agentRunId
+
+    if (!approved) {
+      // Mark skipped locally (action_result will also confirm) and tell the agent to move on.
+      set((s) =>
+        s.agentRun
+          ? {
+              agentRun: {
+                ...s.agentRun,
+                status: s.agentRun.status === 'awaiting' ? 'running' : s.agentRun.status,
+                steps: s.agentRun.steps.map((st) =>
+                  st.kind === 'proposal' && st.actionId === actionId
+                    ? { ...st, status: 'skipped' as const }
+                    : st
+                )
+              }
+            }
+          : {}
+      )
+      if (runId) await invoke('agent:approve', { runId, actionId, approved: false }).catch(() => {})
+      return
+    }
+
+    // Execute the approved action renderer-side via the existing store actions.
+    const input = step.input
+    const threadId = input.threadId as ThreadId | undefined
+    let resultSummary = 'Done.'
+    try {
+      switch (step.tool) {
+        case 'archive_thread':
+          if (threadId) await get().archiveThread(threadId)
+          resultSummary = 'Archived.'
+          break
+        case 'trash_thread':
+          if (threadId) await get().trashThread(threadId)
+          resultSummary = 'Moved to Trash.'
+          break
+        case 'snooze_thread':
+          if (threadId && typeof input.untilMs === 'number')
+            await get().snoozeThread(threadId, input.untilMs)
+          resultSummary = 'Snoozed.'
+          break
+        case 'move_thread':
+          if (threadId && typeof input.folder === 'string')
+            await get().moveThread(threadId, input.folder as WellKnownFolder)
+          resultSummary = 'Moved.'
+          break
+        case 'label_thread':
+          // No thread-level label primitive in the store; surface the intent for the user.
+          get().pushToast({
+            level: 'info',
+            message: `Apply label “${String(input.label ?? '')}” from the thread.`
+          })
+          resultSummary = 'Flagged a label for you to apply.'
+          break
+        case 'send_reply':
+          // NEVER auto-send: open a reply draft for the user to review and send.
+          get().openCompose('reply', {
+            threadId: threadId ?? null,
+            bodyText: typeof input.body === 'string' ? input.body : ''
+          })
+          resultSummary = 'Opened a reply draft for you to review and send.'
+          break
+        default:
+          resultSummary = 'Done.'
+      }
+    } catch (e) {
+      resultSummary = `Couldn't complete: ${errMsg(e)}`
+    }
+
+    set((s) =>
+      s.agentRun
+        ? {
+            agentRun: {
+              ...s.agentRun,
+              status: s.agentRun.status === 'awaiting' ? 'running' : s.agentRun.status,
+              steps: s.agentRun.steps.map((st) =>
+                st.kind === 'proposal' && st.actionId === actionId
+                  ? { ...st, status: 'approved' as const, resultSummary }
+                  : st
+              )
+            }
+          }
+        : {}
+    )
+    if (runId)
+      await invoke('agent:approve', {
+        runId,
+        actionId,
+        approved: true,
+        resultSummary
+      }).catch(() => {})
+  },
+
+  cancelAgent() {
+    const runId = get().agentRunId
+    if (runId) void invoke('agent:cancel', { runId }).catch(() => {})
+    set((s) =>
+      s.agentRun
+        ? {
+            agentRunId: null,
+            agentRun: {
+              ...s.agentRun,
+              status:
+                s.agentRun.status === 'running' || s.agentRun.status === 'awaiting'
+                  ? 'done'
+                  : s.agentRun.status
+            }
+          }
+        : { agentRunId: null }
+    )
+  },
+
+  resetAgent() {
+    const runId = get().agentRunId
+    if (runId) void invoke('agent:cancel', { runId }).catch(() => {})
+    pendingAgentEvents = []
+    set({ agentRun: null, agentRunId: null })
+  },
+
+  async decomposeEmail(threadId) {
+    // Cached: once we have a breakdown for this thread, don't re-run.
+    if (get().decompositions[threadId]?.breakdown) return
+    set((s) => ({ decompositions: { ...s.decompositions, [threadId]: { loading: true } } }))
+    try {
+      const res = await invoke('email:decompose', { threadId })
+      set((s) => ({
+        decompositions: {
+          ...s.decompositions,
+          [threadId]: res.aiAvailable
+            ? { loading: false, breakdown: res.breakdown }
+            : { loading: false, error: 'Connect a cloud model in Settings to decompose.' }
+        }
+      }))
+    } catch (e) {
+      set((s) => ({
+        decompositions: { ...s.decompositions, [threadId]: { loading: false, error: errMsg(e) } }
+      }))
+    }
+  },
+
   async loadCatchup() {
     set({ catchupLoading: true })
     try {
@@ -1385,6 +1803,22 @@ export const useStore = create<AppState>((set, get) => ({
       set({ catchup })
     } finally {
       set({ catchupLoading: false })
+    }
+  },
+
+  setBriefMode(on) {
+    set({ briefMode: on })
+    if (on && !get().brief) void get().loadBrief()
+  },
+
+  async loadBrief() {
+    set({ briefLoading: true })
+    try {
+      const res = await invoke('brief:get', {})
+      if (res.aiAvailable) set({ brief: res.brief, briefAiAvailable: true })
+      else set({ brief: null, briefAiAvailable: false })
+    } finally {
+      set({ briefLoading: false })
     }
   },
 
@@ -1457,7 +1891,13 @@ export const useStore = create<AppState>((set, get) => ({
     const prev = get().settings
     // Optimistic local merge so the panel reflects the change immediately; theme applies right away.
     if (prev) {
-      const optimistic: SettingsView = { ...prev, ...patch }
+      // aiRouting is a per-feature partial — deep-merge it onto the full record (a shallow spread
+      // would drop the unrouted features and yield an incomplete map).
+      const optimistic: SettingsView = {
+        ...prev,
+        ...patch,
+        aiRouting: patch.aiRouting ? { ...prev.aiRouting, ...patch.aiRouting } : prev.aiRouting
+      }
       set({ settings: optimistic })
       if (patch.theme !== undefined) applyTheme(optimistic.theme)
     }
@@ -1866,6 +2306,8 @@ export const useStore = create<AppState>((set, get) => ({
           .catch(() => {})
       }
     }
+    // In Focus mode the brief quietly regenerates when sync brings real changes (no manual button).
+    if (get().briefMode) void get().loadBrief()
   },
 
   onNudge(n) {

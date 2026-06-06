@@ -18,6 +18,9 @@ import type { QueryService } from '../nlquery/query-service'
 import type { SmartReplyService } from '../replies/smart-reply-service'
 import type { ComposeAssistService } from '../replies/compose-assist-service'
 import type { CatchMeUpService } from '../catchup/catchup-service'
+import type { BriefService } from '../brief/brief-service'
+import type { DecomposeService } from '../decompose/decompose-service'
+import type { AgentService } from '../agent/agent-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 import type { Notifier } from '../heartbeat/notifier'
 import type { SnoozeEngine } from '../heartbeat/snooze-engine'
@@ -59,6 +62,9 @@ export interface AppContainer extends CoreContainer {
   smartReply: SmartReplyService
   composeAssist: ComposeAssistService
   catchUp: CatchMeUpService
+  brief: BriefService
+  decompose: DecomposeService
+  agent: AgentService
   heartbeat: HeartbeatService
   snooze: SnoozeEngine
   /** Dev-only background-process status aggregator (taps the bus, pushes 'dev:status'). Absent in prod. */

@@ -15,6 +15,9 @@ export function TitleBar(): JSX.Element {
   const runSearch = useStore((s) => s.runSearch)
   const clearSearch = useStore((s) => s.clearSearch)
   const searchActive = useStore((s) => s.search.active)
+  const briefMode = useStore((s) => s.briefMode)
+  const setBriefMode = useStore((s) => s.setBriefMode)
+  const view = useStore((s) => s.view)
   // DEV-ONLY background-process status menu.
   const devStatus = useStore((s) => s.devStatus)
   const devPanelOpen = useStore((s) => s.devPanelOpen)
@@ -70,6 +73,26 @@ export function TitleBar(): JSX.Element {
           <span></span>
           <span></span>
         </button>
+        {view === 'mail' && !searchActive ? (
+          <div className="tb-segmented" role="group" aria-label="View mode">
+            <button
+              type="button"
+              className={'btn-reset' + (briefMode ? ' active' : '')}
+              aria-pressed={briefMode}
+              onClick={() => setBriefMode(true)}
+            >
+              Focus
+            </button>
+            <button
+              type="button"
+              className={'btn-reset' + (!briefMode ? ' active' : '')}
+              aria-pressed={!briefMode}
+              onClick={() => setBriefMode(false)}
+            >
+              List
+            </button>
+          </div>
+        ) : null}
       </div>
       <div className={'tb-search' + (searchActive ? ' active' : '')}>
         <span className="tb-search-ic">Search</span>
