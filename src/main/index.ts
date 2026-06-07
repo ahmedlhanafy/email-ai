@@ -109,9 +109,9 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   sync.onChangeSet((cs) => labeler.onChangeSet(cs))
 
   const nlQuery = new QueryService(repos, ai, search, core.logger.child('ask'))
-  const smartReply = new SmartReplyService(repos, ai, core.logger.child('reply'))
+  const smartReply = new SmartReplyService(repos, ai, core.config, core.logger.child('reply'))
   const replyNeed = new ReplyNeedService(repos, ai, core.logger.child('reply-need'))
-  const composeAssist = new ComposeAssistService(ai, core.logger.child('compose-assist'))
+  const composeAssist = new ComposeAssistService(ai, core.config, core.logger.child('compose-assist'))
   const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
   const brief = new BriefService(repos, ai, core.logger.child('brief'))
   const decompose = new DecomposeService(repos, ai, core.logger.child('decompose'))

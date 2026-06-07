@@ -1,6 +1,7 @@
 import type { ThreadId } from '@shared/domain/ids'
 import type { Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
+import type { ConfigStore } from '../core/config'
 import { NoChatBackendError, isAbortError, type AIService, type ChatMessage } from '../ai/types'
 import type { Logger } from '../core/logger'
 
@@ -28,6 +29,8 @@ export class SmartReplyService {
   constructor(
     private repos: Repositories,
     private ai: AIService,
+    /** Source of the user-editable Writer system prompt (read live each call). */
+    private config: ConfigStore,
     private log: Logger
   ) {}
 
@@ -35,7 +38,8 @@ export class SmartReplyService {
     threadId: ThreadId,
     onDelta: (delta: string) => void,
     instruction?: string,
-    signal?: AbortSignal
+    signal?: AbortSignal,
+    opts?: { signature?: string }
   ): Promise<DraftReplyStreamResult> {
     const messages = this.repos.messages.listByThread(threadId)
     if (messages.length === 0) {
@@ -46,9 +50,10 @@ export class SmartReplyService {
 
     const subject = messages[messages.length - 1].subject || '(no subject)'
     const context = this.buildContext(messages)
+    const signature = opts?.signature?.trim() ? opts.signature.trim() : undefined
 
     try {
-      const prompt = this.buildPrompt(subject, instruction)
+      const prompt = this.buildPrompt(subject, instruction, signature)
       let text = ''
       for await (const chunk of this.ai.chatStream(prompt, {
         // drafting is the one warm/generative task — opts into temperature explicitly
@@ -56,7 +61,7 @@ export class SmartReplyService {
         temperature: 0.3,
         maxTokens: 600,
         cacheableContext: context,
-        feature: 'reply',
+        role: 'writer',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {
@@ -129,17 +134,28 @@ export class SmartReplyService {
     return s
   }
 
-  private buildPrompt(subject: string, instruction?: string): ChatMessage[] {
+  private buildPrompt(subject: string, instruction?: string, signature?: string): ChatMessage[] {
     const cleaned = instruction?.trim() ? this.sanitizeInstruction(instruction) : ''
     const steer = cleaned
       ? `The user's instruction for this reply: ${cleaned}`
       : 'Write a clear, helpful reply that moves the conversation forward.'
+    // When a signature is supplied (auto-draft path) the model integrates it itself: it must END with
+    // EXACTLY this block, unmodified, and add no other sign-off — so we don't mechanically concatenate
+    // (which would double up the closing) and the body reads as one cohesive message.
+    const sigRule = signature
+      ? '\n\nEnd the reply with EXACTLY this signature block, reproduced verbatim with no changes, and add NO other sign-off or closing of your own:\n' +
+        signature
+      : '\n\nDo not append a signature or a templated closing line.'
+    // User-editable Writer-role voice/style prompt, prepended to the structural rules. Structural
+    // rules ("ONLY the body, never fabricate") stay fixed — those are correctness, not voice.
+    const writerVoice = this.config.effectiveWriterPrompt()
     return [
       {
         role: 'system',
         content:
-          'Your output is ONLY the email reply body — no subject line, no "Subject:", no greeting placeholder like "[Name]", no sign-off template, no quotes, no markdown fences. The body starts immediately and ends after the last sentence.\n\n' +
-          'You draft email replies on behalf of the user. Use ONLY facts present in the thread context (names, dates, prior commitments, specific requests). NEVER invent facts, names, dates, numbers, links, or commitments. Match a professional, concise tone. Aim for 2-4 sentences. If the context is insufficient, keep the reply general rather than guessing; if the request is unclear, ask for clarification instead of assuming.'
+          'Your output is ONLY the email reply body — no subject line, no "Subject:", no greeting placeholder like "[Name]", no quotes, no markdown fences. The body starts immediately.\n\n' +
+          writerVoice +
+          sigRule
       },
       {
         role: 'user',

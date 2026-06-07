@@ -1,4 +1,5 @@
 import type { ComposeAssistKind } from '@shared/ipc/contract'
+import type { ConfigStore } from '../core/config'
 import { NoChatBackendError, isAbortError, type AIService, type ChatMessage } from '../ai/types'
 import type { Logger } from '../core/logger'
 
@@ -33,6 +34,8 @@ export interface ComposeAssistStreamResult {
 export class ComposeAssistService {
   constructor(
     private ai: AIService,
+    /** Source of the user-editable Writer system prompt (read live each call). */
+    private config: ConfigStore,
     private log: Logger
   ) {}
 
@@ -50,7 +53,7 @@ export class ComposeAssistService {
         // Generative task: opt into a little warmth (the harness default is deterministic 0).
         temperature: 0.3,
         maxTokens: 800,
-        feature: 'reply',
+        role: 'writer',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {
@@ -100,9 +103,9 @@ export class ComposeAssistService {
     return s
   }
 
-  private static readonly SYSTEM =
-    'Your output is ONLY the email body text — no subject line, no "Subject:", no greeting placeholder like "[Name]", no sign-off template, no quotes, no markdown fences. The body starts immediately and ends after the last sentence.\n\n' +
-    'You help the user write email. Use ONLY facts already present (names, dates, commitments, specific requests). NEVER invent facts, names, dates, numbers, links, or commitments. If information is missing, keep it general rather than guessing.'
+  /** Structural rules (output shape, no fabrication) — fixed; the user voice is splicd in per-call. */
+  private static readonly STRUCTURAL_RULES =
+    'Your output is ONLY the email body text — no subject line, no "Subject:", no greeting placeholder like "[Name]", no sign-off template, no quotes, no markdown fences. The body starts immediately and ends after the last sentence.'
 
   private buildPrompt(req: ComposeAssistRequest, body: string): ChatMessage[] {
     const ctx: string[] = []
@@ -120,8 +123,10 @@ export class ComposeAssistService {
       task = `${directive}\n\nThe email body to rewrite:\n"""\n${body}\n"""\n\nOutput ONLY the rewritten email body — same facts, no new information.`
     }
 
+    const systemContent =
+      ComposeAssistService.STRUCTURAL_RULES + '\n\n' + this.config.effectiveWriterPrompt()
     return [
-      { role: 'system', content: ComposeAssistService.SYSTEM },
+      { role: 'system', content: systemContent },
       { role: 'user', content: `${context}${task}` }
     ]
   }
