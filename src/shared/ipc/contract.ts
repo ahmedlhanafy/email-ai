@@ -415,6 +415,22 @@ export interface IpcRequestMap {
     res: { ok: boolean; reason?: 'unsupported' | 'disabled' | 'error' }
   }
 
+  // ---- native context menus ----
+  /**
+   * Pop a native (OS) right-click menu for a list-mode thread row at the current cursor and resolve
+   * with the chosen action key (or null if dismissed). The menu is purely presentational — the
+   * renderer owns every mutation, so this returns a string the row maps back onto its store actions.
+   * State flags drive the toggle labels: `isRead` (Mark as read ↔ unread), `snoozed` (Snooze ↔
+   * Unsnooze), `inSpam` (Mark as spam ↔ Not spam).
+   *
+   * Action keys: 'open' | 'markRead' | 'markUnread' | 'archive' | 'delete' | 'spam' | 'notSpam' |
+   * 'unsnooze' | `snooze:${SnoozePresetKey}` | `move:${WellKnownFolder}`.
+   */
+  'menu:threadContext': {
+    req: { isRead: boolean; snoozed: boolean; inSpam: boolean }
+    res: { action: string | null }
+  }
+
   // ---- dev status menu (dev-only) ----
   /** Pull the current background-process snapshot for the dev status menu. Empty snapshot in prod. */
   'dev:getStatus': { req: Record<string, never>; res: DevStatusSnapshot }

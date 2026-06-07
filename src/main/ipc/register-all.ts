@@ -10,6 +10,7 @@ import { registerAgentHandlers } from './handlers/agent'
 import { registerSearchHandlers } from './handlers/search'
 import { registerFeatureHandlers } from './handlers/features'
 import { registerSettingsHandlers } from './handlers/settings'
+import { registerMenuHandlers } from './handlers/menu'
 import { registerDevHandlers } from './handlers/dev'
 
 /**
@@ -28,5 +29,6 @@ export function registerAll(c: AppContainer): void {
   registerSearchHandlers(c)
   registerFeatureHandlers(c)
   registerSettingsHandlers(c)
+  registerMenuHandlers(c)
   registerDevHandlers(c)
 }

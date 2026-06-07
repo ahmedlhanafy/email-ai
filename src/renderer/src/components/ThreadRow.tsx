@@ -1,8 +1,9 @@
 import { useStore } from '../store'
+import { invoke } from '../ipc/client'
 import { relTime } from './util'
 import { SnoozeButton } from './SnoozeMenu'
-import { fmtWhen } from './snooze'
-import type { Thread, MessageLabel } from '@shared/domain/model'
+import { fmtWhen, SNOOZE_PRESETS } from './snooze'
+import type { Thread, MessageLabel, WellKnownFolder } from '@shared/domain/model'
 
 /**
  * The AI labels to badge a row with: every distinct AI-sourced label on the thread (a thread can
@@ -23,6 +24,51 @@ function aiLabels(thread: Thread, allow: string[] | null): MessageLabel[] {
 
 /** Max label badges shown inline on a row before the rest collapse into a "+N" chip. */
 const MAX_ROW_LABELS = 2
+
+/**
+ * Run the action key returned by the native row context menu (see 'menu:threadContext') against the
+ * store. `snooze:<key>` resolves to a wake time via SNOOZE_PRESETS at this instant (local time);
+ * `move:<folder>` carries the destination. Unknown keys are ignored.
+ */
+function dispatchThreadMenuAction(id: Thread['id'], action: string): void {
+  const s = useStore.getState()
+  if (action.startsWith('snooze:')) {
+    const preset = SNOOZE_PRESETS.find((p) => p.key === action.slice('snooze:'.length))
+    const at = preset?.at(new Date())
+    if (at != null) void s.snoozeThread(id, at)
+    return
+  }
+  if (action.startsWith('move:')) {
+    void s.moveThread(id, action.slice('move:'.length) as WellKnownFolder)
+    return
+  }
+  switch (action) {
+    case 'open':
+      s.selectRow(id, 'open')
+      return
+    case 'markRead':
+      void s.markThreadRead(id, true)
+      return
+    case 'markUnread':
+      void s.markThreadRead(id, false)
+      return
+    case 'archive':
+      void s.archiveThread(id)
+      return
+    case 'delete':
+      void s.deleteThread(id)
+      return
+    case 'spam':
+      void s.markSpam(id)
+      return
+    case 'notSpam':
+      void s.notSpam(id)
+      return
+    case 'unsnooze':
+      void s.unsnoozeThread(id)
+      return
+  }
+}
 
 function labelVariant(name: string | undefined): string {
   switch (name) {
@@ -50,6 +96,7 @@ export function ThreadRow({
   onClick: (e: React.MouseEvent) => void
 }): JSX.Element {
   const snoozedView = useStore((s) => s.snoozedView)
+  const activeFolder = useStore((s) => s.activeFolder)
   const selectedThreadId = useStore((s) => s.selectedThreadId)
   const isChecked = useStore((s) => s.selected.has(thread.id))
   const isSurfaced = useStore((s) => s.surfaced.includes(thread.id))
@@ -57,6 +104,20 @@ export function ThreadRow({
   const snoozeThread = useStore((s) => s.snoozeThread)
   const unsnoozeThread = useStore((s) => s.unsnoozeThread)
   const listLabels = useStore((s) => s.settings?.listLabels ?? null)
+
+  // Native right-click menu: ask main to pop an OS menu (state flags drive the toggle labels), then
+  // map the chosen action key back onto the store actions. Snooze keys are resolved to a wake time
+  // here so "Tomorrow 9am" is computed at click moment, in local time.
+  const onContextMenu = (e: React.MouseEvent): void => {
+    e.preventDefault()
+    void invoke('menu:threadContext', {
+      isRead: thread.unreadCount === 0,
+      snoozed: snoozedView,
+      inSpam: activeFolder === 'spam'
+    }).then((res) => {
+      if (res.action) dispatchThreadMenuAction(thread.id, res.action)
+    })
+  }
 
   const labels = aiLabels(thread, listLabels)
   const shown = labels.slice(0, MAX_ROW_LABELS)
@@ -74,6 +135,7 @@ export function ThreadRow({
     <article
       className={classes}
       onClick={onClick}
+      onContextMenu={onContextMenu}
       role="option"
       aria-selected={isOpen}
       aria-label={`${sender}: ${thread.subject || '(no subject)'}${thread.unreadCount > 0 ? ', unread' : ''}`}
