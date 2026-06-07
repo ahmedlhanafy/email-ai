@@ -47,6 +47,11 @@ export interface AppConfig {
    * unaffected. Changing this re-walks each account so the new window takes effect.
    */
   syncSince: number | null
+  /**
+   * AI label names shown as badges on inbox list rows. `null` = show every AI label; an array
+   * restricts the rows to those names. Purely a renderer display preference (no sync/AI side effects).
+   */
+  listLabels: string[] | null
   logLevel: 'silly' | 'debug' | 'info' | 'warn' | 'error'
   /** Per-feature provider+model routing. Each AI feature resolves its backend independently here. */
   aiRouting: Record<AiFeature, AiRoute>
@@ -86,6 +91,7 @@ const DEFAULTS: AppConfig = {
   theme: 'system',
   composeInNewWindow: false,
   syncSince: null,
+  listLabels: null,
   logLevel: 'info',
   aiRouting: {
     labeling: { provider: 'ollama', model: null },
@@ -125,6 +131,10 @@ export class ConfigStore {
     // Guard against a corrupt persisted cutoff (e.g. a string or NaN) → fall back to the rolling default.
     merged.syncSince =
       typeof merged.syncSince === 'number' && Number.isFinite(merged.syncSince) ? merged.syncSince : null
+    // Guard the list-label allowlist: keep only a string[] (drop NaN/objects), else fall back to null (= all).
+    merged.listLabels = Array.isArray(fromDisk.listLabels)
+      ? fromDisk.listLabels.filter((n): n is string => typeof n === 'string')
+      : null
     // Migrate aiRouting: old config.json predates per-feature routing and has no aiRouting at all.
     // Backfill any missing feature (or the whole map) from DEFAULTS so every AI_FEATURES key is present.
     const storedRouting = (fromDisk.aiRouting ?? {}) as Partial<Record<AiFeature, AiRoute>>
@@ -159,6 +169,7 @@ export class ConfigStore {
       theme: c.theme,
       composeInNewWindow: c.composeInNewWindow,
       syncSince: c.syncSince,
+      listLabels: c.listLabels === null ? null : [...c.listLabels],
       aiRouting: deepCopyRouting(c.aiRouting)
     }
   }

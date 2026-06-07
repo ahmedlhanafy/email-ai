@@ -4,9 +4,25 @@ import { SnoozeButton } from './SnoozeMenu'
 import { fmtWhen } from './snooze'
 import type { Thread, MessageLabel } from '@shared/domain/model'
 
-function aiLabel(thread: Thread): MessageLabel | undefined {
-  return thread.labels.find((l) => l.source === 'ai')
+/**
+ * The AI labels to badge a row with: every distinct AI-sourced label on the thread (a thread can
+ * carry several, one per message), de-duped by name and narrowed to the user's `listLabels`
+ * allowlist (`null` = show all). Order follows first appearance on the thread.
+ */
+function aiLabels(thread: Thread, allow: string[] | null): MessageLabel[] {
+  const seen = new Set<string>()
+  const out: MessageLabel[] = []
+  for (const l of thread.labels) {
+    if (l.source !== 'ai' || seen.has(l.name)) continue
+    if (allow !== null && !allow.includes(l.name)) continue
+    seen.add(l.name)
+    out.push(l)
+  }
+  return out
 }
+
+/** Max label badges shown inline on a row before the rest collapse into a "+N" chip. */
+const MAX_ROW_LABELS = 2
 
 function labelVariant(name: string | undefined): string {
   switch (name) {
@@ -40,9 +56,11 @@ export function ThreadRow({
   const toggleSelect = useStore((s) => s.toggleSelect)
   const snoozeThread = useStore((s) => s.snoozeThread)
   const unsnoozeThread = useStore((s) => s.unsnoozeThread)
+  const listLabels = useStore((s) => s.settings?.listLabels ?? null)
 
-  const primary = aiLabel(thread)
-  const variant = labelVariant(primary?.name)
+  const labels = aiLabels(thread, listLabels)
+  const shown = labels.slice(0, MAX_ROW_LABELS)
+  const overflow = labels.slice(MAX_ROW_LABELS)
   const sender = thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown'
   const classes =
     'mail' +
@@ -68,12 +86,22 @@ export function ThreadRow({
         onChange={() => toggleSelect(thread.id)}
         aria-label="Select conversation"
       />
-      {primary ? (
-        <div
-          className={'label ' + variant}
-          style={primary.color ? ({ ['--dot']: primary.color } as React.CSSProperties) : undefined}
-        >
-          {primary.name}
+      {labels.length > 0 ? (
+        <div className="labels">
+          {shown.map((l) => (
+            <div
+              key={l.name}
+              className={'label ' + labelVariant(l.name)}
+              style={l.color ? ({ ['--dot']: l.color } as React.CSSProperties) : undefined}
+            >
+              {l.name}
+            </div>
+          ))}
+          {overflow.length > 0 ? (
+            <div className="label label-more" title={overflow.map((l) => l.name).join(', ')}>
+              +{overflow.length}
+            </div>
+          ) : null}
         </div>
       ) : null}
       <span className="cite-tag">↗ cited in chat</span>

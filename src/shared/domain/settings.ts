@@ -40,6 +40,12 @@ export interface SettingsView {
    * (the last few months); a number is a user-pinned date. Changing it re-syncs each account.
    */
   syncSince: number | null
+  /**
+   * AI label names shown as badges on inbox list rows. `null` = show every AI label (the default);
+   * an array restricts the list to just those names (an empty array hides AI labels from rows
+   * entirely). The detail pane and sidebar are unaffected — this is purely the list-row badges.
+   */
+  listLabels: string[] | null
   /** Per-feature provider+model routing (renderer-safe; NO keys). */
   aiRouting: Record<AiFeature, AiRoute>
 }

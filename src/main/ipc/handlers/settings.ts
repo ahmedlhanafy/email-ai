@@ -57,6 +57,8 @@ const settingsPatchSchema = z
     composeInNewWindow: z.boolean(),
     // Sync cutoff as epoch ms; null clears the pinned date back to the rolling default window.
     syncSince: z.number().int().nonnegative().nullable(),
+    // List-row AI label allowlist (names); null = show every AI label. No side effects — display only.
+    listLabels: z.array(z.string()).nullable(),
     // Per-feature provider+model routing (partial: only the changed features).
     aiRouting: aiRoutingSchema
   })

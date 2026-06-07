@@ -1036,7 +1036,49 @@ function AiLabelsSection(): JSX.Element {
           {reclassifying ? 'Re-labeling…' : 'Re-label inbox'}
         </button>
       </div>
+
+      <ListLabelsControl />
     </section>
+  )
+}
+
+/**
+ * "Show in inbox list" — pick which AI labels appear as badges on conversation rows. Backed by the
+ * `listLabels` setting (names; `null` = show all). Hiding a label here is purely cosmetic: the AI
+ * still applies it, it just doesn't render in the list. Toggling materializes the current effective
+ * set (all, when null) minus/plus the toggled name, so the first change pins an explicit allowlist.
+ */
+function ListLabelsControl(): JSX.Element {
+  const aiLabels = useStore((s) => s.aiLabels)
+  const listLabels = useStore((s) => s.settings?.listLabels ?? null)
+  const saveSettings = useStore((s) => s.saveSettings)
+
+  const isOn = (name: string): boolean => listLabels === null || listLabels.includes(name)
+  const toggle = (name: string): void => {
+    const effective = listLabels ?? aiLabels.map((l) => l.name)
+    const next = isOn(name)
+      ? effective.filter((n) => n !== name)
+      : [...effective.filter((n) => n !== name), name]
+    void saveSettings({ listLabels: next })
+  }
+
+  return (
+    <div style={{ marginTop: 24 }}>
+      <div className="set-h">Show in inbox list</div>
+      <p className="set-hint" style={{ marginTop: 0, marginBottom: 12 }}>
+        Pick which labels show as badges on conversation rows. Hidden labels still apply — they just
+        don’t clutter the list. Rows with more than two collapse the rest into a “+N” chip.
+      </p>
+      <div className="list-label-toggles">
+        {aiLabels.map((l) => (
+          <label key={l.id} className="list-label-toggle">
+            <input type="checkbox" checked={isOn(l.name)} onChange={() => toggle(l.name)} />
+            <span className="lt-dot" style={{ background: l.color }} />
+            <span>{l.name}</span>
+          </label>
+        ))}
+      </div>
+    </div>
   )
 }
 
