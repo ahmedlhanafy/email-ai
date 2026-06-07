@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react'
 import { useStore, visibleThreads } from '../store'
 import { relTime } from './util'
 import { SnoozeButton } from './SnoozeMenu'
+import { FilterBar } from './FilterBar'
 import { ThreadRow } from './ThreadRow'
 import { useVirtualList } from '../hooks/useVirtualList'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
@@ -127,28 +128,16 @@ export function InboxPane(): JSX.Element {
         </div>
       ) : (
         <>
-          <nav className="filterbar" aria-label="Filter conversations">
-            {tabs.map((t) => (
-              <button
-                key={t.label}
-                type="button"
-                className={'btn-reset' + (activeLabel === t.value ? ' active' : '')}
-                aria-pressed={activeLabel === t.value}
-                onClick={() => setActiveLabel(t.value)}
-              >
-                {t.label}
-              </button>
-            ))}
-            <div className="spacer"></div>
-            <button
-              type="button"
-              className="btn-reset selectall"
-              onClick={() => (allSelected ? useStore.getState().clearSelection() : selectAll(visible.map((t) => t.id)))}
-            >
-              {allSelected ? 'Clear' : 'Select all'}
-            </button>
-            <span className="count">{activeLabel ? `Showing ${visible.length}` : 'Showing all'}</span>
-          </nav>
+          <FilterBar
+            tabs={tabs}
+            activeLabel={activeLabel}
+            onSelect={setActiveLabel}
+            allSelected={allSelected}
+            onToggleAll={() =>
+              allSelected ? useStore.getState().clearSelection() : selectAll(visible.map((t) => t.id))
+            }
+            showingCount={activeLabel ? visible.length : null}
+          />
 
           {selected.size > 0 ? <BulkBar count={selected.size} /> : null}
 

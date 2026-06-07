@@ -159,6 +159,7 @@
 
   .filterbar{
     display:flex; gap:22px; align-items:center;
+    flex-wrap:nowrap; overflow:hidden;
     padding:14px 40px;
     border-bottom:1px solid var(--line-soft);
     font-size:12.5px; color:var(--gray-1);
@@ -166,15 +167,45 @@
   .filterbar a,
   .filterbar button.btn-reset{
     color:var(--gray-1); text-decoration:none; cursor:pointer;
-    font-size:12.5px;
+    font-size:12.5px; white-space:nowrap;
     padding-bottom:3px; border-bottom:1.5px solid transparent;
   }
   .filterbar a.active,
   .filterbar button.btn-reset.active{ color:var(--ink); border-bottom-color:var(--ink); }
   .filterbar a:hover,
   .filterbar button.btn-reset:hover{ color:var(--ink); }
-  .filterbar .spacer{ flex:1; }
-  .filterbar .count{ color:var(--gray-2); font-size:11.5px; }
+  .filterbar .spacer{ flex:1; min-width:0; }
+  .filterbar .count{ color:var(--gray-2); font-size:11.5px; white-space:nowrap; }
+
+  /* Right-hand group (Select all / count) — measured as a unit by the overflow logic. */
+  .filterbar .filter-right{ display:flex; align-items:center; gap:22px; flex:0 0 auto; }
+
+  /* "More" overflow menu for tabs that don't fit on one line. */
+  .filter-more{ position:relative; display:inline-flex; flex:0 0 auto; }
+  .filter-more-btn span{ font-size:10px; color:var(--gray-2); }
+  .filter-more-btn.active span{ color:var(--ink); }
+  .filter-more-menu{
+    position:absolute; top:calc(100% + 6px); left:0;
+    min-width:170px; z-index:80;
+    background:var(--paper); border:1px solid var(--line);
+    border-radius:10px; box-shadow:0 18px 48px rgba(0,0,0,.20);
+    padding:5px; display:flex; flex-direction:column;
+  }
+  .filter-more-opt{
+    font-family:var(--sans); font-size:12.5px; color:var(--ink);
+    background:transparent; border:0; border-radius:7px;
+    padding:7px 10px; cursor:pointer; text-align:left; white-space:nowrap;
+  }
+  .filter-more-opt:hover{ background:var(--sunken); }
+  .filter-more-opt.active{ font-weight:600; }
+
+  /* Off-screen ghost used only to measure intrinsic tab widths. */
+  .filterbar-measure{
+    position:absolute; top:0; left:0;
+    visibility:hidden; pointer-events:none; white-space:nowrap;
+    font-size:12.5px;
+  }
+  .filterbar-measure span[data-mw]{ display:inline-block; }
 
   .list{ flex:1; overflow-y:auto; }
   .list::-webkit-scrollbar{ width:9px; }
@@ -1046,7 +1077,7 @@
 
   /* ============ Stable two-pane layout (Details always visible) ============ */
   .inbox{ flex:0 0 420px; }
-  .filterbar{ flex-wrap:wrap; gap:16px 18px; }
+  .filterbar{ gap:18px; }
   .mail.opened{ background:var(--highlight); box-shadow:inset 2px 0 0 var(--ink); }
   .mail.opened:hover{ background:var(--highlight); }
 
