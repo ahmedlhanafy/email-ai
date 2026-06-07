@@ -7,7 +7,7 @@ import type { AiFeature, AiRoute } from '@shared/domain/ai'
 /**
  * Settings IPC. Exposes a renderer-safe view of AppConfig (NO secrets/keys) and a validated partial
  * update that persists atomically + applies side effects:
- *   - AI fields (chatProvider/chatModel/ollamaBaseUrl/ollamaModel/providerMode) -> c.ai.reconfigure()
+ *   - AI fields (chatProvider/chatModel/ollamaBaseUrl/ollamaModel) -> c.ai.reconfigure()
  *     rebuilds the chat backend in place and re-probes; the active provider falls back to Ollama when
  *     a cloud key is missing/unhealthy.
  *   - quietHours / notificationsEnabled are read LIVE by HeartbeatService/SnoozeEngine on each tick,
@@ -46,7 +46,6 @@ const aiRoutingSchema = z
 // in config fields (e.g. embeddingDim/logLevel) that aren't user-settable here.
 const settingsPatchSchema = z
   .object({
-    providerMode: z.enum(['mock', 'real']),
     ollamaBaseUrl: z.string().url(),
     ollamaModel: z.string().min(1),
     chatProvider: z.enum(['ollama', 'anthropic', 'openai']),
@@ -67,14 +66,7 @@ const settingsPatchSchema = z
 
 // Config keys whose change requires rebuilding the chat backend (re-resolve provider/model/endpoint
 // and per-feature routing).
-const AI_FIELDS = [
-  'chatProvider',
-  'chatModel',
-  'ollamaBaseUrl',
-  'ollamaModel',
-  'providerMode',
-  'aiRouting'
-] as const
+const AI_FIELDS = ['chatProvider', 'chatModel', 'ollamaBaseUrl', 'ollamaModel', 'aiRouting'] as const
 
 export function registerSettingsHandlers(c: AppContainer): void {
   c.registry.handle('settings:get', () => c.config.safeView())

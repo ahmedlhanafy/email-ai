@@ -2243,8 +2243,7 @@ export const useStore = create<AppState>((set, get) => ({
         patch.chatProvider !== undefined ||
         patch.chatModel !== undefined ||
         patch.ollamaBaseUrl !== undefined ||
-        patch.ollamaModel !== undefined ||
-        patch.providerMode !== undefined
+        patch.ollamaModel !== undefined
       ) {
         await get().refreshAiStatus()
       }

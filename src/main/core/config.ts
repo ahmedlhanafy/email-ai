@@ -157,7 +157,8 @@ export class ConfigStore {
   safeView(): SettingsView {
     const c = this.current
     return {
-      providerMode: c.providerMode,
+      // providerMode is intentionally NOT exposed here — it's a deploy/dev config knob driven by the
+      // PROVIDER_MODE env var (see load() above), not a user-facing setting.
       ollamaBaseUrl: c.ollamaBaseUrl,
       ollamaModel: c.ollamaModel,
       chatProvider: c.chatProvider,

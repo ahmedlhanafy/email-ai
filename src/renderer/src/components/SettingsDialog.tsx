@@ -25,7 +25,7 @@ export function SettingsDialog(): JSX.Element | null {
   const settingsOpen = useStore((s) => s.settingsOpen)
   const setSettings = useStore((s) => s.setSettings)
   const settings = useStore((s) => s.settings)
-  const [tab, setTab] = useState<SettingsTab>('accounts')
+  const [tab, setTab] = useState<SettingsTab>('general')
   const titleId = useRef(`settings-dialog-title-${Math.random().toString(36).slice(2)}`).current
 
   if (!settingsOpen) return null
@@ -67,17 +67,17 @@ export function SettingsDialog(): JSX.Element | null {
             ))}
           </nav>
           <div className="settings-dialog-content">
-            {tab === 'accounts' ? <AccountsSection /> : null}
-            {tab === 'appearance' ? <AppearanceSection settings={settings} /> : null}
-            {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
-            {tab === 'ai' ? (
+            {tab === 'general' ? (
               <>
-                <AiSettingsSection />
-                <AiRoutingSection />
+                <AppearanceSection settings={settings} />
+                <GeneralSection settings={settings} />
               </>
             ) : null}
+            {tab === 'accounts' ? <AccountsSection /> : null}
+            {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
+            {tab === 'ai' ? <AiSettingsSection /> : null}
+            {tab === 'routing' ? <AiRoutingSection /> : null}
             {tab === 'labels' ? <AiLabelsSection /> : null}
-            {tab === 'general' ? <GeneralSection settings={settings} /> : null}
           </div>
         </div>
       </div>

@@ -403,9 +403,10 @@ export interface IpcRequestMap {
   /**
    * Partial update of the settings view. The `patch` is zod-validated at the handler boundary, then
    * persisted (atomically) via ConfigStore.update. Side effects by field:
-   *   - chatProvider / chatModel / ollamaBaseUrl / ollamaModel / providerMode -> c.ai.reconfigure()
+   *   - chatProvider / chatModel / ollamaBaseUrl / ollamaModel -> c.ai.reconfigure()
    *     (rebuilds the chat backend in place + re-probes; active provider falls back to Ollama when a
-   *     cloud key is missing). providerMode also affects which adapters newly-added accounts use.
+   *     cloud key is missing). (Mock-vs-real provider selection is NOT a setting — it's the
+   *     PROVIDER_MODE env var, read once at startup.)
    *   - quietHours / notificationsEnabled -> read live by HeartbeatService/SnoozeEngine each tick (no
    *     restart needed; no explicit re-arm required).
    *   - theme -> persisted only; the renderer reads it and applies it (and may track 'system').

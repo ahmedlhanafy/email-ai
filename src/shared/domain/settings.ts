@@ -23,7 +23,6 @@ export interface QuietHours {
  * which isn't a settings concern).
  */
 export interface SettingsView {
-  providerMode: ProviderMode
   ollamaBaseUrl: string
   ollamaModel: string
   chatProvider: ChatProvider

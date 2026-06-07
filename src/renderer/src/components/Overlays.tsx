@@ -27,65 +27,20 @@ const addBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 }
 
-export type SettingsTab = 'accounts' | 'appearance' | 'notifications' | 'ai' | 'labels' | 'general'
+export type SettingsTab = 'general' | 'accounts' | 'notifications' | 'ai' | 'routing' | 'labels'
 
+// General (app-level prefs: appearance + sync + updates) leads, then Accounts and Notifications, then
+// the AI pipeline as a contiguous setup → route → categorize block. The old 'AI · chat' tab is split
+// into 'AI Setup' (keys + status) and 'AI Routing' (per-feature model picks) so neither is overloaded;
+// the former standalone 'Appearance' tab is folded into General.
 export const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
+  { id: 'general', label: 'General' },
   { id: 'accounts', label: 'Accounts' },
-  { id: 'appearance', label: 'Appearance' },
   { id: 'notifications', label: 'Notifications' },
-  { id: 'ai', label: 'AI · chat' },
-  { id: 'labels', label: 'AI labels' },
-  { id: 'general', label: 'General' }
+  { id: 'ai', label: 'AI Setup' },
+  { id: 'routing', label: 'AI Routing' },
+  { id: 'labels', label: 'Labels' }
 ]
-
-export function SettingsPage(): JSX.Element {
-  const setSettings = useStore((s) => s.setSettings)
-  const settings = useStore((s) => s.settings)
-  const [tab, setTab] = useState<SettingsTab>('accounts')
-
-  return (
-    <div className="page">
-      <div className="page-inner page-inner--settings">
-        <div className="page-head">
-          <button type="button" className="btn-reset page-back" onClick={() => setSettings(false)}>
-            ← Back
-          </button>
-          <div className="crumb">Preferences</div>
-          <h1>Settings</h1>
-          <p className="lede">Accounts, appearance, notifications, and the AI behind your mail.</p>
-        </div>
-        <div className="set-layout">
-          <nav className="set-nav" aria-label="Settings sections">
-            {SETTINGS_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={tab === t.id ? 'on' : ''}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-          <div className="set-content">
-            {tab === 'accounts' ? <AccountsSection /> : null}
-            {tab === 'appearance' ? <AppearanceSection settings={settings} /> : null}
-            {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
-            {tab === 'ai' ? (
-              <>
-                <AiSettingsSection />
-                <AiRoutingSection />
-              </>
-            ) : null}
-            {tab === 'labels' ? <AiLabelsSection /> : null}
-            {tab === 'general' ? <GeneralSection settings={settings} /> : null}
-          </div>
-        </div>
-      </div>
-    </div>
-  )
-}
 
 /** Accounts + per-account signature editor. */
 export function AccountsSection(): JSX.Element {
@@ -372,11 +327,6 @@ export function NotificationsSection({ settings }: { settings: SettingsView | nu
   )
 }
 
-const PROVIDER_MODES: Array<{ value: 'mock' | 'real'; label: string }> = [
-  { value: 'real', label: 'Real (Gmail / Outlook)' },
-  { value: 'mock', label: 'Mock (seeded demo data)' }
-]
-
 /** The rolling default sync cutoff shown when no date is pinned: today minus 3 months. */
 function defaultSyncSince(): number {
   const d = new Date()
@@ -401,46 +351,18 @@ function dateInputToMs(v: string): number | null {
   return Number.isFinite(ms) ? ms : null
 }
 
-/** General: provider mode + Ollama base URL/model (on-device chat backend). */
+/** General: sync window + app updates. (Provider mock/real is a deploy knob — the PROVIDER_MODE env
+ *  var — not a user setting. Ollama backend config lives in the AI Setup tab.) */
 export function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
   const settingsBusy = useStore((s) => s.settingsBusy)
   const checkForUpdates = useStore((s) => s.checkForUpdates)
-  // Local drafts for the free-text Ollama fields so we only persist on blur (not every keystroke).
-  const [ollamaUrl, setOllamaUrl] = useState('')
-  const [ollamaModel, setOllamaModel] = useState('')
-
-  useEffect(() => {
-    if (settings) {
-      setOllamaUrl(settings.ollamaBaseUrl)
-      setOllamaModel(settings.ollamaModel)
-    }
-  }, [settings])
 
   if (!settings) return <SectionLoading title="General" />
 
   return (
     <section className="set-section">
-      <div className="set-h">General</div>
-      <div className="set-field">
-        <label className="set-label" htmlFor="provider-mode">
-          Provider mode
-        </label>
-        <select
-          id="provider-mode"
-          className="set-select"
-          value={settings.providerMode}
-          disabled={settingsBusy}
-          onChange={(e) => void saveSettings({ providerMode: e.target.value as 'mock' | 'real' })}
-        >
-          {PROVIDER_MODES.map((m) => (
-            <option key={m.value} value={m.value}>
-              {m.label}
-            </option>
-          ))}
-        </select>
-        <div className="set-hint">Applies to newly-added accounts.</div>
-      </div>
+      <div className="set-h">Sync &amp; updates</div>
       <div className="set-field">
         <label className="set-label" htmlFor="sync-since">
           Sync mail since
@@ -461,36 +383,6 @@ export function GeneralSection({ settings }: { settings: SettingsView | null }):
           Mail older than this date isn’t synced. Defaults to the last 3 months; changing it re-syncs
           your accounts.
         </div>
-      </div>
-      <div className="set-field">
-        <label className="set-label" htmlFor="ollama-url">
-          Ollama base URL
-        </label>
-        <input
-          id="ollama-url"
-          className="set-input"
-          value={ollamaUrl}
-          placeholder="http://localhost:11434"
-          onChange={(e) => setOllamaUrl(e.target.value)}
-          onBlur={() => {
-            if (ollamaUrl !== settings.ollamaBaseUrl) void saveSettings({ ollamaBaseUrl: ollamaUrl })
-          }}
-        />
-      </div>
-      <div className="set-field" style={{ marginBottom: 0 }}>
-        <label className="set-label" htmlFor="ollama-model">
-          Ollama model
-        </label>
-        <input
-          id="ollama-model"
-          className="set-input"
-          value={ollamaModel}
-          placeholder="llama3.2"
-          onChange={(e) => setOllamaModel(e.target.value)}
-          onBlur={() => {
-            if (ollamaModel !== settings.ollamaModel) void saveSettings({ ollamaModel: ollamaModel })
-          }}
-        />
       </div>
       <div className="set-field" style={{ marginTop: 14, marginBottom: 0 }}>
         <button type="button" style={addBtnStyle} onClick={() => void checkForUpdates()}>
@@ -530,7 +422,63 @@ const CLOUD_PROVIDER_LABEL: Record<'anthropic' | 'openai', string> = {
 }
 
 /**
- * AI · API keys: write-only BYOK key entry, one field per cloud provider. The key value is NEVER
+ * On-device (Ollama) backend config: base URL + model, persisted on blur (not per keystroke). Lives
+ * in the AI Setup tab alongside the cloud keys — it's the on-device counterpart the routing dropdowns
+ * target via the "On-device (Ollama)" option. Self-sources settings/saveSettings from the store.
+ */
+function OllamaFields(): JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const saveSettings = useStore((s) => s.saveSettings)
+  const [ollamaUrl, setOllamaUrl] = useState('')
+  const [ollamaModel, setOllamaModel] = useState('')
+
+  useEffect(() => {
+    if (settings) {
+      setOllamaUrl(settings.ollamaBaseUrl)
+      setOllamaModel(settings.ollamaModel)
+    }
+  }, [settings])
+
+  return (
+    <>
+      <div className="set-field">
+        <label className="set-label" htmlFor="ollama-url">
+          Ollama base URL
+        </label>
+        <input
+          id="ollama-url"
+          className="set-input"
+          value={ollamaUrl}
+          placeholder="http://localhost:11434"
+          onChange={(e) => setOllamaUrl(e.target.value)}
+          onBlur={() => {
+            if (settings && ollamaUrl !== settings.ollamaBaseUrl)
+              void saveSettings({ ollamaBaseUrl: ollamaUrl })
+          }}
+        />
+      </div>
+      <div className="set-field" style={{ marginBottom: 0 }}>
+        <label className="set-label" htmlFor="ollama-model">
+          Ollama model
+        </label>
+        <input
+          id="ollama-model"
+          className="set-input"
+          value={ollamaModel}
+          placeholder="llama3.2"
+          onChange={(e) => setOllamaModel(e.target.value)}
+          onBlur={() => {
+            if (settings && ollamaModel !== settings.ollamaModel)
+              void saveSettings({ ollamaModel: ollamaModel })
+          }}
+        />
+      </div>
+    </>
+  )
+}
+
+/**
+ * AI Setup / API keys: write-only BYOK key entry, one field per cloud provider. The key value is NEVER
  * displayed — each row shows only a "key set ✓" status sourced from aiStatus.hasKey[provider]. Keys
  * persist via ai:setKey; the per-feature model is chosen in AiRoutingSection below. A bottom block
  * mirrors the resolved AI status for quick diagnostics.
@@ -559,7 +507,7 @@ export function AiSettingsSection(): JSX.Element {
 
   return (
     <section className="set-section">
-      <div className="set-h">AI · API keys</div>
+      <div className="set-h">API keys</div>
       <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 12 }}>
         Paste a write-only key for each cloud provider you want to use. Keys are stored on this device
         and never shown again — choose which model uses them in per-feature routing below.
@@ -568,6 +516,15 @@ export function AiSettingsSection(): JSX.Element {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 12 }}>
         <ApiKeyField provider="anthropic" />
         <ApiKeyField provider="openai" />
+      </div>
+
+      <div className="set-h">On-device (Ollama)</div>
+      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 12 }}>
+        The local backend for any feature routed to “On-device (Ollama)”. Runs on your machine — no
+        key needed.
+      </p>
+      <div style={{ marginBottom: 14 }}>
+        <OllamaFields />
       </div>
 
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
@@ -738,7 +695,7 @@ export function AiRoutingSection(): JSX.Element {
   if (!settings || !aiStatus) {
     return (
       <section className="set-section">
-        <div className="set-h">AI · per-feature routing</div>
+        <div className="set-h">Per-feature routing</div>
         <div style={{ color: 'var(--gray-2)', fontSize: 12.5 }}>Loading…</div>
       </section>
     )
@@ -749,7 +706,7 @@ export function AiRoutingSection(): JSX.Element {
   if (!settings.aiRouting) {
     return (
       <section className="set-section">
-        <div className="set-h">AI · per-feature routing</div>
+        <div className="set-h">Per-feature routing</div>
         <div style={{ color: 'var(--gray-1)', fontSize: 12.5, lineHeight: 1.6 }}>
           Restart the app to enable per-feature routing.
         </div>
@@ -759,10 +716,10 @@ export function AiRoutingSection(): JSX.Element {
 
   return (
     <section className="set-section">
-      <div className="set-h">AI · per-feature routing</div>
+      <div className="set-h">Per-feature routing</div>
       <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 14 }}>
-        Route each AI feature to its own model. Cloud models use the API keys you set in AI · API keys
-        above.
+        Route each AI feature to its own model. Cloud models use the API keys you set in the AI Setup
+        tab.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
         {AI_FEATURES.map((feature) => (
@@ -949,7 +906,7 @@ function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
 
       {needsKey ? (
         <div style={{ fontSize: 11.5, color: 'var(--gray-1)' }}>
-          Add a key in AI · API keys above to turn this on.
+          Add a key in the AI Setup tab to turn this on.
         </div>
       ) : null}
     </div>
