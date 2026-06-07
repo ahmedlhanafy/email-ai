@@ -53,6 +53,9 @@ export function DetailPane(): JSX.Element {
   const openCompose = useStore((s) => s.openCompose)
   const draftReply = useStore((s) => s.draftReply)
   const draftingReply = useStore((s) => s.draftingReply)
+  const drafts = useStore((s) => s.drafts)
+  const openDraft = useStore((s) => s.openDraft)
+  const discardDraft = useStore((s) => s.discardDraft)
 
   if (!detail) {
     return (
@@ -69,7 +72,7 @@ export function DetailPane(): JSX.Element {
   const userLabels = labels.filter((l) => l.kind === 'user')
   const threadSubject = detail.thread.subject || '(no subject)'
   const threadId = detail.thread.id
-  // Reply targets the latest message in the thread (last rendered).
+  // Reply targets the latest message in the thread (rendered first/top, see `ordered`).
   const lastMessage = detail.messages[detail.messages.length - 1]
   const inSpam = lastMessage?.folder === 'spam'
 
@@ -96,9 +99,15 @@ export function DetailPane(): JSX.Element {
     openCompose('forward', forwardPrefill(lastMessage, threadSubject, carried))
   }
 
+  // Render newest message first (reversed view for display only; reply still targets lastMessage).
+  const ordered = [...detail.messages].reverse()
+  // Pending reply/forward drafts saved against this thread — surfaced atop the (newest-first) thread.
+  const threadDrafts = drafts.filter((d) => d.threadId === threadId)
+
   return (
     <section className="detail" style={{ display: 'flex' }}>
       <div className="detail-bar">
+        {/* Primary actions (reply family) sit left; secondary (archive/snooze/more) push right. */}
         <div className="d-actions">
           <button type="button" className="btn-reset" onClick={onReply}>
             Reply
@@ -119,9 +128,8 @@ export function DetailPane(): JSX.Element {
           >
             {draftingReply ? 'Drafting…' : 'Smart reply'}
           </button>
-          <span className="d-sep" aria-hidden="true">
-            ·
-          </span>
+        </div>
+        <div className="d-actions">
           <button type="button" className="btn-reset" onClick={() => void archiveThread(threadId)}>
             Archive
           </button>
@@ -137,7 +145,33 @@ export function DetailPane(): JSX.Element {
       </div>
 
       <div className="detail-scroll">
-        {detail.messages.map((m, i) => {
+        {threadDrafts.length > 0 ? (
+          <div className="d-drafts">
+            {threadDrafts.map((d) => (
+              <div key={d.id} className="d-draft">
+                <span className="d-draft-tag">Draft</span>
+                <span className="d-draft-body">
+                  {d.bodyText.trim() || d.subject || 'No content'}
+                </span>
+                <span className="d-draft-acts">
+                  <button type="button" className="row-act" onClick={() => void openDraft(d.id)}>
+                    Continue
+                  </button>
+                  <button
+                    type="button"
+                    className="row-act"
+                    title="Delete this draft"
+                    onClick={() => void discardDraft(d.id)}
+                  >
+                    Dismiss
+                  </button>
+                </span>
+              </div>
+            ))}
+          </div>
+        ) : null}
+        {/* Messages render newest-first (top), so index 0 is the latest message. */}
+        {ordered.map((m, i) => {
           const label = aiLabel(m)
           const labelClass = 'd-label' + (label?.name === 'Action needed' ? ' action' : '')
           const fromName = m.from.name || m.from.email
@@ -219,11 +253,6 @@ export function DetailPane(): JSX.Element {
             </div>
           )
         })}
-
-        <button type="button" className="btn-reset d-reply" onClick={onReply}>
-          <span className="ph">Reply…</span>
-          <span className="send">↵</span>
-        </button>
       </div>
     </section>
   )

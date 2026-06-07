@@ -38,6 +38,7 @@ export function InboxPane(): JSX.Element {
   const selectAll = useStore((s) => s.selectAll)
   const openCompose = useStore((s) => s.openCompose)
   const openDraft = useStore((s) => s.openDraft)
+  const discardDraft = useStore((s) => s.discardDraft)
   const loadMoreThreads = useStore((s) => s.loadMoreThreads)
 
   const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
@@ -123,7 +124,14 @@ export function InboxPane(): JSX.Element {
           {drafts.length === 0 ? (
             <div className="inbox-empty">No drafts yet.</div>
           ) : (
-            drafts.map((d) => <DraftRow key={d.id} draft={d} onOpen={() => void openDraft(d.id)} />)
+            drafts.map((d) => (
+              <DraftRow
+                key={d.id}
+                draft={d}
+                onOpen={() => void openDraft(d.id)}
+                onDismiss={() => void discardDraft(d.id)}
+              />
+            ))
           )}
         </div>
       ) : (
@@ -227,10 +235,23 @@ function BulkBar({ count }: { count: number }): JSX.Element {
   )
 }
 
-function DraftRow({ draft, onOpen }: { draft: Draft; onOpen: () => void }): JSX.Element {
+function DraftRow({
+  draft,
+  onOpen,
+  onDismiss
+}: {
+  draft: Draft
+  onOpen: () => void
+  onDismiss: () => void
+}): JSX.Element {
   const recipients = draft.to.map((a) => a.name || a.email).join(', ')
   return (
     <article className="mail" onClick={onOpen}>
+      <div className="mail-actions" onClick={(e) => e.stopPropagation()}>
+        <button type="button" className="row-act" title="Delete this draft" onClick={onDismiss}>
+          Dismiss
+        </button>
+      </div>
       <div className="row">
         <span className="sender">{recipients || 'Draft'}</span>
         <span className="subject">{draft.subject || '(no subject)'}</span>
