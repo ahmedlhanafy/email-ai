@@ -1,0 +1,368 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Companion Agent Architecture — Lumen</title>
+<style>
+  :root {
+    --bg: #0f1115;
+    --panel: #161a21;
+    --panel-2: #1c212b;
+    --ink: #e7ebf0;
+    --muted: #9aa4b2;
+    --line: #262c38;
+    --accent: #7aa2ff;
+    --accent-2: #5ad1b0;
+    --warn: #f0b86e;
+    --read: #5ad1b0;
+    --mutate: #f0907e;
+    --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+    --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: radial-gradient(1200px 600px at 80% -10%, #1a2030 0%, var(--bg) 55%) fixed;
+    color: var(--ink);
+    font-family: var(--sans);
+    line-height: 1.6;
+    font-size: 16px;
+  }
+  .wrap { max-width: 920px; margin: 0 auto; padding: 56px 24px 96px; }
+  header.masthead { margin-bottom: 40px; }
+  .eyebrow {
+    text-transform: uppercase;
+    letter-spacing: .18em;
+    font-size: 12px;
+    color: var(--muted);
+    margin: 0 0 10px;
+  }
+  h1 { font-size: 34px; line-height: 1.15; margin: 0 0 14px; font-weight: 650; }
+  .lede { color: var(--muted); font-size: 17px; max-width: 70ch; margin: 0; }
+  .lede strong { color: var(--ink); font-weight: 600; }
+
+  h2 {
+    font-size: 22px;
+    margin: 48px 0 16px;
+    padding-bottom: 10px;
+    border-bottom: 1px solid var(--line);
+    font-weight: 600;
+  }
+  h2 .num {
+    display: inline-grid; place-items: center;
+    width: 28px; height: 28px;
+    margin-right: 10px;
+    border-radius: 8px;
+    background: var(--panel-2);
+    color: var(--accent);
+    font-size: 14px; font-family: var(--mono);
+    vertical-align: 2px;
+  }
+  h3 { font-size: 16px; margin: 26px 0 8px; font-weight: 600; }
+  p { margin: 12px 0; }
+  code {
+    font-family: var(--mono);
+    font-size: .88em;
+    background: var(--panel-2);
+    border: 1px solid var(--line);
+    border-radius: 5px;
+    padding: 1px 6px;
+    color: #cdd6e4;
+  }
+  a code { color: var(--accent); }
+
+  .card {
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 14px;
+    padding: 20px 22px;
+    margin: 18px 0;
+  }
+  .rule {
+    background: linear-gradient(180deg, #1d2433, #161a21);
+    border: 1px solid #2c3650;
+    border-left: 3px solid var(--accent);
+    border-radius: 12px;
+    padding: 16px 20px;
+    margin: 18px 0 6px;
+    font-size: 16px;
+  }
+  .rule strong { color: var(--accent); }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 14px 0;
+    font-size: 14.5px;
+    overflow: hidden;
+    border-radius: 12px;
+    border: 1px solid var(--line);
+  }
+  th, td {
+    text-align: left;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--line);
+    vertical-align: top;
+  }
+  thead th {
+    background: var(--panel-2);
+    font-weight: 600;
+    color: var(--ink);
+  }
+  tbody tr:last-child td { border-bottom: none; }
+  td.read { color: var(--read); font-family: var(--mono); font-size: 13px; }
+  td.mutate { color: var(--mutate); font-family: var(--mono); font-size: 13px; }
+
+  ol, ul { margin: 12px 0; padding-left: 22px; }
+  li { margin: 8px 0; }
+  li::marker { color: var(--muted); }
+
+  .pill {
+    display: inline-block;
+    font-size: 11px;
+    font-family: var(--mono);
+    letter-spacing: .04em;
+    padding: 2px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--line);
+    vertical-align: 1px;
+  }
+  .pill.read { color: var(--read); border-color: #1f4a40; background: #11241f; }
+  .pill.mutate { color: var(--mutate); border-color: #4a2620; background: #241312; }
+  .pill.cloud { color: var(--accent); border-color: #25365e; background: #131a2b; }
+
+  pre {
+    background: #0b0e13;
+    border: 1px solid var(--line);
+    border-radius: 12px;
+    padding: 18px 20px;
+    overflow-x: auto;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.65;
+    color: #cdd6e4;
+    margin: 16px 0;
+  }
+  pre .c { color: #6b7686; }
+  pre .k { color: var(--accent); }
+  pre .g { color: var(--accent-2); }
+  pre .w { color: var(--warn); }
+
+  .prompt {
+    background: linear-gradient(180deg, #12161e, #0d1015);
+    border: 1px solid var(--line);
+    border-left: 3px solid var(--accent-2);
+    border-radius: 12px;
+    padding: 18px 22px;
+    margin: 16px 0;
+    font-family: var(--mono);
+    font-size: 13.5px;
+    line-height: 1.7;
+    color: #cdd6e4;
+    white-space: pre-wrap;
+  }
+  .prompt .label {
+    display: block;
+    font-family: var(--sans);
+    text-transform: uppercase;
+    letter-spacing: .14em;
+    font-size: 11px;
+    color: var(--accent-2);
+    margin-bottom: 12px;
+  }
+  .prompt em { color: var(--warn); font-style: normal; }
+  .prompt .src { color: var(--muted); }
+
+  .filemap { display: grid; gap: 10px; margin: 16px 0; }
+  .filemap .row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 4px;
+    background: var(--panel);
+    border: 1px solid var(--line);
+    border-radius: 10px;
+    padding: 12px 16px;
+  }
+  .filemap .row .path { font-family: var(--mono); font-size: 13px; color: var(--accent); }
+  .filemap .row .desc { color: var(--muted); font-size: 14px; }
+
+  footer {
+    margin-top: 56px;
+    padding-top: 18px;
+    border-top: 1px solid var(--line);
+    color: var(--muted);
+    font-size: 13px;
+  }
+  .legend { display: flex; gap: 16px; flex-wrap: wrap; margin: 8px 0 0; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <header class="masthead">
+    <p class="eyebrow">Lumen · Architecture Note</p>
+    <h1>The Companion Agent</h1>
+    <p class="lede">
+      The Companion is a <strong>propose-and-confirm email agent</strong> built on a native tool-use loop.
+      It spans three layers — a main-process agent, an IPC bridge, and the renderer store/UI — with one hard
+      rule running through all of it: <strong>the model only ever works from real tool results, and never
+      executes anything that mutates mail or reaches outward without your explicit approval.</strong>
+    </p>
+  </header>
+
+  <div class="rule">
+    <strong>The defining property — read freely, mutate never without you.</strong>
+    The model is a grounded planner that finds and proposes work; every outward or destructive step is gated
+    through your approval and executed by the same stores the rest of the app uses.
+  </div>
+
+  <h2><span class="num">1</span>The core loop — <code>AgentService.run</code></h2>
+  <p>
+    <code>src/main/agent/agent-service.ts</code> drives one run to completion (or to the step limit, an error,
+    or a cancel). Each run proceeds as follows.
+  </p>
+  <ol>
+    <li>
+      <strong>Gates on the <code>agent</code> feature route</strong> <span class="pill cloud">cloud-only</span><br/>
+      It calls <code>refreshChatAvailability()</code> and checks <code>capabilities().features.agent</code> —
+      <em>not</em> the legacy global <code>supportsTools</code> flag (which tracks the unrelated global
+      chatProvider, usually Ollama → always false). If there is no reachable, tool-capable cloud backend, it
+      emits <code>{type:'unavailable'}</code> and the UI shows the “Connect a model” card. The agent is
+      intentionally cloud-only — Ollama has no function-calling.
+    </li>
+    <li>
+      <strong>Seeds the conversation</strong> with the system prompt plus your goal, optionally annotated with
+      the thread you are currently viewing.
+    </li>
+    <li>
+      <strong>Runs up to <code>MAX_STEPS</code> (8) tool-loop turns.</strong> Each turn streams
+      <code>chatWithToolsStream(messages, toolSchemas, {feature:'agent'})</code>:
+      <ul>
+        <li><code>text</code> chunks → emitted as <code>narration</code> deltas (live typing).</li>
+        <li><code>tool_call</code> chunks → collected and emitted as <code>tool_call</code> events.</li>
+        <li><strong>No tool calls in a turn ⇒ the agent is done</strong> → emits <code>final</code> with the
+          summary and deduped citations.</li>
+      </ul>
+    </li>
+    <li>
+      <strong>Two classes of tools</strong> (see table below). Read tools run immediately and feed real mail
+      back into the model; mutating tools are proposed and the run <em>suspends</em>.
+    </li>
+    <li>
+      Every tool call is <strong>zod-validated</strong> — bad model input becomes an error observation, not a
+      crashed run.
+    </li>
+  </ol>
+
+  <table>
+    <thead>
+      <tr><th>Read tools <span class="pill read">auto-execute in-process</span></th><th>Mutating / outward tools <span class="pill mutate">proposed, suspended</span></th></tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td class="read">search_mail<br/>read_thread<br/>list_pending<br/>draft_reply</td>
+        <td class="mutate">archive_thread<br/>snooze_thread<br/>label_thread<br/>move_thread<br/>trash_thread<br/>send_reply</td>
+      </tr>
+      <tr>
+        <td>Run immediately. Return an <code>observation</code> string + <code>citations</code> (real retrieved
+          messages) that feed back into the model and stream to the UI.</td>
+        <td>Go through <code>proposeAndAwait</code>: the run emits a <code>proposal</code> event and
+          <strong>suspends on a Promise</strong> keyed <code>${runId}:${actionId}</code>. The action does
+          <em>not</em> execute. The model cannot proceed until the renderer resolves it.</td>
+      </tr>
+    </tbody>
+  </table>
+
+  <h2><span class="num">2</span>Grounding &amp; safety discipline</h2>
+  <p>
+    Everything below is enforced by a single <code>SYSTEM_PROMPT</code> constant
+    (<code>agent-service.ts:34</code>), reproduced here verbatim:
+  </p>
+  <div class="prompt"><span class="label">SYSTEM_PROMPT — agent-service.ts</span>You are Lumen's email agent. You work <em>ONLY</em> from tool results — search and read real mail before stating anything. <em>NEVER</em> claim you performed an action (archived, snoozed, sent, etc.) unless a tool result confirms it — mutating actions require the user's approval and you will be told the outcome. Use draft_reply to prepare replies; the user reviews and sends.
+
+WRITING STYLE — this applies to <em>EVERYTHING</em> the user reads (your narration and your final summary): write in plain, calm prose for a person. Refer to emails by <em>SENDER</em> and <em>SUBJECT</em>, never by an id or code. <em>NEVER</em> print thread ids, message ids, or bracketed codes like [01H...] — those exist only for your tool calls. Do not use markdown, backticks, or asterisks. Keep it short — a few sentences. When finished, give a brief factual summary of what you found and what was done or proposed.</div>
+  <p>
+    The user goal is appended as the first <code>user</code> message — and when you have a thread open, it is
+    annotated with <span class="src">“(The user is currently looking at thread …)”</span> so the agent has that
+    context.
+  </p>
+  <div class="card">
+    <ul style="margin:0;">
+      <li><strong>System prompt.</strong> Forbids claiming any action it didn’t take, and forbids printing
+        thread/message ids, markdown, or backticks in anything you read. The model references mail by
+        <strong>sender + subject</strong> only; ids exist solely for its tool calls.</li>
+      <li><strong>Read tools surface real mail.</strong> <code>search_mail</code> uses hybrid retrieval,
+        <code>read_thread</code> trims the last 6 messages to ~1500 chars each, <code>list_pending</code>
+        reuses the AI brief’s hero / pending / awaiting.</li>
+      <li><strong>Mutating tools never run in main.</strong> They are executed renderer-side through the
+        <em>existing</em> triage/compose stores, keeping a single source of triage truth.
+        <code>send_reply</code> opens the composer; it never auto-sends.</li>
+    </ul>
+  </div>
+
+  <h2><span class="num">3</span>The IPC bridge — <code>handlers/agent.ts</code></h2>
+  <table>
+    <thead><tr><th>Channel</th><th>Behaviour</th></tr></thead>
+    <tbody>
+      <tr><td><code>agent:run</code></td><td>Returns <code>{runId}</code> synchronously; all narration,
+        tool-calls, proposals, and the final/error/unavailable terminal stream back as <code>agent:event</code>
+        <code>{runId, event}</code>.</td></tr>
+      <tr><td><code>agent:approve</code></td><td>Calls <code>resolveApproval(runId, actionId, approved,
+        resultSummary)</code>, resolving the suspended Promise so the loop resumes. The renderer reports the
+        <em>outcome summary</em> after it executes the action via its own stores.</td></tr>
+      <tr><td><code>agent:cancel</code></td><td>Aborts the in-flight backend request (AbortController)
+        <strong>and</strong> declines all pending approvals, so a suspended run unwinds instead of hanging.</td></tr>
+    </tbody>
+  </table>
+
+  <h2><span class="num">4</span>The renderer — <code>store.ts</code> + <code>CompanionPane.tsx</code></h2>
+  <ul>
+    <li><code>runAgent(goal)</code> cancels any prior run, seeds a local <code>agentRun</code>, and calls
+      <code>agent:run</code>. A <strong>lost-event race guard</strong> buffers early events
+      (<code>pendingAgentEvents</code>) because the first <code>agent:event</code> can arrive before the
+      <code>agent:run</code> round-trip stamps the real <code>runId</code>; the buffer flushes once the runId
+      lands.</li>
+    <li><code>onAgentEvent</code> reduces each streamed event into <code>agentRun</code> (status
+      <code>running → awaiting → done/error/unavailable</code>), accumulating narration, steps, citations,
+      drafts, and a deduped <code>surfaced</code> mail list.</li>
+    <li>When a <code>proposal</code> arrives, status flips to <code>awaiting</code> and the UI shows
+      Approve / Skip. Approving runs the real triage/compose store action, then calls <code>agent:approve</code>
+      with a result summary that flows back to the model.</li>
+    <li><code>CompanionPane</code> renders the run as rich <strong>EmailCards</strong>
+      (Open · Reply · Decompose · Archive · Snooze) plus a “Surfaced mail” section, with
+      <code>cleanAgentText()</code> stripping any leaked ids/markdown as a belt-and-suspenders backstop to the
+      system prompt.</li>
+  </ul>
+
+  <h2><span class="num">5</span>The mental model</h2>
+  <pre><span class="c">You:</span> "what needs me today?"
+  <span class="k">→</span> AgentService gates on <span class="g">features.agent</span> (cloud, tool-capable)
+  <span class="k">→</span> loop: model calls <span class="g">list_pending / search_mail / read_thread</span>   <span class="c">(auto-run, real mail back)</span>
+  <span class="k">→</span> model calls <span class="w">archive_thread</span>  <span class="k">→</span> PROPOSAL emitted, run <span class="w">SUSPENDS</span>
+       <span class="k">→</span> renderer shows Approve / Skip  <span class="k">→</span> you approve
+       <span class="k">→</span> store runs the real archive action <span class="k">→</span> reports outcome <span class="k">→</span> <span class="g">agent:approve</span> resolves
+  <span class="k">→</span> loop resumes, model continues or finishes
+  <span class="k">→</span> <span class="g">final</span> summary (sender+subject prose, no ids), citations rendered as cards</pre>
+
+  <h2>Key files</h2>
+  <div class="filemap">
+    <div class="row"><span class="path">src/main/agent/agent-service.ts</span><span class="desc">The tool-use loop, read-tool execution, propose-and-suspend, citations &amp; grounding.</span></div>
+    <div class="row"><span class="path">src/shared/domain/agent.ts</span><span class="desc">Wire types: AgentToolName, AgentCitation, ProposedAction, AgentEvent.</span></div>
+    <div class="row"><span class="path">src/main/ipc/handlers/agent.ts</span><span class="desc">agent:run / agent:approve / agent:cancel — the bridge between renderer and AgentService.</span></div>
+    <div class="row"><span class="path">src/renderer/src/store.ts</span><span class="desc">runAgent, onAgentEvent reducer, approval flow, lost-event buffer.</span></div>
+    <div class="row"><span class="path">src/renderer/src/components/CompanionPane.tsx</span><span class="desc">EmailCards, Decompose, surfaced-mail list, text sanitation.</span></div>
+  </div>
+
+  <footer>
+    <p>Lumen — Companion agent architecture · propose-and-confirm · cloud-only tool-use loop.</p>
+    <div class="legend">
+      <span><span class="pill read">read</span> auto-executes, grounds the model</span>
+      <span><span class="pill mutate">mutate</span> proposed, awaits your approval</span>
+      <span><span class="pill cloud">cloud-only</span> needs native tool-use (Anthropic / OpenAI)</span>
+    </div>
+  </footer>
+
+</div>
+</body>
+</html>

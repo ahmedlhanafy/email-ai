@@ -7,8 +7,11 @@ dashboard. The whole aesthetic rests on four commitments:
    anything you *operate*. Hierarchy comes from type, not boxes.
 2. **Near-monochrome.** Ink on paper. Color is reserved for meaning, never
    decoration.
-3. **No icons unless a word can't replace them.** Actions are labelled in
-   words. Status is a dot, a hairline, or a weight change.
+3. **Words first, icons where they earn it.** Actions are labelled in words by
+   default. Status is a dot, a hairline, or a weight change. Reach for an icon
+   only when a word would be clumsier than the glyph — a recognized spatial or
+   system action (expand/collapse, open in new window) where the symbol *is* the
+   shorter, clearer label.
 4. **Lines, not fills.** Structure is drawn with 1px hairlines and whitespace.
    Filled surfaces are rare and therefore loud.
 
@@ -166,9 +169,9 @@ safely invertible) and get framed as a card in dark mode.
 ## 4. Iconography
 
 **Default to words.** "Reply", "Archive", "Snooze", "Send" are written, not
-drawn. The app ships with essentially no icon set.
+drawn. Most of the app carries no icons at all.
 
-The few permitted glyphs, in order of preference:
+The marks we draw, in order of preference:
 
 1. **A dot.** `5–6px` circle for status, unread, label, list bullet. The
    workhorse "icon."
@@ -176,12 +179,38 @@ The few permitted glyphs, in order of preference:
    an active filter.
 3. **A drawn ring/circle** for the assistant's identity mark (a 14px bordered
    circle, no glyph inside).
-4. **A bare typographic character** only when truly nothing else works — a `+`
-   on Compose, a `×` close affordance, an arrow `→`. Set in the font, never an
-   icon asset.
+4. **A bare typographic character** for simple inline affordances — a `+` on
+   Compose, a `×` close, an arrow `→`. Set in the font, never an icon asset.
 
-If you're reaching for an icon, first ask whether a word, a weight change, or a
-dot conveys it. It almost always does.
+### When an icon beats a word
+
+A word is the default, but it isn't always the clearest label. Some controls are
+*spatial or system-level gestures* where a familiar glyph reads faster than any
+verb and a written label would feel heavy or redundant. Use an icon there:
+
+- **Expand / collapse** affordances — e.g. the chevron that opens and closes the
+  Companion menu. A `▾`/`▸` carries the state and the action in one mark;
+  "Expand"/"Collapse" labels would be noisier than the thing they describe.
+- **Open in a new window** — e.g. the pop-out control on the compose dialog. The
+  standard pop-out glyph is instantly legible; the verb phrase is not.
+- Other recognized chrome gestures of the same kind (close, back, more) where
+  the symbol is the shorter, clearer label.
+
+Guidelines for the icons we do draw:
+
+- **Lean on the convention.** Only use an icon when its meaning is near-universal
+  (chevron = expand, pop-out = new window). If it needs a tooltip to be
+  understood, it isn't earning its place — use a word.
+- **Match the system.** Monochrome, current `--ink`/`--gray` token, 1–1.5px
+  stroke or a bare typographic glyph. No filled, colored, or multi-tone icons;
+  an icon should look drawn by the same hairline that draws everything else.
+- **Pair with a label when the action is named, not gestural.** Toolbar verbs
+  (Reply, Archive) stay as words; gestures (expand, pop-out, close) can stand
+  alone as a glyph.
+
+If you're reaching for an icon on a *named action*, first ask whether a word, a
+weight change, or a dot conveys it. It usually does. The exception is the
+spatial/system gestures above.
 
 ---
 
@@ -279,7 +308,8 @@ Before shipping a surface, confirm:
 - [ ] Read-text is serif, operate-text is sans.
 - [ ] Every color is a token; no raw hex; no new gray invented.
 - [ ] No accent color except `--ok` / `--danger` / `--focus`, used for meaning.
-- [ ] No icon a word could replace.
+- [ ] No icon a word could replace — unless it's a spatial/system gesture
+      (expand/collapse, open in new window) where the glyph is the clearer label.
 - [ ] Structure is hairlines + whitespace, not borders + fills.
 - [ ] Filled-ink surfaces are reserved for the one loud thing.
 - [ ] It works in dark theme via tokens alone.

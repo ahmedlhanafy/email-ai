@@ -1,0 +1,537 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Brief / Focus Mode — ML/AI Engineering Explainer</title>
+<style>
+  :root{
+    --bg:#0b0d10;
+    --bg-elev:#13161b;
+    --bg-elev2:#171b21;
+    --border:#262c35;
+    --border-soft:#1d222a;
+    --fg:#d7dde5;
+    --fg-dim:#9aa4b1;
+    --fg-faint:#6b7480;
+    --accent:#7cc4ff;
+    --accent2:#b48cff;
+    --green:#6ee7a8;
+    --amber:#f2c879;
+    --red:#ff8d8d;
+    --mono:"SF Mono","JetBrains Mono","Fira Code",ui-monospace,Menlo,Consolas,monospace;
+    --sans:-apple-system,BlinkMacSystemFont,"Segoe UI",Inter,Roboto,Helvetica,Arial,sans-serif;
+  }
+  *{box-sizing:border-box}
+  html{scroll-behavior:smooth}
+  body{
+    margin:0;background:var(--bg);color:var(--fg);
+    font-family:var(--sans);line-height:1.65;font-size:16px;
+    -webkit-font-smoothing:antialiased;
+  }
+  .wrap{max-width:980px;margin:0 auto;padding:56px 28px 120px}
+  header.masthead{
+    border-bottom:1px solid var(--border);padding-bottom:28px;margin-bottom:44px;
+  }
+  .eyebrow{
+    font-family:var(--mono);font-size:12px;letter-spacing:.18em;text-transform:uppercase;
+    color:var(--accent);margin:0 0 14px;
+  }
+  h1{
+    font-size:34px;line-height:1.15;margin:0 0 14px;font-weight:680;letter-spacing:-.01em;
+  }
+  .sub{color:var(--fg-dim);font-size:16.5px;max-width:72ch;margin:0}
+  h2{
+    font-size:23px;margin:54px 0 16px;font-weight:660;letter-spacing:-.01em;
+    padding-top:14px;border-top:1px solid var(--border-soft);
+  }
+  h2 .num{
+    font-family:var(--mono);font-size:14px;color:var(--accent2);margin-right:10px;
+    vertical-align:middle;
+  }
+  h3{font-size:17px;margin:30px 0 10px;font-weight:620;color:#e6ebf1}
+  p{margin:12px 0;color:var(--fg)}
+  a{color:var(--accent);text-decoration:none}
+  a:hover{text-decoration:underline}
+  code{
+    font-family:var(--mono);font-size:13px;background:var(--bg-elev2);
+    border:1px solid var(--border-soft);border-radius:5px;padding:1px 6px;color:#cfd8e3;
+    white-space:nowrap;
+  }
+  code.cite{color:var(--accent);background:#101926;border-color:#1b2a3d}
+  pre{
+    background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;
+    padding:18px 20px;overflow-x:auto;margin:18px 0;
+    box-shadow:0 1px 0 rgba(255,255,255,.02) inset;
+  }
+  pre code{
+    background:none;border:none;padding:0;white-space:pre;font-size:12.8px;
+    line-height:1.6;color:#d4dbe4;
+  }
+  .tok-key{color:#9fd0ff}
+  .tok-str{color:#8fe3b0}
+  .tok-com{color:#5d6572;font-style:italic}
+  .tok-num{color:#f2c879}
+  .tok-kw{color:#c79bff}
+  ul,ol{margin:12px 0;padding-left:22px}
+  li{margin:7px 0}
+  .lead-box{
+    background:linear-gradient(180deg,#121821,#0f141b);
+    border:1px solid #21303f;border-left:3px solid var(--accent);
+    border-radius:10px;padding:20px 24px;margin:24px 0;
+  }
+  .lead-box p{margin:8px 0;color:#cdd8e4}
+  .note{
+    background:var(--bg-elev);border:1px solid var(--border);border-left:3px solid var(--amber);
+    border-radius:8px;padding:14px 18px;margin:20px 0;font-size:14.5px;color:var(--fg-dim);
+  }
+  .note strong{color:var(--amber)}
+  .warn{border-left-color:var(--red)}
+  .warn strong{color:var(--red)}
+  table{
+    width:100%;border-collapse:collapse;margin:20px 0;font-size:13.5px;
+    border:1px solid var(--border);border-radius:10px;overflow:hidden;
+  }
+  th,td{text-align:left;padding:10px 14px;border-bottom:1px solid var(--border-soft);vertical-align:top}
+  th{background:var(--bg-elev2);color:var(--fg-dim);font-weight:600;font-size:12px;
+     text-transform:uppercase;letter-spacing:.06em}
+  tr:last-child td{border-bottom:none}
+  td code{white-space:normal}
+  .pipe{
+    margin:26px 0;background:var(--bg-elev);border:1px solid var(--border);
+    border-radius:12px;padding:6px 10px;overflow-x:auto;
+  }
+  .pipe pre{background:none;border:none;margin:0;padding:14px}
+  .pipe pre code{color:#aeb9c6;font-size:12px;line-height:1.55}
+  .stage-tag{
+    display:inline-block;font-family:var(--mono);font-size:11px;letter-spacing:.08em;
+    text-transform:uppercase;padding:2px 8px;border-radius:20px;margin-right:8px;
+    border:1px solid;vertical-align:middle;
+  }
+  .s-det{color:var(--green);border-color:#27502f;background:#0f1a13}
+  .s-llm{color:var(--accent2);border-color:#3a2d52;background:#15101f}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin:20px 0}
+  @media(max-width:720px){.grid2{grid-template-columns:1fr}}
+  .card{
+    background:var(--bg-elev);border:1px solid var(--border);border-radius:10px;padding:16px 18px;
+  }
+  .card h4{margin:0 0 8px;font-size:14.5px;color:#e6ebf1}
+  .card p,.card li{font-size:13.5px;color:var(--fg-dim)}
+  .taxon{display:grid;grid-template-columns:repeat(4,1fr);gap:12px;margin:20px 0}
+  @media(max-width:720px){.taxon{grid-template-columns:1fr 1fr}}
+  .slot{border:1px solid var(--border);border-radius:10px;padding:14px;background:var(--bg-elev)}
+  .slot .name{font-family:var(--mono);font-size:12px;letter-spacing:.05em;margin-bottom:6px}
+  .slot.hero .name{color:#ff9d6b}
+  .slot.pending .name{color:var(--accent)}
+  .slot.awaiting .name{color:var(--amber)}
+  .slot.fyi .name{color:var(--fg-faint)}
+  .slot p{font-size:12.5px;color:var(--fg-dim);margin:6px 0 0}
+  .slot .who{font-size:11px;font-family:var(--mono);color:var(--fg-faint);margin-top:8px}
+  .kv{font-family:var(--mono);font-size:13px}
+  .kv b{color:var(--accent)}
+  footer{margin-top:60px;padding-top:24px;border-top:1px solid var(--border);
+    color:var(--fg-faint);font-size:13px}
+  .pill{font-family:var(--mono);font-size:11px;border:1px solid var(--border);border-radius:20px;
+    padding:2px 9px;color:var(--fg-dim);margin-right:6px;white-space:nowrap;display:inline-block;margin-top:4px}
+  .toc{display:flex;flex-wrap:wrap;gap:8px;margin:8px 0 0}
+  .toc a{font-family:var(--mono);font-size:12px;border:1px solid var(--border);border-radius:6px;
+    padding:4px 9px;color:var(--fg-dim)}
+  .toc a:hover{border-color:var(--accent);color:var(--accent);text-decoration:none}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<header class="masthead">
+  <p class="eyebrow">email-ai · companion architecture · engineering notes</p>
+  <h1>Brief / Focus Mode — how it actually works at the ML level</h1>
+  <p class="sub">A precise teardown of the editorial "morning brief" surface in this Electron mail client: a deterministic retrieval-and-scoring stage feeding exactly one JSON-mode LLM call. No custom-trained model — just prompt-engineered foundation-model inference through the Vercel AI SDK, with strict client-side grounding.</p>
+  <div class="toc">
+    <a href="#tldr">TL;DR</a>
+    <a href="#pipeline">Pipeline</a>
+    <a href="#gather">Pre-filtering</a>
+    <a href="#prompt">Prompt &amp; schema</a>
+    <a href="#mlreality">ML reality check</a>
+    <a href="#routing">Routing &amp; params</a>
+    <a href="#ux">Focus UX</a>
+    <a href="#cache">Caching</a>
+    <a href="#glossary">Glossary</a>
+  </div>
+</header>
+
+<!-- ============ TL;DR ============ -->
+<section id="tldr">
+<h2><span class="num">01</span>TL;DR</h2>
+<div class="lead-box">
+  <p><strong>It is a two-stage retrieve-then-generate pipeline.</strong> Stage 1 is fully offline and deterministic: it pulls inbox threads, extracts hand-coded features (direction, age, unread, deadline regex, AI category), assigns each thread a <em>slot</em> by heuristic, scores it with a transparent weighted sum, and keeps the top 18.</p>
+  <p><strong>Stage 2 is exactly one JSON-mode LLM call.</strong> The model receives only the 18 compressed candidates (no raw bodies) plus deterministic true-counts, and is asked to pick a single "hero," write editorial prose, and emit ids. The ranking and slotting are <em>code-driven</em>; the LLM contributes hero selection + natural-language framing only.</p>
+  <p><strong>There is no trained ranking model anywhere.</strong> All "intelligence" is either deterministic scoring code or zero-shot judgment from a frontier foundation model (default <code>claude-sonnet-4-6</code> via Anthropic). Every LLM-emitted id is re-grounded to a real Stage-1 candidate; hallucinated ids are dropped and a bad/empty response suppresses the brief entirely (<code>aiAvailable:false</code>).</p>
+</div>
+<p>Implementation lives in <code class="cite">src/main/brief/brief-service.ts</code> (the pipeline), <code class="cite">src/main/ai/cloud-provider.ts</code> + <code class="cite">src/main/ai/ai-service.ts</code> (the AI SDK backend &amp; per-feature routing), and <code class="cite">src/renderer/src/components/BriefPane.tsx</code> (the Focus-mode surface).</p>
+</section>
+
+<!-- ============ PIPELINE ============ -->
+<section id="pipeline">
+<h2><span class="num">02</span>End-to-end pipeline</h2>
+<p>
+  <span class="stage-tag s-det">Stage 1 — deterministic</span>
+  <span class="stage-tag s-llm">Stage 2 — one LLM call</span>
+  Everything green runs in local JS with no model; the single purple box is the only inference.
+</p>
+
+<div class="pipe">
+<pre><code>┌──────────────────────────────────────────────────────────────────────────────┐
+│  STAGE 1 · DETERMINISTIC  (offline, no model)            brief-service.ts      │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+  repos.threads.list({folder:'inbox', limit:150})              :140   ── inbox only,
+        │   (already bounded by sync-window cutoff upstream)            capped at 150
+        ▼
+  per-thread messages  →  sort asc by date  →  skip empty       :145-149
+        │
+        ▼
+  FEATURE EXTRACTION                                            :151-170
+   last / lastInbound / lastOutbound · hasPriorInbound
+   ageMs · unread · aiCategory · directlyAddressed
+   deadlinePhrase  ← DEADLINE_RE regex + ~50-char window       :33,:167-170
+        │
+        ▼
+  SLOTTING HEURISTIC  (no slot ⇒ drop)                          :172-182
+   awaiting | pending | fyi
+        │
+        ▼
+  SCORE = weighted sum  (categoryBase + inbound + unread +      :184-202
+          deadline + addressed + age·5(≤30) + escalation)
+        │
+        ▼
+  sort desc  →  TOP_K = 18  →  re-index 0..N                    :241-244
+        │
+        ▼
+  signature = Σ(threadId:waitingSince:unread)                   :108-110
+        │
+        ├─ cache hit & < 5min  ─────────────────────────────►  return cached brief
+        ├─ 0 candidates  ──────────────────────────────────►  emptyBrief()  (no LLM)
+        ▼
+  serialize candidates → compact JSON (200-char snippets,       :301-312
+   ageHours int, slot, category, tags) + TRUE COUNTS            :316-320
+
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  STAGE 2 · LLM  (exactly one JSON-mode chat call)        feature:'brief'       │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+  ai.chat([system, user],                                       :322-352
+          { json:true, temperature:0, maxTokens:700 })
+        │   route → Anthropic → claude-sonnet-4-6  (default)
+        ▼   streamText() under the hood, concatenated to one string
+  raw text  →  JSON.parse  →  zod safeParse (llmBriefSchema)    :355-369
+        │            (parse/validate fail ⇒ aiAvailable:false)
+        ▼
+┌──────────────────────────────────────────────────────────────────────────────┐
+│  STAGE 3 · GROUNDING / ASSEMBLY  (deterministic)         assemble() :378-463   │
+└──────────────────────────────────────────────────────────────────────────────┘
+
+  for each LLM id:  must exist in candidate map (drop if not)   :396
+                    dedupe via `used` set (hero>pending>aw>fyi) :397
+                    enforce Stage-1 slot (hero exempt)          :402
+                    merge LLM prose OVER deterministic anchors  :404-416
+        │
+        ▼
+  Brief { eyebrow, lede, hero, pending[], awaiting[], fyi[], counts }
+        │
+        ▼   IPC  brief:get  →  BriefResult discriminated union
+  RENDERER · BriefPane.tsx  →  magazine layout (hero → pending → awaiting → fyi)</code></pre>
+</div>
+</section>
+
+<!-- ============ GATHER ============ -->
+<section id="gather">
+<h2><span class="num">03</span>Data gathering &amp; pre-filtering — what the model sees</h2>
+<p>The model never sees the inbox. It sees a heavily compressed extract of <strong>at most 18 threads</strong>. Three independent mechanisms bound the input.</p>
+
+<h3>Source set &amp; the sync-window cutoff</h3>
+<p>Candidates come from <code>repos.threads.list({ accountIds, folder:'inbox', limit:150 })</code> (<code class="cite">brief-service.ts:140</code>) — inbox threads only, capped at 150, optionally scoped to specific accounts. Crucially, the brief service has <em>no</em> notion of the sync window itself: the <code>syncSince</code> epoch-ms cutoff is enforced <strong>upstream at sync/backfill time</strong> inside the provider adapters (e.g. <code class="cite">gmail-provider.ts:340</code>, <code>const since = this.deps.syncSinceMs?.()</code>). Anything older than the cutoff was never pulled into local storage, so the brief implicitly only ever sees threads inside the window. A <code>null</code> cutoff means a rolling last-3-months window (<code>DEFAULT_SYNC_WINDOW_MONTHS</code>, <code class="cite">config.ts:62</code>); changing it re-walks each account and reshapes the candidate pool.</p>
+
+<h3>Per-thread feature extraction</h3>
+<p>For each non-empty thread, messages are sorted ascending by date and the following signals are derived (<code class="cite">brief-service.ts:151-170</code>):</p>
+<ul>
+  <li><code>last</code> = most recent message; <code>lastIsInbound = !isSelf(last)</code> — direction is decided against a lowercased "self" set of all account emails + aliases (<code class="cite">:248-259</code>).</li>
+  <li><code>lastInbound</code> / <code>lastOutbound</code> (last message in each direction), <code>hasPriorInbound</code>.</li>
+  <li><code>ageMs = now − last.date</code>; <code>unread = t.unreadCount &gt; 0</code>.</li>
+  <li><code>aiCategory</code> — the first non-<code>manual</code> label whose name is in <code>AI_CATEGORIES</code> (<code class="cite">:13-21,:160-161</code>). These categories are themselves produced by a <em>separate</em> on-device labeling feature, not by the brief.</li>
+  <li><code>directlyAddressed</code> — self appears in <code>last.to</code> (vs cc/bcc fan-out) (<code class="cite">:164</code>).</li>
+  <li><code>deadlinePhrase</code> — <code>DEADLINE_RE</code> (<code class="cite">:33</code>) is run over <code>lastInbound.bodyText || snippet</code>; on a hit, a ~50-char window around the match is extracted via <code>surroundingPhrase()</code> (<code class="cite">:167-170,:262-270</code>).</li>
+</ul>
+
+<h3>Truncation budget</h3>
+<p>Three caps keep the prompt small and predictable:</p>
+<div class="grid2">
+  <div class="card"><h4>TOP_K = 18</h4><p>After scoring, candidates are sorted descending and only the top 18 survive (<code class="cite">:27,:241-244</code>), re-indexed <code>0..N</code>. This bounds prompt size and is the primary input-budgeting control on the cloud path.</p></div>
+  <div class="card"><h4>SNIPPET_CAP = 200</h4><p>Each candidate's snippet is sliced to 200 chars (<code class="cite">:28,:229,:305</code>). No message bodies are ever sent — only extracted signals.</p></div>
+  <div class="card"><h4>ageHours collapse</h4><p>Age is sent as an integer hour count (<code>round(ageMs/HOUR_MS)</code>), not a timestamp, shaving tokens.</p></div>
+  <div class="card"><h4>maxTokens = 700</h4><p>Output is bounded at 700 tokens (320 for the catch-up group summary). There is <em>no</em> token-counting against the model's context window — the fixed caps above are the whole strategy.</p></div>
+</div>
+
+<div class="note"><strong>Note:</strong> The advertised <code>contextWindow</code> capability (200k for sonnet/opus/haiku, etc., from <code class="cite">ai-service.ts:63-81</code>) is a hint for sizing packed context on small on-device models. The cloud brief path does <em>not</em> auto-truncate against it; it relies entirely on TOP_K + snippet caps + the small <code>maxTokens</code> ceiling.</p></div>
+</section>
+
+<!-- ============ PROMPT ============ -->
+<section id="prompt">
+<h2><span class="num">04</span>Prompt &amp; structured output</h2>
+
+<h3>The hero / pending / awaiting / FYI taxonomy</h3>
+<p>Every candidate is bucketed into a <em>slot</em>. The slot is assigned <strong>deterministically in code</strong> by the slotting heuristic (direction + age + AI category). The LLM only ever selects <em>which</em> non-null candidate becomes the hero.</p>
+
+<div class="pipe">
+<pre><code>SLOTTING HEURISTIC  (brief-service.ts:172-182)
+
+  if (!lastIsInbound && hasPriorInbound && ageMs > DAY_MS)              slot = 'awaiting'
+  else if (lastIsInbound && (!aiCategory || !FYI_CATEGORIES.has(aiCategory)))  slot = 'pending'
+  else if (aiCategory && FYI_CATEGORIES.has(aiCategory))               slot = 'fyi'
+  else continue   // matches no slot ⇒ thread is dropped
+
+  FYI_CATEGORIES = { 'Newsletter', 'Social', 'FYI', 'Receipt' }        (:11)</code></pre>
+</div>
+
+<div class="taxon">
+  <div class="slot hero"><div class="name">hero</div><p>The single most important thing. One item or null. <strong>The only slot the LLM controls</strong> — it may promote a <code>pending</code> candidate to hero, or set null if nothing is urgent.</p><div class="who">chosen by LLM</div></div>
+  <div class="slot pending"><div class="name">pending</div><p>Inbound, non-FYI: things you owe a response on. The ranked to-do tail, ordered by Stage-1 <code>score</code>.</p><div class="who">decided in code</div></div>
+  <div class="slot awaiting"><div class="name">awaiting</div><p>Last message was outbound &amp; older than a day: the ball is in someone else's court. Situational awareness only.</p><div class="who">decided in code</div></div>
+  <div class="slot fyi"><div class="name">fyi</div><p>Inbound with an FYI-type category (Newsletter / Social / FYI / Receipt). Safe-to-ignore low priority.</p><div class="who">decided in code</div></div>
+</div>
+
+<h3>Serialized context (per candidate)</h3>
+<p>Each surviving candidate is reshaped into a compact object before <code>JSON.stringify</code> — not a raw email (<code class="cite">brief-service.ts:301-312</code>):</p>
+<pre><code><span class="tok-kw">const</span> context = candidates.map(c =&gt; ({
+  <span class="tok-key">id</span>: c.id,                       <span class="tok-com">// stable 0..N index, the only handle the LLM gets</span>
+  <span class="tok-key">from</span>: c.fromName,
+  <span class="tok-key">subject</span>: c.subject,
+  <span class="tok-key">snippet</span>: c.snippet.slice(<span class="tok-num">0</span>, <span class="tok-num">200</span>),
+  <span class="tok-key">slot</span>: c.slot,                   <span class="tok-com">// authoritative — LLM may not change it (except hero)</span>
+  <span class="tok-key">category</span>: c.aiCategory,
+  <span class="tok-key">tags</span>: c.tags,
+  <span class="tok-key">ageHours</span>: Math.round(c.ageMs / HOUR_MS),
+  <span class="tok-key">deadline</span>: c.deadlinePhrase ?? <span class="tok-kw">null</span>,
+  <span class="tok-key">unread</span>: c.unread
+}))</code></pre>
+
+<h3>System prompt — persona + anti-hallucination rules</h3>
+<p>The system message (<code class="cite">:326-342</code>) sets a "calm morning brief" persona, embeds the literal required JSON shape inline, and enforces grounding rules. Verbatim key lines:</p>
+<pre><code><span class="tok-com">// system prompt RULES (verbatim, brief-service.ts:326-342)</span>
+<span class="tok-str">'- ONLY use ids from the provided candidates. NEVER invent ids, people, topics, or facts.'</span>
+<span class="tok-str">'- Use each id AT MOST ONCE across hero/pending/awaiting/fyi.'</span>
+<span class="tok-str">"- Put each item where its candidate's slot says. The hero may be PROMOTED from a"</span>
+<span class="tok-str">"  'pending' candidate; set hero to null when nothing is urgent."</span>
+<span class="tok-str">'- The ONLY numbers you may state in the lede are the true counts given below.'</span>
+<span class="tok-str">'  Do not invent or estimate any other figure...'</span></code></pre>
+
+<h3>User prompt — deterministic true counts</h3>
+<p>The lede is the one part of the output with no per-item grounding (it's prose about volume), so the counts it may cite are injected as ground truth, computed in code at <code class="cite">:316-320</code> (<code class="cite">:345-350</code>):</p>
+<pre><code>True counts (use ONLY these in the lede): {pending} pending on you,
+{awaiting} awaiting others, {fyi} FYI, {total} total candidates.
+
+Inbox candidates ({N}):
+
+{JSON.stringify(context)}</code></pre>
+
+<h3>Structured output — JSON by instruction, zod for validation</h3>
+<p>This is the subtle part. The call passes <code>{ json:true }</code>, but <strong>there is no provider-native <code>response_format</code>, no <code>generateObject</code>, and no JSON Schema sent to the model.</strong> JSON mode is enforced by <em>instruction only</em>: <code>jsonInstruction()</code> (<code class="cite">cloud-provider.ts:368-380</code>) appends <code>"Respond with ONLY a single valid JSON object. No prose, no markdown fences."</code> Since the brief passes no <code>jsonSchema</code>, the zod schema is used purely for <strong>client-side validation</strong> after the fact.</p>
+<p>The model's raw output is <code>JSON.parse</code>'d (suppress on failure, <code class="cite">:355-360</code>) then <code>safeParse</code>'d against <code>llmBriefSchema</code> (<code class="cite">:362-369</code>):</p>
+<pre><code><span class="tok-kw">const</span> briefItemSchema = z.object({
+  <span class="tok-key">id</span>: z.number(),
+  <span class="tok-key">title</span>: z.string().optional(),
+  <span class="tok-key">summary</span>: z.string().optional(),
+  <span class="tok-key">actionVerb</span>: z.string().optional(),
+  <span class="tok-key">reasons</span>: z.array(z.string()).optional(),
+  <span class="tok-key">deadline</span>: z.string().nullable().optional()
+})
+<span class="tok-kw">const</span> llmBriefSchema = z.object({
+  <span class="tok-key">lede</span>: z.string().min(<span class="tok-num">1</span>),
+  <span class="tok-key">hero</span>: z.number().nullable(),       <span class="tok-com">// the only ranking decision the LLM owns</span>
+  <span class="tok-key">heroTitle</span>: z.string().optional(),
+  <span class="tok-key">heroSummary</span>: z.string().optional(),
+  <span class="tok-key">heroDeadline</span>: z.string().nullable().optional(),
+  <span class="tok-key">heroActionVerb</span>: z.string().optional(),
+  <span class="tok-key">heroReasons</span>: z.array(z.string()).optional(),
+  <span class="tok-key">pending</span>: z.array(briefItemSchema),
+  <span class="tok-key">awaiting</span>: z.array(briefItemSchema),
+  <span class="tok-key">fyi</span>: z.array(z.object({ <span class="tok-key">id</span>: z.number(), <span class="tok-key">title</span>: z.string().optional() }))
+})</code></pre>
+
+<h3>Grounding &amp; assembly — the model proposes, code disposes</h3>
+<p>The LLM payload (ids + prose) is deliberately <em>distinct</em> from the final <code>BriefItem</code> shape (<code class="cite">shared/domain/brief.ts:4-45</code>). <code>assemble()</code> (<code class="cite">:378-463</code>) reassembles the real brief by merging LLM prose over deterministic anchors. Per item, <code>build()</code>:</p>
+<ul>
+  <li>drops any id not in the candidate map — <strong>anti-hallucination</strong> (<code class="cite">:396</code>);</li>
+  <li>dedupes across slots via a <code>used</code> set, highest priority wins: <code>hero &gt; pending &gt; awaiting &gt; fyi</code> (<code class="cite">:397</code>);</li>
+  <li>re-grounds the slot: <code>if (slot !== 'hero' &amp;&amp; c.slot !== slot) return null</code> (<code class="cite">:402</code>) — Stage-1's slot is authoritative; the model cannot flip an <code>awaiting</code> into a <code>pending</code>;</li>
+  <li>merges LLM prose <em>over</em> deterministic anchors, falling back to <code>c.subject</code>, <code>c.tags</code>, <code>c.deadlinePhrase</code>, and a slot verb (<code>verbFor</code>: pending→'Reply' else 'Open', <code class="cite">:382</code>) when prose is missing (<code class="cite">:404-416</code>).</li>
+</ul>
+</section>
+
+<!-- ============ ML REALITY ============ -->
+<section id="mlreality">
+<h2><span class="num">05</span>The "ML" reality check</h2>
+<div class="note warn"><strong>There is no custom-trained model in this feature.</strong> No learned ranker, no embeddings, no fine-tune, no classifier weights. Saying "the AI ranks your inbox" would be misleading. What actually ranks the inbox is a hand-written weighted-sum scoring function; what the foundation model contributes is hero selection and natural-language framing.</p>
+
+<h3>Where the intelligence actually comes from</h3>
+<div class="grid2">
+  <div class="card">
+    <h4>Deterministic code (the ranking)</h4>
+    <ul>
+      <li>Slot assignment for pending / awaiting / fyi — pure heuristic.</li>
+      <li>The score that decides <em>which 18 survive</em> and the stable fallback order.</li>
+      <li>Deadline detection (regex), direction, unread, escalation.</li>
+      <li>Anti-hallucination grounding, dedupe, slot enforcement, true counts.</li>
+    </ul>
+  </div>
+  <div class="card">
+    <h4>Foundation model (the judgment + prose)</h4>
+    <ul>
+      <li>Picks the single hero (incl. promoting a pending item).</li>
+      <li>Writes the editorial lede, hero summary, titles, reasons, action verbs.</li>
+      <li>Zero-shot — no in-context examples beyond the persona/format spec.</li>
+      <li>Everything it emits is bounded by code: ids re-grounded, counts pre-supplied, slots enforced.</li>
+    </ul>
+  </div>
+</div>
+
+<h3>The transparent scoring function</h3>
+<p>The "ranking model" is this weighted sum (<code class="cite">brief-service.ts:184-202</code>). It is fully interpretable and contains zero learned parameters:</p>
+<pre><code><span class="tok-kw">let</span> score =
+    categoryBase          <span class="tok-com">// 'Action needed'→50, 'Awaiting reply'→20, 'Meeting'→15, else 0</span>
+  + (lastIsInbound   ? <span class="tok-num">40</span> : <span class="tok-num">0</span>)
+  + (unread          ? <span class="tok-num">15</span> : <span class="tok-num">0</span>)
+  + (deadlineCue     ? <span class="tok-num">35</span> : <span class="tok-num">0</span>)
+  + (directlyAddressed ? <span class="tok-num">20</span> : <span class="tok-num">0</span>)
+  + Math.min(ageDays * <span class="tok-num">5</span>, <span class="tok-num">30</span>)   <span class="tok-com">// age, capped at +30</span>
+  + (escalates       ? <span class="tok-num">25</span> : <span class="tok-num">0</span>)  <span class="tok-com">// ESCALATION_RE on subject+snippet</span></code></pre>
+
+<p><strong>Bottom line:</strong> this is prompt-engineered LLM inference via the Vercel AI SDK, layered on top of a deterministic retrieval-and-scoring engine, with per-feature model routing. The foundation model is treated as a constrained renderer of judgment and prose, never as the source of truth for which threads matter or where they belong. If the model is unreachable or returns garbage, the brief is suppressed rather than faked.</p>
+</section>
+
+<!-- ============ ROUTING ============ -->
+<section id="routing">
+<h2><span class="num">06</span>Model routing &amp; inference params</h2>
+
+<h3>Per-feature routing</h3>
+<p>Routing is per-feature, not global. The unit is an <code>AiRoute = { provider, model }</code>, one per feature in <code>AiFeature = 'labeling' | 'brief' | 'agent' | 'ask' | 'reply'</code> (<code class="cite">shared/domain/ai.ts:7</code>). The brief's LLM call tags itself <code>feature:'brief'</code> (<code class="cite">brief-service.ts:352</code>), and <code>AiService.resolveRoute('brief')</code> (<code class="cite">ai-service.ts:209-226</code>) looks up <code>cfg.aiRouting['brief']</code>.</p>
+<p>Defaults (<code class="cite">config.ts:90-96</code>): labeling / ask / reply run on-device (Ollama), while <strong>brief and agent route to Anthropic cloud</strong>. Because the brief route is <code>{ provider:'anthropic', model:null }</code>, the <code>null</code> resolves to <code>CLOUD_DEFAULT_MODEL['anthropic']</code> = <code>claude-sonnet-4-6</code> (<code class="cite">config.ts:56-59</code>, applied at <code class="cite">ai-service.ts:225</code>).</p>
+<div class="note"><strong>Not cloud-locked:</strong> unlike the <code>agent</code> feature (which needs native tool-use and is cloud-only), the brief uses a plain JSON <code>chat()</code> call — so it <em>can</em> be routed to Ollama if the user changes the route. The default just happens to be Anthropic.</div>
+
+<h3>The AI SDK backend — streamText only</h3>
+<p>The backend is the <strong>Vercel AI SDK</strong> (<code>ai</code>) with <code>@ai-sdk/anthropic</code> and <code>@ai-sdk/openai</code> (<code class="cite">cloud-provider.ts:13-25</code>). There is no <code>generateText</code>/<code>generateObject</code>; everything — including the non-streaming <code>chat()</code> the brief uses — goes through <code>streamText</code> and concatenates the stream into one string (<code class="cite">cloud-provider.ts:90-117</code>). Keys are BYOK from a <code>SecretStore</code>, never config; only a <code>hasKey</code> boolean is ever exposed (<code class="cite">ai-service.ts:49-52,184-192</code>).</p>
+
+<h3>Inference parameters</h3>
+<table>
+  <tr><th>Param</th><th>Brief value</th><th>Source / notes</th></tr>
+  <tr><td>feature</td><td><code>'brief'</code></td><td>selects the per-feature route</td></tr>
+  <tr><td>provider / model</td><td><code>anthropic</code> / <code>claude-sonnet-4-6</code></td><td>default route + <code>CLOUD_DEFAULT_MODEL</code></td></tr>
+  <tr><td>temperature</td><td><code>0</code></td><td>deterministic. Omitted for OpenAI reasoning models (<code>/^(o\d|gpt-5)/i</code>) which reject custom temperature (<code class="cite">cloud-provider.ts:327</code>)</td></tr>
+  <tr><td>maxTokens</td><td><code>700</code></td><td>main brief. Catch-up group summary uses <code>320</code> (<code class="cite">catchup-service.ts:154</code>)</td></tr>
+  <tr><td>json</td><td><code>true</code></td><td>instruction-only JSON mode; no native <code>response_format</code>, no schema sent</td></tr>
+  <tr><td>structured output</td><td>zod, client-side</td><td><code>llmBriefSchema.safeParse</code> after <code>JSON.parse</code>; fail ⇒ <code>aiAvailable:false</code></td></tr>
+  <tr><td>timeout</td><td>120s + caller signal</td><td><code>requestSignal()</code> (<code class="cite">types.ts:180-183</code>)</td></tr>
+  <tr><td>prompt caching</td><td>not used</td><td>Brief does not pass <code>cacheableContext</code>; Anthropic ephemeral caching available but unused here</td></tr>
+</table>
+<p>For OpenAI reasoning models the SDK floors <code>maxOutputTokens</code> to <code>max(opts.maxTokens, 8192)</code> so reasoning tokens don't truncate the JSON, and sets <code>reasoningEffort:'low'</code> when no tools are present (<code class="cite">cloud-provider.ts:317-347</code>). If no backend is reachable, <code>resolveAvailable()</code> throws <code>NoChatBackendError</code>, caught in <code>getBrief</code> (<code class="cite">brief-service.ts:127</code>) → <code>{ aiAvailable:false }</code>.</p>
+</section>
+
+<!-- ============ UX ============ -->
+<section id="ux">
+<h2><span class="num">07</span>Focus Mode UX &amp; regeneration triggers</h2>
+<p>"Focus mode" (internally <code>briefMode</code>, a single boolean at <code class="cite">store.ts:357-358</code>) replaces the two-pane inbox+detail layout with a single full-width AI-authored brief. It is a segmented control in the title bar, shown only in the mail view when not searching (<code class="cite">TitleBar.tsx:76</code>). List mode is the "do work" surface; Focus is the "what should I do" surface — and the brief's own actions deliberately drop the user <em>back into List</em> to act (<code>surface()</code>/<code>replyTo()</code> call <code>setBriefMode(false)</code>, <code class="cite">BriefPane.tsx:46-55</code>).</p>
+
+<h3>Request &amp; state</h3>
+<p>Three store fields back the pane (<code class="cite">store.ts:353-360</code>): <code>brief</code>, <code>briefLoading</code>, and <code>briefAiAvailable</code> (defaults <code>true</code> so the "connect a model" screen doesn't flash before we know). The fetch is a single IPC round-trip <code>invoke('brief:get', {})</code> (<code class="cite">store.ts:1814-1823</code>), and the response is the discriminated union <code>{ aiAvailable:true; brief } | { aiAvailable:false }</code> (<code class="cite">brief.ts:48-50</code>). The renderer never fabricates a brief: on <code>aiAvailable:false</code> it clears <code>brief</code> to null and shows guidance.</p>
+
+<h3>Regeneration triggers — no manual button</h3>
+<p>Consistent with the project's "mail must refresh itself / no sync-now button" stance, there are exactly three trigger paths and zero "regenerate" buttons:</p>
+<ol>
+  <li><strong>Lazy first load on toggle</strong> — entering Focus with no cached brief calls <code>loadBrief()</code> (<code class="cite">store.ts:1809-1812</code>).</li>
+  <li><strong>Self-heal on mount</strong> — <code>BriefPane</code> mounting with no brief and nothing in flight fetches once (<code class="cite">BriefPane.tsx:39-43</code>).</li>
+  <li><strong>Quiet regeneration on real sync deltas</strong> — in <code>onChangeset</code>, after reconciling threads, only if Focus is active (<code class="cite">store.ts:2309-2310</code>):</li>
+</ol>
+<pre><code><span class="tok-com">// In Focus mode the brief quietly regenerates when sync brings real changes (no manual button).</span>
+<span class="tok-kw">if</span> (get().briefMode) <span class="tok-kw">void</span> get().loadBrief()</code></pre>
+<p>The <code>briefMode</code> guard avoids burning LLM calls regenerating a brief nobody is looking at. The brief is also triggered by the agent service (<code class="cite">agent-service.ts:328</code>) via the same <code>brief:get</code> handler (<code class="cite">features.ts:11</code>).</p>
+
+<h3>Loading / empty / error precedence</h3>
+<ul>
+  <li><strong>(a) First load</strong> — <code>briefLoading &amp;&amp; !brief</code> → a calm "Reading your inbox…" line. It gates on <code>!brief</code>, so on <em>regeneration</em> the old brief stays on screen — no spinner flash, no blanking (<code class="cite">BriefPane.tsx:61-67</code>).</li>
+  <li><strong>(b) AI unavailable</strong> — <code>!briefAiAvailable</code> → an empty state "Connect a model to use Focus mode" with an "Open Settings" CTA (<code class="cite">:70-85</code>).</li>
+  <li><strong>(c) Null fallback</strong> — same "Reading your inbox…" line (<code class="cite">:88-93</code>).</li>
+</ul>
+<div class="note warn"><strong>Known gap:</strong> <code>loadBrief()</code> has no <code>catch</code>. A rejected <code>brief:get</code> propagates as an unhandled rejection and falls through to case (c), so a failed fetch is visually indistinguishable from a slow first load (appears stuck on "Reading your inbox…").</div>
+<p>The four rendered sections map cleanly to attention: loud hero → numbered actionable pending list → muted "waiting on others" → muted FYI, closing on a signed footer that draws the "caught up below this line" boundary. The "all caught up" case (hero null + all lists empty) only changes footer copy; it is not an error.</p>
+</section>
+
+<!-- ============ CACHE ============ -->
+<section id="cache">
+<h2><span class="num">08</span>Caching &amp; performance</h2>
+<div class="grid2">
+  <div class="card">
+    <h4>Signature-based cache (5 min TTL)</h4>
+    <p>A signature is built from <code>threadId:waitingSince:unread</code> over the candidate set (<code class="cite">:108-110</code>). If it matches the last brief <em>and</em> we're within <code>CACHE_TTL_MS = 5min</code> (<code class="cite">:30</code>), the cached brief is returned with <strong>no LLM call</strong>. <code>lastBrief</code> holds <code>{ brief, generatedAt, signature }</code> (<code class="cite">:88,:134</code>).</p>
+  </div>
+  <div class="card">
+    <h4>Empty-inbox short-circuit</h4>
+    <p>Zero candidates → a deterministic <code>emptyBrief()</code> ("Your inbox is clear…") with no LLM (<code class="cite">:104-106,:272-284</code>). This structurally prevents the model from fabricating an "overnight volume" lede over an empty inbox.</p>
+  </div>
+  <div class="card">
+    <h4>No partial / incremental generation</h4>
+    <p>Each regeneration is a full Stage-1 rebuild plus, only if the signature changed, one full LLM call. There is no per-item incremental update — the signature cache is the only incremental optimization.</p>
+  </div>
+  <div class="card">
+    <h4>Cost containment</h4>
+    <p>Inputs are capped (18 candidates, 200-char snippets), output is capped (<code>maxTokens 700</code>), <code>temperature 0</code> for reproducibility, and the <code>briefMode</code> render guard skips regeneration when the pane is hidden. Prompt caching is <em>not</em> enabled, so each changed-signature call re-sends the full context.</p>
+  </div>
+</div>
+<p>The two layers of "what bounds cost/latency": the <strong>cache + empty short-circuit</strong> decide whether the LLM runs at all, and the <strong>TOP_K + snippet + maxTokens caps</strong> bound how big the call is when it does.</p>
+</section>
+
+<!-- ============ GLOSSARY ============ -->
+<section id="glossary">
+<h2><span class="num">09</span>Glossary / components</h2>
+<table>
+  <tr><th>File</th><th>Role</th></tr>
+  <tr><td><code>src/main/brief/brief-service.ts</code></td><td>The whole pipeline: candidate gathering, feature extraction, slotting heuristic, weighted scoring, TOP_K truncation, prompt assembly, the single <code>ai.chat</code> call, zod validation, grounding/assembly, signature cache, empty short-circuit.</td></tr>
+  <tr><td><code>src/main/catchup/catchup-service.ts</code></td><td>Focus/catch-up group summary — a second, smaller <code>feature:'brief'</code> call (<code>maxTokens 320</code>).</td></tr>
+  <tr><td><code>src/main/ai/cloud-provider.ts</code></td><td>Vercel AI SDK backend. <code>streamText</code>-only chat, reachability probes, <code>tuning()</code> (temperature/maxTokens), <code>jsonInstruction()</code> (instruction-only JSON), Anthropic prompt-cache plumbing, native tool-use (agent only).</td></tr>
+  <tr><td><code>src/main/ai/ai-service.ts</code></td><td>Per-feature route resolution (<code>resolveRoute</code>), BYOK key wiring, model override via <code>withModel</code>, availability/fallback (<code>NoChatBackendError</code>), context-window hints.</td></tr>
+  <tr><td><code>src/main/ai/types.ts</code></td><td><code>ChatOptions</code>/<code>ChatBackend</code> contracts; <code>requestSignal()</code> 120s timeout.</td></tr>
+  <tr><td><code>src/main/core/config.ts</code></td><td><code>CLOUD_DEFAULT_MODEL</code>, default <code>aiRouting</code> (brief→anthropic), sync-window cutoff helpers (<code>effectiveSyncSince</code>), per-feature merge-on-update.</td></tr>
+  <tr><td><code>src/shared/domain/ai.ts</code></td><td><code>AiFeature</code>/<code>AiRoute</code> types, <code>ChatProvider</code>, model catalogs, context-window types.</td></tr>
+  <tr><td><code>src/shared/domain/brief.ts</code></td><td>Domain shapes: <code>Brief</code>, <code>BriefItem</code>, <code>BriefSlot</code>, <code>BriefResult</code> discriminated union, <code>llmBriefSchema</code>.</td></tr>
+  <tr><td><code>src/shared/ipc/contract.ts</code></td><td><code>brief:get</code> IPC contract (<code>:200</code>): req <code>{ accountIds? }</code> → res <code>BriefResult</code>.</td></tr>
+  <tr><td><code>src/main/ipc/handlers/features.ts</code></td><td><code>brief:get</code> handler (<code>:11</code>) → <code>c.brief.getBrief(...)</code>.</td></tr>
+  <tr><td><code>src/main/providers/real/gmail-provider.ts</code></td><td>Where the sync-window cutoff is actually enforced (<code>:340</code>) — bounds what the brief can ever see.</td></tr>
+  <tr><td><code>src/renderer/src/store.ts</code></td><td>Renderer state: <code>briefMode</code>, <code>setBriefMode</code> (<code>:1809</code>), <code>loadBrief</code> (<code>:1814</code>), quiet regen-on-sync (<code>:2309</code>).</td></tr>
+  <tr><td><code>src/renderer/src/components/BriefPane.tsx</code></td><td>The Focus-mode magazine layout, loading/empty precedence, hero/pending/awaiting/fyi rendering, action wiring.</td></tr>
+  <tr><td><code>src/renderer/src/components/TitleBar.tsx</code></td><td>The Focus/List segmented toggle (<code>:76</code>).</td></tr>
+</table>
+</section>
+
+<h3>Components &amp; constants at a glance</h3>
+<p>
+  <span class="pill">TOP_K = 18</span>
+  <span class="pill">SNIPPET_CAP = 200</span>
+  <span class="pill">CACHE_TTL_MS = 5min</span>
+  <span class="pill">maxTokens = 700</span>
+  <span class="pill">temperature = 0</span>
+  <span class="pill">json = true (instruction-only)</span>
+  <span class="pill">default model = claude-sonnet-4-6</span>
+  <span class="pill">provider = anthropic (default)</span>
+  <span class="pill">inbox limit = 150</span>
+  <span class="pill">sync window = 3 months (default)</span>
+  <span class="pill">FYI = Newsletter/Social/FYI/Receipt</span>
+  <span class="pill">no trained model</span>
+  <span class="pill">no generateObject</span>
+  <span class="pill">no prompt caching</span>
+</p>
+
+<footer>
+  <p>Generated as engineering documentation for the <code>email-ai</code> companion. All claims are sourced from the cited <code>file:line</code> locations; anything not directly observed in source (e.g. exact JSON Schema text sent to the provider — none is sent) is noted as such. The single source of model "intelligence" is the foundation model behind the <code>feature:'brief'</code> route; all ranking, slotting, and grounding are deterministic code.</p>
+</footer>
+
+</div>
+</body>
+</html>
