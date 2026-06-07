@@ -1,5 +1,7 @@
 // src/renderer/src/agentVm.ts — renderer view-model for an agentic Companion run.
 import type { AgentCitation, AgentToolName } from '@shared/domain/agent'
+import type { AgentId } from '@shared/domain/agent-def'
+import type { UiBlock } from '@shared/domain/ui-dsl'
 import type { ThreadId } from '@shared/domain/ids'
 
 /** A single rendered row in the agent's step timeline (a discriminated view of an AgentEvent). */
@@ -36,6 +38,21 @@ export type AgentStepVM =
       threadId: ThreadId
       subject: string
       body: string
+    }
+  | {
+      kind: 'ui'
+      id: string
+      agentId?: AgentId
+      block: UiBlock
+    }
+  | {
+      kind: 'delegation'
+      id: string
+      agentId: AgentId
+      label: string
+      status: 'running' | 'done'
+      /** Steps emitted by the sub-agent while this delegation is open, reduced recursively. */
+      steps: AgentStepVM[]
     }
 
 /** The full state of one agentic Companion run, reduced from the streamed AgentEvents. */

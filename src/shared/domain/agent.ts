@@ -1,10 +1,13 @@
 // src/shared/domain/agent.ts — create VERBATIM:
 import type { MessageId, ThreadId } from './ids'
+import type { AgentId } from './agent-def'
+import type { UiBlock } from './ui-dsl'
 
 /** Tools the agent can invoke. Read tools run in-process; the rest are proposed for user approval. */
 export type AgentToolName =
   | 'search_mail' | 'read_thread' | 'list_pending' | 'draft_reply'
   | 'archive_thread' | 'snooze_thread' | 'label_thread' | 'move_thread' | 'trash_thread' | 'send_reply'
+  | 'present' | 'delegate'
 
 /** A real, retrieved message the agent surfaced as evidence. */
 export interface AgentCitation {
@@ -30,12 +33,15 @@ export interface ProposedAction {
 
 /** Streamed agent events, carried over the 'agent:event' channel as { runId, event }. */
 export type AgentEvent =
-  | { type: 'narration'; delta: string }
-  | { type: 'tool_call'; callId: string; tool: AgentToolName; label: string }
-  | { type: 'observation'; callId: string; summary: string; citations: AgentCitation[] }
-  | { type: 'proposal'; action: ProposedAction }
-  | { type: 'action_result'; actionId: string; ok: boolean; skipped: boolean; summary: string }
-  | { type: 'draft'; threadId: ThreadId; subject: string; body: string }
-  | { type: 'final'; summary: string; citations: AgentCitation[] }
-  | { type: 'error'; message: string }
-  | { type: 'unavailable' }
+  | { type: 'narration'; delta: string; agentId?: AgentId }
+  | { type: 'tool_call'; callId: string; tool: AgentToolName; label: string; agentId?: AgentId }
+  | { type: 'observation'; callId: string; summary: string; citations: AgentCitation[]; agentId?: AgentId }
+  | { type: 'proposal'; action: ProposedAction; agentId?: AgentId }
+  | { type: 'action_result'; actionId: string; ok: boolean; skipped: boolean; summary: string; agentId?: AgentId }
+  | { type: 'draft'; threadId: ThreadId; subject: string; body: string; agentId?: AgentId }
+  | { type: 'final'; summary: string; citations: AgentCitation[]; agentId?: AgentId }
+  | { type: 'error'; message: string; agentId?: AgentId }
+  | { type: 'unavailable'; agentId?: AgentId }
+  | { type: 'ui'; block: UiBlock; agentId?: AgentId }
+  | { type: 'delegation_start'; agentId: AgentId; parentAgentId?: AgentId; label: string }
+  | { type: 'delegation_end'; agentId: AgentId }

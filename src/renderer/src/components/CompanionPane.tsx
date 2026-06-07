@@ -5,6 +5,7 @@ import { relTime } from './util'
 import type { AgentCitation } from '@shared/domain/agent'
 import type { ThreadId } from '@shared/domain/ids'
 import type { AgentStepVM } from '../agentVm'
+import { UiBlockRenderer } from './UiBlockRenderer'
 
 /**
  * Make agent-authored text presentable: strip any leaked thread/message ids (26-char ULIDs, whether
@@ -297,11 +298,36 @@ function Timeline({ steps }: { steps: AgentStepVM[] }): JSX.Element {
             return <ProposalStep step={step} key={step.id} />
           case 'draft':
             return <DraftStep step={step} key={step.id} />
+          case 'ui':
+            return <UiBlockRenderer block={step.block} agentId={step.agentId} key={step.id} />
+          case 'delegation':
+            return <DelegationStep step={step} key={step.id} />
           default:
             return null
         }
       })}
     </div>
+  )
+}
+
+function DelegationStep({
+  step
+}: {
+  step: Extract<AgentStepVM, { kind: 'delegation' }>
+}): JSX.Element {
+  return (
+    <section className={`agent-delegation ${step.status}`}>
+      <header className="agent-delegation-head">
+        <span className={`agent-delegation-dot ${step.status}`} />
+        <span className="agent-delegation-label">{step.label}</span>
+        <span className="agent-delegation-state">
+          {step.status === 'running' ? 'working…' : 'done'}
+        </span>
+      </header>
+      <div className="agent-delegation-body">
+        <Timeline steps={step.steps} />
+      </div>
+    </section>
   )
 }
 
@@ -425,22 +451,18 @@ export function CompanionPane(): JSX.Element {
           </div>
         ) : (
           <>
+            {agentRun.goal.trim() ? (
+              <div className="agent-you">
+                <div className="agent-you-eyebrow">You</div>
+                <p className="agent-you-msg">{agentRun.goal}</p>
+              </div>
+            ) : null}
             <Timeline steps={agentRun.steps} />
             {status === 'running' && agentRun.steps.length === 0 ? (
               <p className="agent-thinking">Thinking…</p>
             ) : null}
             {status === 'error' ? (
               <div className="agent-error">{agentRun.summary ?? 'Something went wrong.'}</div>
-            ) : null}
-            {agentRun.citations.length > 0 ? (
-              <div className="agent-surfaced">
-                <div className="agent-surfaced-eyebrow">Surfaced mail</div>
-                {[...new Map(agentRun.citations.map((c) => [c.threadId, c])).values()].map(
-                  (c) => (
-                    <EmailCard key={c.threadId} citation={c} />
-                  )
-                )}
-              </div>
             ) : null}
             {status === 'done' && agentRun.summary ? (
               <div className="agent-summary">

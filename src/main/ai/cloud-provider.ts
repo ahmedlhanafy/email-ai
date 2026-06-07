@@ -168,10 +168,34 @@ export class CloudProvider implements ChatBackend {
         yield { type: 'done', stopReason }
         return
       } else if (part.type === 'error') {
-        throw part.error instanceof Error ? part.error : new Error(String(part.error))
+        throw part.error instanceof Error ? part.error : new Error(this.streamErrorText(part.error))
       }
     }
     yield { type: 'done', stopReason: sawToolCall ? 'tool_use' : 'end' }
+  }
+
+  /**
+   * Best-effort human message from a fullStream 'error' part, which may be an Error, a string, or a
+   * provider error OBJECT ({message} / {error:{message}} / {data:{error:{message}}} / {responseBody}).
+   * Avoids the "[object Object]" you get from String(obj) — so the agent surfaces the real cause
+   * (e.g. "You exceeded your current quota") instead of an opaque box.
+   */
+  private streamErrorText(e: unknown): string {
+    if (e instanceof Error) return e.message
+    if (typeof e === 'string') return e
+    if (e && typeof e === 'object') {
+      const o = e as Record<string, unknown>
+      const nested = o.error as Record<string, unknown> | undefined
+      const data = o.data as { error?: { message?: unknown } } | undefined
+      const msg = o.message ?? nested?.message ?? data?.error?.message ?? o.responseBody
+      if (typeof msg === 'string' && msg.trim()) return msg
+      try {
+        return JSON.stringify(e)
+      } catch {
+        /* fall through to generic */
+      }
+    }
+    return 'The model provider returned an error.'
   }
 
   // ---- AI SDK provider + model resolution ----

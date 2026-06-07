@@ -30,6 +30,8 @@ import type { Brief } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
 import type { AgentEvent, AgentCitation } from '@shared/domain/agent'
+import type { AgentId } from '@shared/domain/agent-def'
+import type { UiAction } from '@shared/domain/ui-dsl'
 import type { EmailBreakdown } from '@shared/domain/decompose'
 import type { AgentRun, AgentStepVM } from './agentVm'
 import { applyTheme } from './theme'
@@ -184,6 +186,62 @@ function mergeCitations(prev: AgentCitation[], next: AgentCitation[]): AgentCita
     }
   }
   return out
+}
+
+/**
+ * The currently-open (status:'running') delegation step at the top level, if any. Child-stamped
+ * events route their steps into this delegation's nested steps[] until it ends. Only one delegation
+ * is open at a time per nesting level; grandchildren keep their grandchild agentId (stampAgent is
+ * set-once in main), so a child opening its own delegation nests one level deeper recursively.
+ */
+function openDelegation(
+  steps: AgentStepVM[],
+  agentId: AgentId | undefined
+): Extract<AgentStepVM, { kind: 'delegation' }> | undefined {
+  if (!agentId) return undefined
+  for (let i = steps.length - 1; i >= 0; i--) {
+    const st = steps[i]
+    if (st.kind === 'delegation' && st.status === 'running' && st.agentId === agentId) return st
+  }
+  return undefined
+}
+
+/**
+ * Immutably append `step` to the right list: if `agentId` matches an OPEN delegation step, into that
+ * delegation's nested steps[] (recursing so a grandchild nests inside the child); else the top level.
+ */
+function appendStep(steps: AgentStepVM[], step: AgentStepVM, agentId?: AgentId): AgentStepVM[] {
+  const target = openDelegation(steps, agentId)
+  if (!target) return [...steps, step]
+  return steps.map((st) =>
+    st === target ? { ...target, steps: appendStep(target.steps, step, agentId) } : st
+  )
+}
+
+/** Map every step (recursing into delegation steps' nested steps) through `fn`. */
+function mapSteps(steps: AgentStepVM[], fn: (st: AgentStepVM) => AgentStepVM): AgentStepVM[] {
+  return steps.map((st) => {
+    const mapped = fn(st)
+    if (mapped.kind === 'delegation') {
+      return { ...mapped, steps: mapSteps(mapped.steps, fn) }
+    }
+    return mapped
+  })
+}
+
+/** Find a step (recursing into delegations) matching `pred`. */
+function findStep(
+  steps: AgentStepVM[],
+  pred: (st: AgentStepVM) => boolean
+): AgentStepVM | undefined {
+  for (const st of steps) {
+    if (pred(st)) return st
+    if (st.kind === 'delegation') {
+      const hit = findStep(st.steps, pred)
+      if (hit) return hit
+    }
+  }
+  return undefined
 }
 
 /**
@@ -521,6 +579,12 @@ interface AppState {
   runAgent: (goal: string) => Promise<void>
   /** 'agent:event' handler — reduces a streamed AgentEvent into agentRun (stale-run guarded). */
   onAgentEvent: (p: { runId: string; event: AgentEvent }) => void
+  /**
+   * Dispatch an interactive UI-DSL action (from a button_row, email_card, or checklist bulk control)
+   * onto the existing triage/compose store actions. A click is just an approved action; nothing
+   * mutates without going through the same paths the user already uses elsewhere.
+   */
+  dispatchUiAction: (action: UiAction) => void
   /**
    * Resolve an awaiting proposal step. When approved, executes it renderer-side via the existing
    * triage/compose actions (never auto-sends), then acks the agent with a short resultSummary.
@@ -1537,14 +1601,21 @@ export const useStore = create<AppState>((set, get) => ({
 
     switch (event.type) {
       case 'narration': {
-        // Accumulate prose, and keep a trailing narration step so it renders inline in order.
+        // Accumulate prose, and keep a trailing narration step so it renders inline in order. The
+        // trailing step lives in whichever list this event routes to (an open delegation, or top).
         const narration = run.narration + event.delta
-        const steps = [...run.steps]
-        const last = steps[steps.length - 1]
+        const target = openDelegation(run.steps, event.agentId)
+        const list = target ? target.steps : run.steps
+        const last = list[list.length - 1]
+        let steps: AgentStepVM[]
         if (last && last.kind === 'narration') {
-          steps[steps.length - 1] = { ...last, text: last.text + event.delta }
+          const merged = { ...last, text: last.text + event.delta }
+          const newList = [...list.slice(0, -1), merged]
+          steps = target
+            ? run.steps.map((st) => (st === target ? { ...target, steps: newList } : st))
+            : newList
         } else {
-          steps.push({ kind: 'narration', id: sid(), text: event.delta })
+          steps = appendStep(run.steps, { kind: 'narration', id: sid(), text: event.delta }, event.agentId)
         }
         set({ agentRun: { ...run, narration, steps } })
         return
@@ -1558,12 +1629,12 @@ export const useStore = create<AppState>((set, get) => ({
           label: event.label,
           status: 'running'
         }
-        set({ agentRun: { ...run, steps: [...run.steps, step] } })
+        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.agentId) } })
         return
       }
       case 'observation': {
         const citations = mergeCitations(run.citations, event.citations)
-        const steps = run.steps.map((st) =>
+        const steps = mapSteps(run.steps, (st) =>
           st.kind === 'tool' && st.callId === event.callId
             ? { ...st, status: 'done' as const, summary: event.summary, citations: event.citations }
             : st
@@ -1589,11 +1660,13 @@ export const useStore = create<AppState>((set, get) => ({
           input: a.input,
           status: 'awaiting'
         }
-        set({ agentRun: { ...run, status: 'awaiting', steps: [...run.steps, step] } })
+        set({
+          agentRun: { ...run, status: 'awaiting', steps: appendStep(run.steps, step, event.agentId) }
+        })
         return
       }
       case 'action_result': {
-        const steps = run.steps.map((st) =>
+        const steps = mapSteps(run.steps, (st) =>
           st.kind === 'proposal' && st.actionId === event.actionId
             ? {
                 ...st,
@@ -1617,7 +1690,11 @@ export const useStore = create<AppState>((set, get) => ({
           body: event.body
         }
         set({
-          agentRun: { ...run, drafts: [...run.drafts, draft], steps: [...run.steps, step] }
+          agentRun: {
+            ...run,
+            drafts: [...run.drafts, draft],
+            steps: appendStep(run.steps, step, event.agentId)
+          }
         })
         return
       }
@@ -1644,17 +1721,89 @@ export const useStore = create<AppState>((set, get) => ({
         set({ agentRun: { ...run, status: 'unavailable' }, agentRunId: null })
         return
       }
+      case 'ui': {
+        const step: AgentStepVM = {
+          kind: 'ui',
+          id: sid(),
+          agentId: event.agentId,
+          block: event.block
+        }
+        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.agentId) } })
+        return
+      }
+      case 'delegation_start': {
+        // Open a nested section for the sub-agent. Route under a parent delegation if one is already
+        // open (grandchild nesting); else at the top level. Keyed by the child's own agentId, which
+        // every subsequent child-stamped event carries so its steps land inside this section.
+        const step: AgentStepVM = {
+          kind: 'delegation',
+          id: sid(),
+          agentId: event.agentId,
+          label: event.label,
+          status: 'running',
+          steps: []
+        }
+        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.parentAgentId) } })
+        return
+      }
+      case 'delegation_end': {
+        const steps = mapSteps(run.steps, (st) =>
+          st.kind === 'delegation' && st.agentId === event.agentId && st.status === 'running'
+            ? { ...st, status: 'done' as const }
+            : st
+        )
+        set({ agentRun: { ...run, steps } })
+        return
+      }
+      default:
+        return
+    }
+  },
+
+  dispatchUiAction(action) {
+    const threadId = action.threadId
+    switch (action.kind) {
+      case 'open':
+        if (threadId) {
+          // Mirror EmailCard: exit Focus and collapse a full-screen companion so the opened thread
+          // is actually visible (an expanded companion floats over the detail pane).
+          get().setBriefMode(false)
+          get().setCompanionFull(false)
+          void get().openThreadAndSurface(threadId)
+        }
+        return
+      case 'archive':
+        if (threadId) void get().archiveThread(threadId)
+        return
+      case 'snooze':
+        if (threadId) void get().snoozeThread(threadId, action.untilMs ?? Date.now() + 3 * 3600_000)
+        return
+      case 'reply':
+        if (threadId) {
+          get().setBriefMode(false)
+          get().setCompanionFull(false)
+          get().openCompose('reply', { threadId, bodyText: action.body })
+        }
+        return
+      case 'unsubscribe':
+        get().pushToast({ level: 'info', message: 'Unsubscribe is coming soon' })
+        return
+      case 'tool':
+        // No client-side tool dispatch yet; reserved for a future sub-agent.
+        return
     }
   },
 
   async approveAction(actionId, approved) {
     const run = get().agentRun
     if (!run) return
-    const step = run.steps.find(
-      (st): st is Extract<AgentStepVM, { kind: 'proposal' }> =>
-        st.kind === 'proposal' && st.actionId === actionId && st.status === 'awaiting'
+    // The proposal may live at the top level or inside a nested delegation step.
+    const found = findStep(
+      run.steps,
+      (st) => st.kind === 'proposal' && st.actionId === actionId && st.status === 'awaiting'
     )
-    if (!step) return
+    if (!found || found.kind !== 'proposal') return
+    const step = found
     const runId = get().agentRunId
 
     if (!approved) {
@@ -1665,7 +1814,7 @@ export const useStore = create<AppState>((set, get) => ({
               agentRun: {
                 ...s.agentRun,
                 status: s.agentRun.status === 'awaiting' ? 'running' : s.agentRun.status,
-                steps: s.agentRun.steps.map((st) =>
+                steps: mapSteps(s.agentRun.steps, (st) =>
                   st.kind === 'proposal' && st.actionId === actionId
                     ? { ...st, status: 'skipped' as const }
                     : st
@@ -1731,7 +1880,7 @@ export const useStore = create<AppState>((set, get) => ({
             agentRun: {
               ...s.agentRun,
               status: s.agentRun.status === 'awaiting' ? 'running' : s.agentRun.status,
-              steps: s.agentRun.steps.map((st) =>
+              steps: mapSteps(s.agentRun.steps, (st) =>
                 st.kind === 'proposal' && st.actionId === actionId
                   ? { ...st, status: 'approved' as const, resultSummary }
                   : st
