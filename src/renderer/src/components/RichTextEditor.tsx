@@ -7,6 +7,8 @@ interface RichTextEditorProps {
   /** Emits sanitized HTML whenever the user edits. */
   onChange: (html: string) => void
   placeholder?: string
+  /** Extra controls rendered on the right side of the toolbar (e.g. AI menu, attach). */
+  rightSlot?: React.ReactNode
 }
 
 type Cmd =
@@ -55,7 +57,12 @@ const editorStyle: React.CSSProperties = {
  * streaming) re-seed the DOM only when the editor is not focused, so they never disrupt the caret
  * mid-typing.
  */
-export function RichTextEditor({ value, onChange, placeholder }: RichTextEditorProps): JSX.Element {
+export function RichTextEditor({
+  value,
+  onChange,
+  placeholder,
+  rightSlot
+}: RichTextEditorProps): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
 
   // Seed/refresh the editor DOM from `value` when it diverges and the user isn't actively typing.
@@ -126,6 +133,12 @@ export function RichTextEditor({ value, onChange, placeholder }: RichTextEditorP
             <span aria-hidden="true">{cmd.glyph}</span>
           </button>
         ))}
+        {rightSlot ? (
+          <>
+            <span style={{ flex: 1 }} />
+            {rightSlot}
+          </>
+        ) : null}
       </div>
       <div
         id="compose-editor"
