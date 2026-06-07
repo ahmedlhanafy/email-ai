@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { Fragment, useState } from 'react'
 import { useStore } from '../store'
 import { AiEmptyState } from './AiEmptyState'
 import { relTime } from './util'
@@ -184,16 +184,42 @@ function EmailCard({ citation }: { citation: AgentCitation }): JSX.Element {
   )
 }
 
-function ToolStep({
-  step
-}: {
-  step: Extract<AgentStepVM, { kind: 'tool' }>
-}): JSX.Element {
+type ToolStepVM = Extract<AgentStepVM, { kind: 'tool' }>
+
+/** Strip leaked thread/message ULIDs (and a trailing "to") from a tool label so chips read as prose. */
+function cleanToolLabel(s: string): string {
+  return s
+    .replace(/\s*(?:to\s+)?[`'"]?[0-9][0-9A-Z]{25}[`'"]?/g, '')
+    .replace(/\s{2,}/g, ' ')
+    .trim()
+}
+
+/** Plural summaries for a *group* of same-tool calls — collapses a stack of near-identical chips. */
+const TOOL_MANY: Record<string, (n: number) => string> = {
+  read_thread: (n) => `Read ${n} threads`,
+  draft_reply: (n) => `Drafted ${n} replies`,
+  search_mail: (n) => `Searched mail ${n}×`,
+  list_pending: () => 'Checked what needs attention'
+}
+
+function groupLabel(tool: string, members: ToolStepVM[]): string {
+  if (members.length === 1) return cleanToolLabel(members[0].label)
+  const many = TOOL_MANY[tool]
+  return many ? many(members.length) : `${cleanToolLabel(members[0].label)} ×${members.length}`
+}
+
+/**
+ * A run of one or more consecutive same-tool calls, rendered as a single chip. Expanding reveals each
+ * member's observation + cited mail. A lone call reads like before ("Reading thread"); a stack collapses
+ * to a count ("Read 7 threads"), so the timeline stays legible instead of a tower of identical pills.
+ */
+function ToolGroup({ tool, members }: { tool: string; members: ToolStepVM[] }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const hasMore = Boolean(step.summary) || (step.citations?.length ?? 0) > 0
+  const running = members.some((m) => m.status === 'running')
+  const hasMore = members.some((m) => Boolean(m.summary) || (m.citations?.length ?? 0) > 0)
   return (
     <div
-      className={'agent-tool' + (step.status === 'running' ? ' running' : '')}
+      className={'agent-tool' + (running ? ' running' : '')}
       {...(hasMore ? { 'data-clickable': '' } : {})}
     >
       <button
@@ -203,20 +229,92 @@ function ToolStep({
         aria-expanded={open}
       >
         <span className="agent-tool-dot" />
-        <span className="agent-tool-label">{step.label}</span>
-        {step.status === 'running' ? <span className="agent-tool-state">working…</span> : null}
+        <span className="agent-tool-label">{groupLabel(tool, members)}</span>
+        {running ? <span className="agent-tool-state">working…</span> : null}
         {hasMore ? <span className="agent-tool-caret">{open ? '−' : '+'}</span> : null}
       </button>
       {open && hasMore ? (
         <div className="agent-tool-body">
-          {step.summary ? <p className="agent-obs">{cleanAgentText(step.summary)}</p> : null}
-          {step.citations?.map((c) => (
-            <EmailCard key={c.messageId} citation={c} />
+          {members.map((m) => (
+            <Fragment key={m.id}>
+              {/* Prefer the cited mail cards; fall back to the prose only for text-only tools. */}
+              {m.citations?.length ? (
+                m.citations.map((c) => <EmailCard key={c.messageId} citation={c} />)
+              ) : m.summary ? (
+                <p className="agent-obs">{cleanAgentText(m.summary)}</p>
+              ) : null}
+            </Fragment>
           ))}
         </div>
       ) : null}
     </div>
   )
+}
+
+/** One rendered row in the grouped timeline: either a collapsed tool group, or a single non-tool step. */
+type TimelineItem =
+  | { kind: 'toolgroup'; key: string; tool: string; members: ToolStepVM[] }
+  | { kind: 'single'; key: string; step: AgentStepVM }
+
+/**
+ * Collapse the flat step list for display: drop `present` chips (the present tool renders its own UI
+ * blocks — the chip is pure duplication), and fold runs of consecutive same-tool calls into one group.
+ */
+function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
+  const out: TimelineItem[] = []
+  for (let i = 0; i < steps.length; ) {
+    const s = steps[i]
+    if (s.kind === 'tool' && s.tool === 'present') {
+      i++
+      continue
+    }
+    if (s.kind === 'tool') {
+      const members: ToolStepVM[] = [s]
+      let j = i + 1
+      while (j < steps.length) {
+        const t = steps[j]
+        if (t.kind === 'tool' && t.tool === 'present') {
+          j++
+          continue
+        }
+        if (t.kind === 'tool' && t.tool === s.tool) {
+          members.push(t)
+          j++
+          continue
+        }
+        break
+      }
+      out.push({ kind: 'toolgroup', key: s.id, tool: s.tool, members })
+      i = j
+    } else {
+      out.push({ kind: 'single', key: s.id, step: s })
+      i++
+    }
+  }
+  return out
+}
+
+function renderStep(step: AgentStepVM): JSX.Element | null {
+  switch (step.kind) {
+    case 'narration':
+      return step.text.trim() ? (
+        <p className="agent-narration" key={step.id}>
+          {cleanAgentText(step.text)}
+        </p>
+      ) : null
+    case 'tool':
+      return <ToolGroup tool={step.tool} members={[step]} key={step.id} />
+    case 'proposal':
+      return <ProposalStep step={step} key={step.id} />
+    case 'draft':
+      return <DraftStep step={step} key={step.id} />
+    case 'ui':
+      return <UiBlockRenderer block={step.block} agentId={step.agentId} key={step.id} />
+    case 'delegation':
+      return <DelegationStep step={step} key={step.id} />
+    default:
+      return null
+  }
 }
 
 function ProposalStep({
@@ -284,28 +382,13 @@ function DraftStep({
 export function Timeline({ steps }: { steps: AgentStepVM[] }): JSX.Element {
   return (
     <div className="agent-timeline">
-      {steps.map((step) => {
-        switch (step.kind) {
-          case 'narration':
-            return step.text.trim() ? (
-              <p className="agent-narration" key={step.id}>
-                {cleanAgentText(step.text)}
-              </p>
-            ) : null
-          case 'tool':
-            return <ToolStep step={step} key={step.id} />
-          case 'proposal':
-            return <ProposalStep step={step} key={step.id} />
-          case 'draft':
-            return <DraftStep step={step} key={step.id} />
-          case 'ui':
-            return <UiBlockRenderer block={step.block} agentId={step.agentId} key={step.id} />
-          case 'delegation':
-            return <DelegationStep step={step} key={step.id} />
-          default:
-            return null
-        }
-      })}
+      {groupTimeline(steps).map((item) =>
+        item.kind === 'toolgroup' ? (
+          <ToolGroup tool={item.tool} members={item.members} key={item.key} />
+        ) : (
+          renderStep(item.step)
+        )
+      )}
     </div>
   )
 }
@@ -346,12 +429,9 @@ export function CompanionPane(): JSX.Element {
 
   const status = agentRun?.status ?? null
   const working = status === 'running' || status === 'awaiting'
-  // Per-feature capability: the agent feature must be available AND able to call tools. Fall back to
-  // the legacy global supportsTools flag when the per-feature map is absent (older main process).
-  const agentFeature = aiStatus?.features?.agent
-  const supportsTools = agentFeature
-    ? agentFeature.available && agentFeature.supportsTools
-    : (aiStatus?.supportsTools ?? false)
+  // Per-role capability: the agent role must be available AND able to call tools (Ollama can't).
+  const agentRole = aiStatus?.roles?.agent
+  const supportsTools = agentRole ? agentRole.available && agentRole.supportsTools : false
   // No tools available, or the backend told us it's unavailable for this run.
   const noTools = status === 'unavailable' || (!agentRun && !supportsTools)
 
@@ -427,7 +507,13 @@ export function CompanionPane(): JSX.Element {
         </div>
       </div>
 
-      <div className="thread agent-thread">
+      <div
+        className="thread agent-thread"
+        role="log"
+        aria-live="polite"
+        aria-busy={working}
+        aria-label="Companion conversation"
+      >
         {noTools ? (
           <AiEmptyState
             title="Connect a model to use the Companion agent"
@@ -492,6 +578,7 @@ export function CompanionPane(): JSX.Element {
         <div className="input-wrap">
           <input
             type="text"
+            aria-label="Companion task"
             placeholder={working ? 'Working on it…' : 'Give the Companion a task…'}
             autoComplete="off"
             disabled={noTools || working}
@@ -504,6 +591,7 @@ export function CompanionPane(): JSX.Element {
           <button
             type="button"
             className="btn-reset send"
+            aria-label={working ? 'Working' : 'Run task'}
             onClick={submit}
             disabled={noTools || working}
           >

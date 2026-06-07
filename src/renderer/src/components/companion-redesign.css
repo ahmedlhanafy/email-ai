@@ -1,0 +1,262 @@
+/* ============================================================================
+   Companion redesign — opt-in via the `.companion-redesign` modifier on the
+   `.companion-tab` root. Layers a calmer chat rhythm over the existing agent
+   step renderers (Timeline et al.); the legacy CompanionPane is untouched.
+
+   Strictly within DESIGN.md: near-monochrome (no accent, no gradient, no fill
+   except ink), lines + whitespace for structure, words over icons, status as a
+   dot + weight change, the composer as a bottom rule, motion ≤ .22s with no
+   bounce. The two sanctioned "filled" moments used here: the ink user bubble
+   and the assistant's bordered identity ring (no glyph inside).
+
+   Base agent-step rules in styles.css are `.companion-tab .agent-x` (0-2-0);
+   the few overrides here use `.companion-tab.companion-redesign` (0-3-0) so
+   they win regardless of stylesheet import order.
+   ============================================================================ */
+
+/* ---- Header: quiet text action; run progress as a hairline --------------- */
+.companion-redesign .cr-head {
+  position: relative;
+}
+
+/* Secondary actions are text — gray that darkens to ink (DESIGN §7). */
+.companion-redesign .cr-headbtn {
+  border: none;
+  background: none;
+  padding: 2px 2px;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  color: var(--gray-1);
+  cursor: pointer;
+  transition: color 0.13s ease;
+}
+.companion-redesign .cr-headbtn:hover {
+  color: var(--ink);
+}
+
+/* Run progress = a hairline (DESIGN §4: status is a dot or a hairline). A
+   single ink sweep at low opacity along the header's lower edge while working. */
+.companion-redesign .cr-ribbon {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 1px;
+  overflow: hidden;
+  pointer-events: none;
+}
+.companion-redesign .cr-ribbon::after {
+  content: '';
+  position: absolute;
+  top: 0;
+  left: 0;
+  height: 1px;
+  width: 28%;
+  background: var(--ink);
+  opacity: 0.22;
+  animation: cr-sweep 1.4s ease-in-out infinite;
+}
+
+/* ---- Thread: conversational rhythm --------------------------------------- */
+.companion-redesign .cr-turn {
+  display: flex;
+}
+.companion-redesign .cr-turn + .cr-turn {
+  margin-top: 20px;
+}
+
+/* User turn — the sanctioned filled-ink bubble, right-aligned. */
+.companion-redesign .cr-turn-user {
+  justify-content: flex-end;
+}
+.companion-redesign .cr-bubble {
+  max-width: 78%;
+  padding: 9px 14px;
+  border-radius: 14px 14px 4px 14px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-family: var(--serif);
+  font-size: 15px;
+  line-height: 1.5;
+  white-space: pre-wrap;
+  animation: cr-rise 0.18s ease both;
+}
+
+/* Agent turn — bordered identity ring in the gutter, no glyph (DESIGN §4). */
+.companion-redesign .cr-turn-agent {
+  gap: 13px;
+  align-items: flex-start;
+}
+.companion-redesign .cr-mark {
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1.5px solid var(--gray-3);
+  margin-top: 2px;
+}
+.companion-redesign .cr-agent-body {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Each streamed step rises 6px and fades — same gesture as a toast (DESIGN §6). */
+.companion-redesign .cr-agent-body .agent-timeline > * {
+  animation: cr-rise 0.2s ease both;
+}
+
+/* ---- Empty-state hero — centered prompt + composer ----------------------- */
+/* When there's no run yet, the thread region itself centers the hero so the
+   text input sits in the middle of the screen rather than pinned at the foot. */
+.companion-redesign .cr-thread-hero {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+}
+.companion-redesign .cr-hero {
+  width: 100%;
+  max-width: 520px;
+  margin: 0 auto;
+  text-align: center;
+  padding-bottom: 6%;
+}
+.companion-redesign .cr-hero .cr-mark {
+  width: 30px;
+  height: 30px;
+  border-width: 1.5px;
+  margin: 0 auto 16px;
+}
+.companion-redesign .cr-intro-title {
+  font-family: var(--serif);
+  font-size: 22px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+  margin: 0 0 8px;
+  animation: cr-rise 0.2s ease 0.02s both;
+}
+.companion-redesign .cr-intro-body {
+  font-family: var(--serif);
+  font-size: 15.5px;
+  line-height: 1.6;
+  color: var(--gray-1);
+  margin: 0 auto;
+  max-width: 46ch;
+  animation: cr-rise 0.2s ease 0.06s both;
+}
+/* The composer, centered in the hero, gets a touch more room above it. */
+.companion-redesign .cr-hero .cr-input-row {
+  margin-top: 28px;
+  text-align: left;
+  animation: cr-rise 0.2s ease 0.1s both;
+}
+.companion-redesign .cr-suggest {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 18px;
+  animation: cr-rise 0.2s ease 0.14s both;
+}
+
+/* ---- Composer: a bottom rule, not a box (DESIGN §7) ----------------------- */
+.companion-redesign .cr-composer {
+  border-top: 1px solid var(--line);
+  padding: 16px 28px 20px;
+}
+.companion-redesign .cr-input-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  border-bottom: 1.5px solid var(--ink);
+  padding-bottom: 8px;
+}
+.companion-redesign .cr-input {
+  flex: 1;
+  min-width: 0;
+  border: none;
+  background: none;
+  outline: none;
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink);
+  padding: 2px 0;
+}
+.companion-redesign .cr-input::placeholder {
+  color: var(--gray-2);
+  font-style: italic;
+}
+.companion-redesign .cr-input:disabled {
+  color: var(--gray-2);
+}
+/* Move the keyboard-focus ring to the wrapping row so the field shape (no border) stays intact. */
+.companion-redesign .cr-input-row:focus-within {
+  box-shadow: 0 0 0 2px var(--focus);
+  border-radius: 6px;
+}
+.companion-redesign .cr-send {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  background: none;
+  font-family: var(--sans);
+  font-size: 12.5px;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  color: var(--gray-1);
+  cursor: pointer;
+  transition: color 0.13s ease;
+}
+.companion-redesign .cr-send:hover:not(:disabled) {
+  color: var(--ink);
+}
+.companion-redesign .cr-send:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+.companion-redesign .cr-send-arrow {
+  font-size: 14px;
+  transition: transform 0.14s cubic-bezier(0.4, 0, 0.2, 1);
+}
+.companion-redesign .cr-send:hover:not(:disabled) .cr-send-arrow {
+  transform: translateX(2px);
+}
+.companion-redesign .cr-hint {
+  margin-top: 10px;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--gray-3);
+}
+
+/* ---- Keyframes ----------------------------------------------------------- */
+@keyframes cr-pulse {
+  0%, 100% { opacity: 0.4; }
+  50% { opacity: 1; }
+}
+@keyframes cr-rise {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: none; }
+}
+@keyframes cr-sweep {
+  0% { transform: translateX(-110%); }
+  100% { transform: translateX(420%); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .companion-redesign .cr-bubble,
+  .companion-redesign .cr-agent-body .agent-timeline > *,
+  .companion-redesign .cr-intro-title,
+  .companion-redesign .cr-intro-body,
+  .companion-redesign .cr-suggest {
+    animation: none;
+  }
+  .companion-redesign .cr-status.running .cr-status-dot,
+  .companion-redesign .cr-ribbon::after,
+  .companion-redesign .cr-send-arrow {
+    animation: none;
+    transition: none;
+  }
+}
