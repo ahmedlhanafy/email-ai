@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { invoke } from '../ipc/client'
 import { EmailBody } from './EmailBody'
+import { AutoReplyCard } from './AutoReplyCard'
 import { SnoozeButton } from './SnoozeMenu'
 import { replyPrefill, replyAllPrefill, forwardPrefill } from './util'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
@@ -130,6 +131,27 @@ export function DetailPane(): JSX.Element {
           </button>
         </div>
         <div className="d-actions">
+          {lastMessage ? (
+            <>
+              <button
+                type="button"
+                className="btn-reset"
+                aria-pressed={lastMessage.isStarred}
+                onClick={() =>
+                  void setFlags(lastMessage.id, { isStarred: !lastMessage.isStarred })
+                }
+              >
+                {lastMessage.isStarred ? 'Starred' : 'Star'}
+              </button>
+              <button
+                type="button"
+                className="btn-reset"
+                onClick={() => void setFlags(lastMessage.id, { isRead: !lastMessage.isRead })}
+              >
+                {lastMessage.isRead ? 'Mark unread' : 'Mark read'}
+              </button>
+            </>
+          ) : null}
           <button type="button" className="btn-reset" onClick={() => void archiveThread(threadId)}>
             Archive
           </button>
@@ -145,6 +167,7 @@ export function DetailPane(): JSX.Element {
       </div>
 
       <div className="detail-scroll">
+        <AutoReplyCard threadId={threadId} />
         {threadDrafts.length > 0 ? (
           <div className="d-drafts">
             {threadDrafts.map((d) => (
@@ -205,21 +228,6 @@ export function DetailPane(): JSX.Element {
               </div>
               <div className="d-to" style={{ display: 'flex', gap: 14, alignItems: 'center' }}>
                 <span>to me</span>
-                <button
-                  type="button"
-                  className="btn-reset"
-                  aria-pressed={m.isStarred}
-                  onClick={() => void setFlags(m.id, { isStarred: !m.isStarred })}
-                >
-                  {m.isStarred ? '★ starred' : '☆ star'}
-                </button>
-                <button
-                  type="button"
-                  className="btn-reset"
-                  onClick={() => void setFlags(m.id, { isRead: !m.isRead })}
-                >
-                  {m.isRead ? 'mark unread' : 'mark read'}
-                </button>
                 {userLabels.length > 0 ? (
                   <select
                     defaultValue=""
