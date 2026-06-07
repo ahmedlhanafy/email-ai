@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import { useStore } from '../store'
 import { AiEmptyState } from './AiEmptyState'
+import { BriefSkeleton } from './BriefSkeleton'
 import type { BriefItem } from '@shared/domain/brief'
 
 /** Three hours, in ms — the default snooze offset for brief actions. */
@@ -57,15 +58,9 @@ export function BriefPane(): JSX.Element {
     void snoozeThread(item.threadId, Date.now() + SNOOZE_MS)
   }
 
-  // (a) first load — calm line, nothing fabricated.
+  // (a) first load — full-shape scaffold so the page never lands empty.
   if (briefLoading && !brief) {
-    return (
-      <div className="brief-pane">
-        <div className="brief-loading" role="status" aria-live="polite">
-          Reading your inbox…
-        </div>
-      </div>
-    )
+    return <BriefSkeleton />
   }
 
   // (b) no model connected — guide the user, show no content.
@@ -88,13 +83,7 @@ export function BriefPane(): JSX.Element {
   }
 
   if (!brief) {
-    return (
-      <div className="brief-pane">
-        <div className="brief-loading" role="status" aria-live="polite">
-          Reading your inbox…
-        </div>
-      </div>
-    )
+    return <BriefSkeleton />
   }
 
   const { hero, pending, awaiting, fyi, counts } = brief

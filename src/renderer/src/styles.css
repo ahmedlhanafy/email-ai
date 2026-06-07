@@ -2067,3 +2067,204 @@
       scroll-behavior:auto !important;
     }
   }
+
+/* ============================================================================
+   BriefSkeleton — full-shape "ghost" loading scaffold for the Focus / Brief pane.
+   Mirrors the real .brief-col layout 1:1 (same masthead, lede card, hero, pending
+   stack, quiet rows) so the swap to real content causes near-zero layout shift.
+   Every selector is scoped under .brief-pane and every colour is token-driven via
+   color-mix, so light + dark adapt automatically (no hardcoded hex). The sheen is
+   strictly monochrome — a faint --ink-tinted band over --sunken (no accent colour;
+   per DESIGN.md blue is focus-ring only) — staggered top-to-bottom so the page
+   breathes rather than pulsing as a single block; fully neutralised under reduced-motion.
+   ============================================================================ */
+
+/* sr-only narration helper (visually hidden, still announced) */
+.brief-pane .brief-sk-sronly{
+  position:absolute;
+  width:1px; height:1px;
+  padding:0; margin:-1px;
+  overflow:hidden;
+  clip:rect(0 0 0 0);
+  clip-path:inset(50%);
+  white-space:nowrap;
+  border:0;
+}
+
+/* the reusable shimmer primitive — a calm sunken base with a soft diagonal sheen */
+.brief-pane .brief-sk-bar,
+.brief-pane .brief-sk-pill,
+.brief-pane .brief-sk-btn,
+.brief-pane .brief-sk-rank,
+.brief-pane .brief-sk-kicker-dot{
+  position:relative;
+  overflow:hidden;
+  background:var(--sunken);
+}
+.brief-pane .brief-sk-bar::after,
+.brief-pane .brief-sk-pill::after,
+.brief-pane .brief-sk-btn::after,
+.brief-pane .brief-sk-rank::after{
+  content:"";
+  position:absolute;
+  inset:0;
+  transform:translateX(-100%);
+  background:linear-gradient(
+    100deg,
+    transparent 20%,
+    color-mix(in srgb, var(--ink) 7%, transparent) 50%,
+    transparent 80%
+  );
+  animation:brief-sk-sheen 1.7s ease-in-out infinite;
+}
+@keyframes brief-sk-sheen{
+  to{ transform:translateX(100%); }
+}
+
+/* staggered starts so one slow wave travels down the page rather than lockstep */
+.brief-pane .brief-sk-lede-card .brief-sk-bar::after{ animation-delay:.08s; }
+.brief-pane .brief-sk-hero .brief-sk-bar::after,
+.brief-pane .brief-sk-hero .brief-sk-btn::after{ animation-delay:.16s; }
+.brief-pane .brief-sk-pending-item:nth-of-type(3) .brief-sk-bar::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(3) .brief-sk-pill::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(3) .brief-sk-rank::after{ animation-delay:.22s; }
+.brief-pane .brief-sk-pending-item:nth-of-type(4) .brief-sk-bar::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(4) .brief-sk-pill::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(4) .brief-sk-rank::after{ animation-delay:.28s; }
+.brief-pane .brief-sk-pending-item:nth-of-type(5) .brief-sk-bar::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(5) .brief-sk-pill::after,
+.brief-pane .brief-sk-pending-item:nth-of-type(5) .brief-sk-rank::after{ animation-delay:.34s; }
+.brief-pane .brief-sk-quiet-item .brief-sk-bar::after{ animation-delay:.4s; }
+
+/* default bar shape (width/height refined by modifiers below) */
+.brief-pane .brief-sk-bar{
+  display:block;
+  height:13px;
+  border-radius:6px;
+}
+
+/* ---- masthead ---- */
+.brief-pane .brief-sk-masthead .brief-masthead-meta{
+  display:flex;
+  flex-direction:column;
+  align-items:flex-end;
+  gap:7px;
+}
+.brief-pane .brief-sk-bar--eyebrow{ width:104px; height:9px; border-radius:5px; }
+.brief-pane .brief-sk-bar--date{ width:138px; height:13px; }
+
+/* ---- rotating editorial status caption (sits just beneath the masthead rule) ---- */
+.brief-pane .brief-sk-caption{
+  font-family:var(--serif);
+  font-style:italic;
+  font-size:13.5px;
+  color:var(--gray-2);
+  letter-spacing:.01em;
+  margin-top:-28px;   /* tuck under the 40px masthead margin-bottom */
+  margin-bottom:34px;
+  animation:brief-sk-caption-fade 2.2s ease-in-out infinite;
+}
+@keyframes brief-sk-caption-fade{
+  0%,100%{ opacity:.55; }
+  50%{ opacity:1; }
+}
+
+/* ---- lede card — 3 measured serif lines ---- */
+.brief-pane .brief-sk-lede-card{
+  display:flex;
+  flex-direction:column;
+  gap:12px;
+}
+.brief-pane .brief-sk-bar--lede{ width:100%; height:14px; }
+.brief-pane .brief-sk-bar--lede-end{ width:72%; }
+
+/* ---- hero ---- */
+.brief-pane .brief-sk-kicker{
+  display:flex;
+  align-items:center;
+  gap:9px;
+  margin-bottom:20px;
+}
+.brief-pane .brief-sk-kicker-dot{
+  width:5px; height:5px;
+  border-radius:50%;
+  background:var(--gray-3); /* placeholder dot has no meaning yet — monochrome, not --danger */
+}
+.brief-pane .brief-sk-bar--kicker{ width:148px; height:9px; border-radius:5px; }
+.brief-pane .brief-sk-bar--title{ width:100%; height:34px; border-radius:8px; margin-bottom:14px; }
+.brief-pane .brief-sk-bar--title-end{ width:58%; margin-bottom:22px; }
+.brief-pane .brief-sk-bar--context{ width:88%; height:15px; margin-bottom:9px; max-width:580px; }
+.brief-pane .brief-sk-bar--context-end{ width:64%; margin-bottom:24px; }
+.brief-pane .brief-sk-bar--byline{ width:42%; height:10px; border-radius:5px; margin-bottom:26px; }
+
+.brief-pane .brief-sk-actions{
+  display:flex;
+  align-items:center;
+  gap:10px;
+  flex-wrap:wrap;
+}
+.brief-pane .brief-sk-btn{
+  display:block;
+  width:104px;
+  height:34px;
+  border-radius:7px;
+  border:1px solid var(--line);
+}
+.brief-pane .brief-sk-btn--primary{
+  width:128px;
+  border-color:transparent;
+  background:color-mix(in srgb, var(--ink) 12%, var(--sunken));
+}
+.brief-pane .brief-sk-btn--narrow{ width:84px; }
+
+/* ---- section heads (real head is align-items:baseline + bottom rule) ---- */
+.brief-pane .brief-sk-section-head{ align-items:center; }
+.brief-pane .brief-sk-bar--head{ width:182px; height:18px; border-radius:6px; }
+.brief-pane .brief-sk-bar--head-quiet{ width:150px; }
+.brief-pane .brief-sk-bar--count{ width:64px; height:11px; border-radius:5px; }
+
+/* ---- pending stack (real row is align-items:flex-start, rank min-width:22px) ---- */
+.brief-pane .brief-sk-pending-item:hover{ background:transparent; box-shadow:none; } /* no hover lift while loading */
+.brief-pane .brief-sk-rank{
+  min-width:22px;
+  width:14px; height:17px;
+  border-radius:5px;
+  margin-top:1px;
+}
+.brief-pane .brief-sk-bar--pending-title{ width:64%; height:15px; margin-bottom:9px; }
+.brief-pane .brief-sk-bar--pending-title-short{ width:54%; }
+.brief-pane .brief-sk-bar--pending-meta{ width:40%; height:11px; border-radius:5px; }
+.brief-pane .brief-sk-pill{
+  align-self:center;
+  display:block;
+  width:78px; height:30px;
+  border-radius:100px;
+  border:1px solid var(--line);
+}
+
+/* ---- quiet subsection (real row is align-items:baseline; title flexes, meta right) ---- */
+.brief-pane .brief-sk-quiet-item{ cursor:default; }
+.brief-pane .brief-sk-quiet-item:hover .brief-qt{ color:inherit; }
+.brief-pane .brief-sk-bar--quiet-title{ flex:1; width:auto; height:13px; }
+.brief-pane .brief-sk-bar--quiet-meta{ width:72px; height:10px; border-radius:5px; }
+
+/* ---- reduced motion: kill the sheen + caption fade, leave a calm static block ---- */
+@media (prefers-reduced-motion: reduce){
+  .brief-pane .brief-sk-bar::after,
+  .brief-pane .brief-sk-pill::after,
+  .brief-pane .brief-sk-btn::after,
+  .brief-pane .brief-sk-rank::after{
+    content:none;
+    animation:none;
+  }
+  .brief-pane .brief-sk-bar,
+  .brief-pane .brief-sk-pill,
+  .brief-pane .brief-sk-btn,
+  .brief-pane .brief-sk-rank{
+    background:color-mix(in srgb, var(--gray-3) 22%, var(--sunken));
+  }
+  .brief-pane .brief-sk-caption{
+    animation:none;
+    opacity:.7;
+  }
+}
