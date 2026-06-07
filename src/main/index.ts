@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'path'
 import { resolvePaths } from './core/paths'
 import { loadDotEnv } from './core/load-env'
-import { ConfigStore, effectiveSyncSince } from './core/config'
+import { ConfigStore, effectiveLabelSince } from './core/config'
 import { createLogger } from './core/logger'
 import { IpcRegistry } from './ipc/registry'
 import { EventBus } from './core/event-bus'
@@ -21,6 +21,7 @@ import { EmbeddingIndexer } from './search/embedding-indexer'
 import { Labeler } from './labeling/labeler'
 import { QueryService } from './nlquery/query-service'
 import { SmartReplyService } from './replies/smart-reply-service'
+import { ReplyNeedService } from './replies/reply-need-service'
 import { ComposeAssistService } from './replies/compose-assist-service'
 import { CatchMeUpService } from './catchup/catchup-service'
 import { BriefService } from './brief/brief-service'
@@ -67,8 +68,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     {
       secrets: core.secrets,
       logger: core.logger.child('provider'),
-      tickMs: 0,
-      syncSinceMs: () => effectiveSyncSince(core.config.get().syncSince)
+      tickMs: 0
     },
     mode
   )
@@ -102,12 +102,15 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
 
   // ChangeSet fan-out: new mail is auto-embedded and auto-labeled post-commit.
   const indexer = new EmbeddingIndexer(repos, ai, core.bus, core.logger.child('embed'))
-  const labeler = new Labeler(repos, ai, core.bus, core.logger.child('label'))
+  const labeler = new Labeler(repos, ai, core.bus, core.logger.child('label'), {
+    sinceMs: () => effectiveLabelSince(core.config.get().labelSince)
+  })
   sync.onChangeSet((cs) => indexer.onChangeSet(cs))
   sync.onChangeSet((cs) => labeler.onChangeSet(cs))
 
   const nlQuery = new QueryService(repos, ai, search, core.logger.child('ask'))
   const smartReply = new SmartReplyService(repos, ai, core.logger.child('reply'))
+  const replyNeed = new ReplyNeedService(repos, ai, core.logger.child('reply-need'))
   const composeAssist = new ComposeAssistService(ai, core.logger.child('compose-assist'))
   const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
   const brief = new BriefService(repos, ai, core.logger.child('brief'))
@@ -165,6 +168,7 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     labeler,
     nlQuery,
     smartReply,
+    replyNeed,
     composeAssist,
     catchUp,
     brief,

@@ -34,11 +34,15 @@ export interface SettingsView {
   theme: ThemePreference
   /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
   composeInNewWindow: boolean
+  /** When true, opening an inbox thread awaiting your reply auto-drafts an inline editable AI reply. */
+  autoSuggestReplies: boolean
   /**
-   * Sync cutoff (epoch ms): mail older than this isn't synced. `null` = the rolling default window
-   * (the last few months); a number is a user-pinned date. Changing it re-syncs each account.
+   * AI-labeling cutoff (epoch ms): mail older than this isn't auto-labeled by the AI taxonomy. Sync
+   * always pulls full history; this only gates labeling. `null` = the rolling default window (the
+   * last few months); a number is a user-pinned date. Changing it re-runs labeling backfill so
+   * newly-in-range mail picks up labels.
    */
-  syncSince: number | null
+  labelSince: number | null
   /**
    * AI label names shown as badges on inbox list rows. `null` = show every AI label (the default);
    * an array restricts the list to just those names (an empty array hides AI labels from rows

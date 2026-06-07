@@ -146,30 +146,6 @@ export class SyncManager {
     return this.providers.accountConfigs().find((a) => a.id === accountId)?.email ?? String(accountId)
   }
 
-  /**
-   * Re-walk every account from scratch under the CURRENT sync window. Used when the user changes the
-   * sync cutoff date: the filtered backfill both ADDS mail that the widened window now includes and,
-   * via the tombstone sweep (isResync), PRUNES local mail that a narrowed window now excludes. Runs
-   * sequentially + best-effort; an account mid-sync is skipped (its next cycle will pick up the change).
-   */
-  async resyncAll(): Promise<void> {
-    for (const { cfg, provider } of this.providers.all()) {
-      if (this.syncing.has(cfg.id)) continue
-      this.syncing.add(cfg.id)
-      try {
-        this.repos.syncState.save(cfg.id, { cursor: null, phase: 'needs_full_resync' })
-        await provider.connect()
-        await this.backfill(cfg.id, provider, /* isResync */ true)
-        this.onAccountRecovered(cfg.id)
-        this.emitStatus(cfg.id)
-      } catch (e) {
-        this.onAccountFailed(cfg.id, e)
-      } finally {
-        this.syncing.delete(cfg.id)
-      }
-    }
-  }
-
   /** Start push watchers for all accounts; a signal triggers an incremental sync. */
   startWatching(): void {
     for (const { cfg, provider } of this.providers.all()) {

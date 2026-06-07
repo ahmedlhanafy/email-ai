@@ -620,17 +620,23 @@ class MessagesRepo {
     return rows.map((r) => ({ id: asMessageId(r.id), text: `${r.subject}\n\n${r.body_text}`.slice(0, 4000) }))
   }
 
-  /** Messages with no AI-sourced label yet (for backfill labeling). */
-  listUnlabeled(limit: number): MessageId[] {
+  /**
+   * Messages with no AI-sourced label yet (for backfill labeling). When `sinceMs` is given, mail
+   * older than that epoch-ms cutoff is excluded so the labeler doesn't even consider historical mail
+   * outside the configured labeling window.
+   */
+  listUnlabeled(limit: number, sinceMs: number | null = null): MessageId[] {
+    const sinceClause = sinceMs !== null ? `AND m.date >= ?` : ''
+    const params: Array<number> = sinceMs !== null ? [sinceMs, limit] : [limit]
     const rows = this.db
       .prepare(
         `SELECT m.id FROM messages m
          WHERE NOT EXISTS (
            SELECT 1 FROM message_labels ml WHERE ml.message_id = m.id AND ml.source = 'ai'
-         )
+         ) ${sinceClause}
          ORDER BY m.date DESC LIMIT ?`
       )
-      .all(limit) as Array<{ id: string }>
+      .all(...params) as Array<{ id: string }>
     return rows.map((r) => asMessageId(r.id))
   }
 
@@ -877,6 +883,23 @@ class LabelsRepo {
         )
         .run(newLabelId(), d.name, d.color, d.description, i)
     })
+  }
+
+  /**
+   * One-time cleanup for provider labels that leaked Gmail's INTERNAL ids/flags as their display name
+   * before label-name resolution existed: account-scoped category/user rows named like a raw Gmail
+   * label id (`Label_8809584915824913902`) or a system star flag (`YELLOW_STAR`, `RED_BANG`, …). Drop
+   * their message assignments and the orphaned label rows so the sidebar stops showing gibberish. Real
+   * user labels are stored by their human name and never match these patterns. Idempotent on every boot.
+   */
+  pruneLeakedProviderLabels(): void {
+    const match = `account_id IS NOT NULL AND kind IN ('category','user')
+        AND (name GLOB 'Label_*' OR name GLOB '*_STAR' OR name GLOB '*_BANG'
+             OR name IN ('BLUE_INFO', 'ORANGE_GUILLEMET', 'GREEN_CHECK', 'PURPLE_QUESTION'))`
+    this.db
+      .prepare(`DELETE FROM message_labels WHERE label_id IN (SELECT id FROM labels WHERE ${match})`)
+      .run()
+    this.db.prepare(`DELETE FROM labels WHERE ${match}`).run()
   }
 
   assign(messageId: MessageId, labelId: LabelId, source: LabelSource, confidence?: number): void {

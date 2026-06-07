@@ -54,8 +54,9 @@ const settingsPatchSchema = z
     notificationsEnabled: z.boolean(),
     theme: z.enum(['system', 'light', 'dark']),
     composeInNewWindow: z.boolean(),
-    // Sync cutoff as epoch ms; null clears the pinned date back to the rolling default window.
-    syncSince: z.number().int().nonnegative().nullable(),
+    autoSuggestReplies: z.boolean(),
+    // AI-labeling cutoff as epoch ms; null clears the pinned date back to the rolling default window.
+    labelSince: z.number().int().nonnegative().nullable(),
     // List-row AI label allowlist (names); null = show every AI label. No side effects — display only.
     listLabels: z.array(z.string()).nullable(),
     // Per-feature provider+model routing (partial: only the changed features).
@@ -76,17 +77,18 @@ export function registerSettingsHandlers(c: AppContainer): void {
     // Validated shape is structurally a Partial<AppConfig> with a per-feature-partial aiRouting,
     // exactly what ConfigStore.update accepts (it merges aiRouting per-feature so a single-feature
     // change can't blow away the others).
-    const prevSyncSince = c.config.get().syncSince
+    const prevLabelSince = c.config.get().labelSince
     c.config.update(parsed as Partial<Omit<AppConfig, 'aiRouting'>> & { aiRouting?: Partial<Record<AiFeature, AiRoute>> })
 
     // Re-resolve the chat backend only when an AI-relevant field actually changed.
     if (AI_FIELDS.some((f) => f in parsed)) {
       await c.ai.reconfigure(c.config.get(), c.secrets)
     }
-    // A changed sync cutoff re-walks every account under the new window (adds widened history /
-    // prunes mail now out of range). Fire-and-forget so the settings save returns promptly.
-    if ('syncSince' in parsed && parsed.syncSince !== prevSyncSince) {
-      void c.sync.resyncAll().catch(() => {})
+    // A changed labeling cutoff: kick off a labeling backfill so any newly-in-range mail (widened
+    // window) picks up an AI label. A narrowed window leaves existing labels alone — only new
+    // backfill candidates are filtered. Fire-and-forget so the settings save returns promptly.
+    if ('labelSince' in parsed && parsed.labelSince !== prevLabelSince) {
+      void c.labeler.backfillUnlabeled().catch(() => {})
     }
     // quietHours / notificationsEnabled / theme need no explicit re-arm: the heartbeat/snooze sweeps
     // read config live each tick, and theme is renderer-applied.

@@ -135,6 +135,12 @@ export class GmailProvider implements MailProvider {
   private imap: ImapIdleListener | null = null
   /** Resolved real Gmail address for IMAP auth — cfg.email may be a synthetic placeholder. */
   private imapUser: string | null = null
+  /**
+   * Gmail label id → metadata, fetched from users.labels.list. Gmail tags messages with opaque label
+   * IDs (`Label_16`), not names; this map resolves them to the user-facing display name and carries
+   * the label `type` so we can keep only real user labels. Lazily loaded, refreshed on each delta.
+   */
+  private labelMap: Map<string, { name: string; type: string }> | null = null
 
   constructor(
     private cfg: MailAccountConfig,
@@ -326,6 +332,8 @@ export class GmailProvider implements MailProvider {
 
   async backfill(pageToken: string | null): Promise<BackfillPage> {
     const gmail = await this.client()
+    // Load the label name map once so normalize() can resolve label IDs → display names.
+    await this.ensureLabelMap()
 
     // Capture the delta anchor at the START of backfill so changesSince picks up everything that
     // happened during the (possibly long) backfill.
@@ -335,17 +343,11 @@ export class GmailProvider implements MailProvider {
       anchorHistoryId = profile.data.historyId ?? null
     }
 
-    // Cap how far back we walk: Gmail's `after:` takes epoch SECONDS and filters on the message's
-    // internal date, so the list only ever yields mail within the configured sync window.
-    const since = this.deps.syncSinceMs?.()
-    const query = since != null ? `after:${Math.floor(since / 1000)}` : undefined
-
     const list = await this.run('messages.list', () =>
       gmail.users.messages.list({
         userId: USER_ID,
         maxResults: BACKFILL_PAGE_SIZE,
-        pageToken: pageToken ?? undefined,
-        q: query
+        pageToken: pageToken ?? undefined
       })
     )
     const refs = list.data.messages ?? []
@@ -385,6 +387,8 @@ export class GmailProvider implements MailProvider {
   async changesSince(cursor: ProviderCursor): Promise<ChangesResult> {
     const gmail = await this.client()
     const start = this.decodeCursor(cursor)
+    // Refresh the label map: renames/new labels show up in this delta, so re-read before normalizing.
+    await this.ensureLabelMap(true)
 
     const upserts = new Map<string, ProviderChange>()
     const deletes = new Map<string, ProviderChange>()
@@ -811,8 +815,43 @@ export class GmailProvider implements MailProvider {
     return 'archive'
   }
 
+  /**
+   * Fetch (or refresh) the account's label id → metadata map from users.labels.list. Backfill loads
+   * it once; changesSince refreshes it (label renames/creations surface there). Fail-soft: on error we
+   * keep any prior map so a transient hiccup never wipes label names — and never throws into the sync.
+   */
+  private async ensureLabelMap(refresh = false): Promise<void> {
+    if (this.labelMap && !refresh) return
+    try {
+      const gmail = await this.client()
+      const { data } = await this.run('labels.list', () =>
+        gmail.users.labels.list({ userId: USER_ID })
+      )
+      const map = new Map<string, { name: string; type: string }>()
+      for (const l of data.labels ?? []) {
+        if (l.id) map.set(l.id, { name: l.name ?? l.id, type: l.type ?? 'user' })
+      }
+      this.labelMap = map
+    } catch (e) {
+      this.log.warn('failed to load Gmail label map; keeping prior label names', e)
+      if (!this.labelMap) this.labelMap = new Map()
+    }
+  }
+
+  /**
+   * Resolve a message's label IDs to user-facing label names. Gmail tags messages with opaque IDs
+   * (`Label_16`) and system flags (`UNREAD`, `YELLOW_STAR`, …); we surface ONLY real user-created
+   * labels (type 'user'), mapped to their display name. System flags and unknown IDs are dropped so
+   * raw Gmail internals never leak into the sidebar.
+   */
   private userLabels(labelIds: string[]): string[] {
-    return labelIds.filter((id) => !SYSTEM_LABELS.has(id))
+    const out: string[] = []
+    for (const id of labelIds) {
+      if (SYSTEM_LABELS.has(id)) continue
+      const meta = this.labelMap?.get(id)
+      if (meta && meta.type === 'user') out.push(meta.name)
+    }
+    return out
   }
 
   private header(headers: gmail_v1.Schema$MessagePartHeader[], name: string): string | null {

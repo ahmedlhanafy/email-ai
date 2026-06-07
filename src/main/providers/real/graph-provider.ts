@@ -400,21 +400,14 @@ export class GraphProvider implements MailProvider {
       return { messages: [], nextPageToken: null, cursor: startCursor }
     }
 
-    // Cap how far back we walk per folder: `receivedDateTime ge <cutoff>` keeps the backfill within the
-    // configured sync window. The filter property matches the orderby property (receivedDateTime), which
-    // is the combination Graph allows; subsequent pages inherit it via @odata.nextLink.
-    const since = this.deps.syncSinceMs?.()
-    const sinceFilter = since != null ? `receivedDateTime ge ${new Date(since).toISOString()}` : null
-
     const collection = (await this.run('backfill.page', () => {
       if (state.link) return client.api(state.link).get()
-      let req = client
+      return client
         .api(`/me/mailFolders/${folder.graph}/messages`)
         .top(PAGE_SIZE)
         .orderby('receivedDateTime desc')
         .select(MESSAGE_SELECT)
-      if (sinceFilter) req = req.filter(sinceFilter)
-      return req.get()
+        .get()
     })) as GraphCollection<GraphMessage>
 
     const normalized = await Promise.all(collection.value.map((m) => this.normalize(m, folder.well)))

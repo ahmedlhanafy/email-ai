@@ -40,13 +40,15 @@ export interface AppConfig {
   theme: ThemePreference
   /** When true, "New Message" opens a detached compose window instead of the in-app overlay. */
   composeInNewWindow: boolean
+  /** When true, opening an inbox thread awaiting your reply auto-drafts an inline editable AI reply. */
+  autoSuggestReplies: boolean
   /**
-   * Sync cutoff: mail OLDER than this epoch-ms instant is not backfilled (caps how much history we
-   * pull/store). `null` means "no explicit date set" → a rolling default window of the last
-   * DEFAULT_SYNC_WINDOW_MONTHS months (see effectiveSyncSince). Incremental sync of NEW mail is
-   * unaffected. Changing this re-walks each account so the new window takes effect.
+   * AI-labeling cutoff: mail OLDER than this epoch-ms instant is not auto-labeled by the AI taxonomy.
+   * Sync always pulls full history; this only gates labeling. `null` means "no explicit date set" →
+   * a rolling default window of the last DEFAULT_LABEL_WINDOW_MONTHS months (see effectiveLabelSince).
+   * Changing this re-runs labeling backfill so newly-in-range mail picks up labels.
    */
-  syncSince: number | null
+  labelSince: number | null
   /**
    * AI label names shown as badges on inbox list rows. `null` = show every AI label; an array
    * restricts the rows to those names. Purely a renderer display preference (no sync/AI side effects).
@@ -63,19 +65,21 @@ export const CLOUD_DEFAULT_MODEL: Record<'anthropic' | 'openai', string> = {
   openai: 'gpt-5.4'
 }
 
-/** Default sync window when the user hasn't pinned a cutoff date: the last N calendar months. */
-export const DEFAULT_SYNC_WINDOW_MONTHS = 3
+/** Default label window when the user hasn't pinned a cutoff date: the last N calendar months. */
+export const DEFAULT_LABEL_WINDOW_MONTHS = 3
 
-/** The rolling default cutoff (now minus DEFAULT_SYNC_WINDOW_MONTHS) as epoch ms. */
-export function defaultSyncSince(now = Date.now()): number {
+/** The rolling default labeling cutoff (now minus DEFAULT_LABEL_WINDOW_MONTHS) as epoch ms. */
+export function defaultLabelSince(now = Date.now()): number {
   const d = new Date(now)
-  d.setMonth(d.getMonth() - DEFAULT_SYNC_WINDOW_MONTHS)
+  d.setMonth(d.getMonth() - DEFAULT_LABEL_WINDOW_MONTHS)
   return d.getTime()
 }
 
-/** Resolve the stored (possibly null) cutoff to a concrete epoch-ms instant for provider queries. */
-export function effectiveSyncSince(syncSince: number | null, now = Date.now()): number {
-  return typeof syncSince === 'number' && Number.isFinite(syncSince) ? syncSince : defaultSyncSince(now)
+/** Resolve the stored (possibly null) labeling cutoff to a concrete epoch-ms instant. */
+export function effectiveLabelSince(labelSince: number | null, now = Date.now()): number {
+  return typeof labelSince === 'number' && Number.isFinite(labelSince)
+    ? labelSince
+    : defaultLabelSince(now)
 }
 
 const DEFAULTS: AppConfig = {
@@ -90,7 +94,8 @@ const DEFAULTS: AppConfig = {
   notificationsEnabled: true,
   theme: 'system',
   composeInNewWindow: false,
-  syncSince: null,
+  autoSuggestReplies: true,
+  labelSince: null,
   listLabels: null,
   logLevel: 'info',
   aiRouting: {
@@ -129,8 +134,8 @@ export class ConfigStore {
     const merged = { ...DEFAULTS, ...fromDisk, ...env }
     merged.quietHours = normalizeQuietHours(fromDisk.quietHours, merged.quietHours)
     // Guard against a corrupt persisted cutoff (e.g. a string or NaN) → fall back to the rolling default.
-    merged.syncSince =
-      typeof merged.syncSince === 'number' && Number.isFinite(merged.syncSince) ? merged.syncSince : null
+    merged.labelSince =
+      typeof merged.labelSince === 'number' && Number.isFinite(merged.labelSince) ? merged.labelSince : null
     // Guard the list-label allowlist: keep only a string[] (drop NaN/objects), else fall back to null (= all).
     merged.listLabels = Array.isArray(fromDisk.listLabels)
       ? fromDisk.listLabels.filter((n): n is string => typeof n === 'string')
@@ -169,7 +174,8 @@ export class ConfigStore {
       notificationsEnabled: c.notificationsEnabled,
       theme: c.theme,
       composeInNewWindow: c.composeInNewWindow,
-      syncSince: c.syncSince,
+      autoSuggestReplies: c.autoSuggestReplies,
+      labelSince: c.labelSince,
       listLabels: c.listLabels === null ? null : [...c.listLabels],
       aiRouting: deepCopyRouting(c.aiRouting)
     }

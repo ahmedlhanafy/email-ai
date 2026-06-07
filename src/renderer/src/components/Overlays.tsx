@@ -327,8 +327,8 @@ export function NotificationsSection({ settings }: { settings: SettingsView | nu
   )
 }
 
-/** The rolling default sync cutoff shown when no date is pinned: today minus 3 months. */
-function defaultSyncSince(): number {
+/** The rolling default labeling cutoff shown when no date is pinned: today minus 3 months. */
+function defaultLabelSince(): number {
   const d = new Date()
   d.setMonth(d.getMonth() - 3)
   return d.getTime()
@@ -362,26 +362,39 @@ export function GeneralSection({ settings }: { settings: SettingsView | null }):
 
   return (
     <section className="set-section">
-      <div className="set-h">Sync &amp; updates</div>
+      <div className="set-h">Labeling &amp; updates</div>
       <div className="set-field">
-        <label className="set-label" htmlFor="sync-since">
-          Sync mail since
+        <label className="set-label" htmlFor="label-since">
+          Auto-label mail since
         </label>
         <input
-          id="sync-since"
+          id="label-since"
           type="date"
           className="set-input"
-          value={msToDateInput(settings.syncSince ?? defaultSyncSince())}
+          value={msToDateInput(settings.labelSince ?? defaultLabelSince())}
           max={msToDateInput(Date.now())}
           disabled={settingsBusy}
           onChange={(e) => {
             const ms = dateInputToMs(e.target.value)
-            if (ms !== null) void saveSettings({ syncSince: ms })
+            if (ms !== null) void saveSettings({ labelSince: ms })
           }}
         />
         <div className="set-hint">
-          Mail older than this date isn’t synced. Defaults to the last 3 months; changing it re-syncs
-          your accounts.
+          All mail is always synced. Mail older than this date isn’t AI-labeled. Defaults to the last
+          3 months.
+        </div>
+      </div>
+      <div className="set-field" style={{ marginTop: 14 }}>
+        <label className="set-check">
+          <input
+            type="checkbox"
+            checked={settings.autoSuggestReplies ?? true}
+            onChange={(e) => void saveSettings({ autoSuggestReplies: e.target.checked })}
+          />
+          Auto-draft replies for action-needed mail
+        </label>
+        <div className="set-hint">
+          When you open a thread awaiting your reply, an editable AI draft appears inline above it.
         </div>
       </div>
       <div className="set-field" style={{ marginTop: 14, marginBottom: 0 }}>
@@ -1000,10 +1013,11 @@ export function AiLabelsSection(): JSX.Element {
 }
 
 /**
- * "Show in inbox list" — pick which AI labels appear as badges on conversation rows. Backed by the
- * `listLabels` setting (names; `null` = show all). Hiding a label here is purely cosmetic: the AI
- * still applies it, it just doesn't render in the list. Toggling materializes the current effective
- * set (all, when null) minus/plus the toggled name, so the first change pins an explicit allowlist.
+ * "Show as filter tab" — pick which AI labels appear as filter tabs above the inbox list. Backed by
+ * the `listLabels` setting (names; `null` = show all). Hiding a label here is purely cosmetic: the
+ * AI still applies it, the label still badges rows, you just lose the one-click filter chip.
+ * Toggling materializes the current effective set (all, when null) minus/plus the toggled name, so
+ * the first change pins an explicit allowlist.
  */
 function ListLabelsControl(): JSX.Element {
   const aiLabels = useStore((s) => s.aiLabels)
@@ -1021,10 +1035,11 @@ function ListLabelsControl(): JSX.Element {
 
   return (
     <div style={{ marginTop: 24 }}>
-      <div className="set-h">Show in inbox list</div>
+      <div className="set-h">Show as filter tab</div>
       <p className="set-hint" style={{ marginTop: 0, marginBottom: 12 }}>
-        Pick which labels show as badges on conversation rows. Hidden labels still apply — they just
-        don’t clutter the list. Rows with more than two collapse the rest into a “+N” chip.
+        Pick which labels appear as filter tabs above the inbox list. Hidden labels still apply and
+        still badge rows — they just don’t get a one-click filter chip. Tabs that don’t fit collapse
+        into a “More ▾” menu.
       </p>
       <div className="list-label-toggles">
         {aiLabels.map((l) => (

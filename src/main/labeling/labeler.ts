@@ -32,6 +32,12 @@ interface Classification {
 export interface LabelerOptions {
   /** allow LLM classification via Ollama; falls back to heuristics on any failure */
   useLLM?: boolean
+  /**
+   * Live cutoff (epoch ms): mail with `date < sinceMs()` is skipped — historical mail older than the
+   * configured labeling window doesn't burn LLM time or fill the inbox with auto-categories. Absent
+   * → no cutoff (label every message).
+   */
+  sinceMs?: () => number
 }
 
 /**
@@ -48,6 +54,7 @@ export class Labeler {
   private bulk: MessageId[] = []
   private running = false
   private useLLM: boolean
+  private sinceMs?: () => number
 
   constructor(
     private repos: Repositories,
@@ -57,6 +64,7 @@ export class Labeler {
     opts?: LabelerOptions
   ) {
     this.useLLM = opts?.useLLM ?? true
+    this.sinceMs = opts?.sinceMs
   }
 
   onChangeSet(cs: ChangeSet): void {
@@ -68,7 +76,8 @@ export class Labeler {
   }
 
   async backfillUnlabeled(): Promise<void> {
-    for (const id of this.repos.messages.listUnlabeled(2000)) this.bulk.push(id)
+    const since = this.sinceMs?.() ?? null
+    for (const id of this.repos.messages.listUnlabeled(2000, since)) this.bulk.push(id)
     await this.drain()
   }
 
@@ -158,9 +167,13 @@ export class Labeler {
         // within (at most) the current batch instead of waiting behind the entire bulk backlog.
         const batch = this.live.splice(0, BATCH)
         if (batch.length < BATCH) batch.push(...this.bulk.splice(0, BATCH - batch.length))
+        const since = this.sinceMs?.() ?? null
         for (const id of batch) {
           const m = this.repos.messages.get(id)
           if (!m) continue
+          // Skip mail older than the labeling cutoff: sync always pulls full history, but the user
+          // pinned a date past which they don't want auto-categories assigned.
+          if (since !== null && m.date < since) continue
           // don't relabel if a manual label already exists
           if (m.labels.some((l) => l.source === 'manual')) continue
           const result = await this.classify(m)
