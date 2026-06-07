@@ -21,7 +21,7 @@ export function registerAgentHandlers(c: AppContainer): void {
   // Active runs by runId -> their AbortController. Cleared in the producer's finally.
   const runs = new Map<string, AbortController>()
 
-  c.registry.handle('agent:run', ({ goal, accountIds, threadId }) => {
+  c.registry.handle('agent:run', ({ goal, accountIds, threadId, sessionId }) => {
     const runId = randomUUID()
     const ctrl = new AbortController()
     runs.set(runId, ctrl)
@@ -30,7 +30,20 @@ export function registerAgentHandlers(c: AppContainer): void {
         await c.agent.run(
           runId,
           { goal, accountIds, threadId },
-          (event) => c.bus.emit('agent:event', { runId, event }),
+          (event) => {
+            c.bus.emit('agent:event', { runId, event })
+            // When the run is bound to a persisted session, also append the streamed event to that
+            // session's transcript and notify listeners. A persistence fault must NEVER break the live
+            // stream, so swallow + log and carry on.
+            if (sessionId) {
+              try {
+                c.repos.tx(() => c.repos.sessions.appendEvent(sessionId, event))
+                c.bus.emit('sessions:updated', { id: sessionId })
+              } catch (e) {
+                c.logger.error('sessions.appendEvent failed', e)
+              }
+            }
+          },
           ctrl.signal
         )
       } catch (e) {

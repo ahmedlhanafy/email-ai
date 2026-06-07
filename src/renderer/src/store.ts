@@ -30,6 +30,7 @@ import type { Brief } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
 import type { AgentEvent, AgentCitation } from '@shared/domain/agent'
+import type { SessionSummary, SessionGroup } from '@shared/domain/sessions'
 import type { AgentId } from '@shared/domain/agent-def'
 import type { UiAction } from '@shared/domain/ui-dsl'
 import type { EmailBreakdown } from '@shared/domain/decompose'
@@ -42,6 +43,14 @@ import {
 } from './components/richText'
 
 export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
+
+/**
+ * The single top-bar 3-way mode switcher. 'list' = the inbox+detail panes; 'focus' = the full-width AI
+ * Brief (the old briefMode); 'companion' = the full Companion agent tab (sessions sidebar + workspace).
+ * `briefMode` is kept mirrored from this (briefMode === tab==='focus') so existing brief-reading
+ * components keep working without change.
+ */
+export type Tab = 'focus' | 'list' | 'companion'
 
 /**
  * First-run on-device AI model-download banner state. `visible` drives the non-blocking banner; `pct`
@@ -175,6 +184,16 @@ function errMsg(e: unknown): string {
   return e instanceof Error ? e.message : String(e)
 }
 
+/**
+ * Derive a short session title from a run goal: the first line, trimmed to ~40 chars (ellipsised when
+ * longer). Falls back to 'New task' for a blank goal. Used to name a freshly-created Companion session.
+ */
+function deriveTitle(goal: string): string {
+  const first = goal.split('\n')[0]?.trim() ?? ''
+  if (!first) return 'New task'
+  return first.length > 40 ? `${first.slice(0, 40).trimEnd()}…` : first
+}
+
 /** Merge agent citations, de-duping by messageId and preserving first-seen order. */
 function mergeCitations(prev: AgentCitation[], next: AgentCitation[]): AgentCitation[] {
   const seen = new Set(prev.map((c) => c.messageId))
@@ -242,6 +261,176 @@ function findStep(
     }
   }
   return undefined
+}
+
+/**
+ * Pure fold of ONE AgentEvent into an AgentRun, returning the next AgentRun. This is the single source
+ * of truth for the streamed-event → workspace reduction: live streaming (onAgentEvent) and history
+ * replay (reduceAgentEvents) both delegate here so the two paths stay byte-for-byte identical. It is
+ * intentionally side-effect-free — the only non-AgentRun concern (surfacing cited threads) is handled
+ * by the caller, which can read `event.citations` directly. `mkId` supplies step ids (crypto.randomUUID
+ * live; a deterministic counter is fine for replay).
+ */
+function foldAgentEvent(run: AgentRun, event: AgentEvent, mkId: () => string): AgentRun {
+  switch (event.type) {
+    case 'narration': {
+      // Accumulate prose, and keep a trailing narration step so it renders inline in order. The
+      // trailing step lives in whichever list this event routes to (an open delegation, or top).
+      const narration = run.narration + event.delta
+      const target = openDelegation(run.steps, event.agentId)
+      const list = target ? target.steps : run.steps
+      const last = list[list.length - 1]
+      let steps: AgentStepVM[]
+      if (last && last.kind === 'narration') {
+        const merged = { ...last, text: last.text + event.delta }
+        const newList = [...list.slice(0, -1), merged]
+        steps = target
+          ? run.steps.map((st) => (st === target ? { ...target, steps: newList } : st))
+          : newList
+      } else {
+        steps = appendStep(run.steps, { kind: 'narration', id: mkId(), text: event.delta }, event.agentId)
+      }
+      return { ...run, narration, steps }
+    }
+    case 'tool_call': {
+      const step: AgentStepVM = {
+        kind: 'tool',
+        id: mkId(),
+        callId: event.callId,
+        tool: event.tool,
+        label: event.label,
+        status: 'running'
+      }
+      return { ...run, steps: appendStep(run.steps, step, event.agentId) }
+    }
+    case 'observation': {
+      const citations = mergeCitations(run.citations, event.citations)
+      const steps = mapSteps(run.steps, (st) =>
+        st.kind === 'tool' && st.callId === event.callId
+          ? { ...st, status: 'done' as const, summary: event.summary, citations: event.citations }
+          : st
+      )
+      return { ...run, steps, citations }
+    }
+    case 'proposal': {
+      const a = event.action
+      const step: AgentStepVM = {
+        kind: 'proposal',
+        id: mkId(),
+        actionId: a.actionId,
+        tool: a.tool,
+        label: a.label,
+        detail: a.detail,
+        input: a.input,
+        status: 'awaiting'
+      }
+      return { ...run, status: 'awaiting', steps: appendStep(run.steps, step, event.agentId) }
+    }
+    case 'action_result': {
+      const steps = mapSteps(run.steps, (st) =>
+        st.kind === 'proposal' && st.actionId === event.actionId
+          ? {
+              ...st,
+              status: event.skipped ? ('skipped' as const) : ('approved' as const),
+              resultSummary: event.summary
+            }
+          : st
+      )
+      // Resume the agent loop after a resolved proposal.
+      const status = run.status === 'awaiting' ? 'running' : run.status
+      return { ...run, status, steps }
+    }
+    case 'draft': {
+      const draft = { threadId: event.threadId, subject: event.subject, body: event.body }
+      const step: AgentStepVM = {
+        kind: 'draft',
+        id: mkId(),
+        threadId: event.threadId,
+        subject: event.subject,
+        body: event.body
+      }
+      return {
+        ...run,
+        drafts: [...run.drafts, draft],
+        steps: appendStep(run.steps, step, event.agentId)
+      }
+    }
+    case 'final': {
+      const citations = mergeCitations(run.citations, event.citations)
+      // The final turn's text streamed as a trailing narration step AND returns as the summary; drop
+      // that duplicate so the same prose doesn't render both inline and in the summary block.
+      const steps = [...run.steps]
+      const last = steps[steps.length - 1]
+      if (last && last.kind === 'narration' && last.text.trim() === event.summary.trim()) {
+        steps.pop()
+      }
+      return { ...run, status: 'done', summary: event.summary, citations, steps }
+    }
+    case 'error': {
+      return { ...run, status: 'error', summary: event.message }
+    }
+    case 'unavailable': {
+      return { ...run, status: 'unavailable' }
+    }
+    case 'ui': {
+      const step: AgentStepVM = {
+        kind: 'ui',
+        id: mkId(),
+        agentId: event.agentId,
+        block: event.block
+      }
+      return { ...run, steps: appendStep(run.steps, step, event.agentId) }
+    }
+    case 'delegation_start': {
+      // Open a nested section for the sub-agent. Route under a parent delegation if one is already
+      // open (grandchild nesting); else at the top level. Keyed by the child's own agentId, which
+      // every subsequent child-stamped event carries so its steps land inside this section.
+      const step: AgentStepVM = {
+        kind: 'delegation',
+        id: mkId(),
+        agentId: event.agentId,
+        label: event.label,
+        status: 'running',
+        steps: []
+      }
+      return { ...run, steps: appendStep(run.steps, step, event.parentAgentId) }
+    }
+    case 'delegation_end': {
+      const steps = mapSteps(run.steps, (st) =>
+        st.kind === 'delegation' && st.agentId === event.agentId && st.status === 'running'
+          ? { ...st, status: 'done' as const }
+          : st
+      )
+      return { ...run, steps }
+    }
+    default:
+      return run
+  }
+}
+
+/**
+ * Fold a whole persisted transcript (AgentEvent[]) into a complete AgentRun for history replay, reusing
+ * the exact same per-event reduction as live streaming (foldAgentEvent). Step ids are assigned from a
+ * deterministic counter (stable across renders; collision-free within the run). The run id is a fresh
+ * uuid; `status` settles to whatever the transcript's terminal event implies (a transcript that never
+ * reached final/error/unavailable stays 'running'/'awaiting' as recorded — a past awaiting proposal
+ * renders as awaiting but is harmless on a non-live run).
+ */
+export function reduceAgentEvents(goal: string, events: AgentEvent[]): AgentRun {
+  let n = 0
+  const mkId = (): string => `replay-${n++}`
+  let run: AgentRun = {
+    id: crypto.randomUUID(),
+    goal,
+    status: 'running',
+    narration: '',
+    steps: [],
+    drafts: [],
+    summary: null,
+    citations: []
+  }
+  for (const event of events) run = foldAgentEvent(run, event, mkId)
+  return run
 }
 
 /**
@@ -412,7 +601,15 @@ interface AppState {
   brief: Brief | null
   /** True while a brief:get round-trip is in flight. */
   briefLoading: boolean
-  /** True when Focus/Briefing mode is active (the full-width brief replaces the inbox+detail). */
+  /**
+   * The single top-bar 3-way mode switcher. 'list' = inbox+detail, 'focus' = the AI Brief, 'companion'
+   * = the Companion agent tab. The canonical source of truth for which top-level view is shown.
+   */
+  tab: Tab
+  /**
+   * True when Focus/Briefing mode is active (the full-width brief replaces the inbox+detail). Kept
+   * mirrored from `tab` (briefMode === tab==='focus') so existing brief-reading components keep working.
+   */
   briefMode: boolean
   /** False once brief:get reports AI is unavailable — drives the "connect an AI model" empty state. */
   briefAiAvailable: boolean
@@ -422,6 +619,18 @@ interface AppState {
   agentRun: AgentRun | null
   /** runId of the live agent:run; events for any other runId are ignored (stale guard). */
   agentRunId: string | null
+  /**
+   * Persisted Companion sessions (transcript-less summaries), newest-updated first. The left sessions
+   * sidebar lists these, grouped by `sessionGroups`. Loaded on boot + refreshed on 'sessions:updated'.
+   */
+  sessions: SessionSummary[]
+  /** User-created manual session groups (folders), ordered by sortOrder. */
+  sessionGroups: SessionGroup[]
+  /**
+   * The currently-open session's id, or null for a fresh/blank "New task" (no persisted row yet — the
+   * row is created when the first run starts, see runAgent). selectSession sets this + rebuilds agentRun.
+   */
+  activeSessionId: string | null
   /**
    * Per-thread AI "decomposition" (TL;DR / key points / asks / deadlines / suggested reply), keyed by
    * threadId. Populated on demand via decomposeEmail; cached so a second open is instant.
@@ -443,8 +652,6 @@ interface AppState {
   companionOpen: boolean
   companionFull: boolean
   sidebarOpen: boolean
-  /** when true the left sidebar is docked permanently visible (content shifts right); persisted to localStorage */
-  sidebarPinned: boolean
   cmdkOpen: boolean
   settingsOpen: boolean
   nudgesOpen: boolean
@@ -471,8 +678,6 @@ interface AppState {
   setCompanion: (on: boolean) => void
   setCompanionFull: (on: boolean) => void
   setSidebar: (on: boolean) => void
-  /** Dock/undock the left sidebar so it stays permanently visible (persisted). */
-  setSidebarPinned: (on: boolean) => void
   setCmdk: (on: boolean) => void
   setSettings: (on: boolean) => void
   setNudges: (on: boolean) => void
@@ -599,8 +804,43 @@ interface AppState {
   decomposeEmail: (threadId: ThreadId) => Promise<void>
   /** Reset the agent workspace back to its empty state ("New task"). */
   resetAgent: () => void
+  // ---- Companion sessions (persisted; survive restarts) ----
+  /** Load the persisted sessions + groups (sessions:list). Called on boot + on 'sessions:updated'. */
+  loadSessions: () => Promise<void>
+  /**
+   * Open a persisted session: set activeSessionId, fetch it (sessions:get), and rebuild its transcript
+   * into agentRun (via reduceAgentEvents) so its history renders. No-op-safe when the row is missing.
+   */
+  selectSession: (id: string) => Promise<void>
+  /**
+   * Start a fresh blank session in the workspace: clear activeSessionId + reset the agent. The actual
+   * persisted row is created lazily when the first run starts (runAgent).
+   */
+  newSession: () => void
+  /** Rename a session (sessions:rename), then refresh the list. */
+  renameSession: (id: string, title: string) => Promise<void>
+  /** Delete a session (sessions:delete); if it was active, fall back to a blank workspace. */
+  deleteSession: (id: string) => Promise<void>
+  /** Move a session into a group (or ungroup with null) (sessions:move), then refresh the list. */
+  moveSession: (id: string, groupId: string | null) => Promise<void>
+  /** Create a manual session group (sessionGroups:create), then refresh the list. */
+  createGroup: (name: string) => Promise<void>
+  /** Rename a session group (sessionGroups:rename), then refresh the list. */
+  renameGroup: (id: string, name: string) => Promise<void>
+  /** Delete a session group (sessionGroups:delete; its sessions become ungrouped), then refresh. */
+  deleteGroup: (id: string) => Promise<void>
+  /** 'sessions:updated' handler — re-read the list, and re-read the open session if its id matches. */
+  onSessionsUpdated: (p: { id: string }) => void
   loadCatchup: () => Promise<void>
-  /** Toggle Focus/Briefing mode. Lazily loads the brief the first time it's turned on. */
+  /**
+   * Switch the top-level tab (the single 3-way switcher). Mirrors `briefMode` (true iff 'focus') and
+   * lazily loads the brief the first time 'focus' is shown.
+   */
+  setTab: (t: Tab) => void
+  /**
+   * Toggle Focus/Briefing mode — now a thin shim over setTab ('focus' when on, else 'list'). Kept so
+   * existing callers (e.g. CompanionPane "reveal the inbox") keep working.
+   */
   setBriefMode: (on: boolean) => void
   /** Fetch (or regenerate) the AI Brief. Sets briefAiAvailable=false when no model is connected. */
   loadBrief: () => Promise<void>
@@ -708,16 +948,6 @@ function loadInboxWidth(): number {
   return 420
 }
 
-const SIDEBAR_PINNED_KEY = 'ui.sidebarPinned'
-
-function loadSidebarPinned(): boolean {
-  try {
-    return localStorage.getItem(SIDEBAR_PINNED_KEY) === '1'
-  } catch {
-    return false
-  }
-}
-
 export const useStore = create<AppState>((set, get) => ({
   ready: false,
   view: 'mail',
@@ -752,6 +982,7 @@ export const useStore = create<AppState>((set, get) => ({
   catchupLoading: false,
   brief: null,
   briefLoading: false,
+  tab: 'list',
   briefMode: false,
   briefAiAvailable: true,
   chat: [],
@@ -759,6 +990,9 @@ export const useStore = create<AppState>((set, get) => ({
   askRunId: null,
   agentRun: null,
   agentRunId: null,
+  sessions: [],
+  sessionGroups: [],
+  activeSessionId: null,
   decompositions: {},
   draftRunId: null,
   draftingReply: false,
@@ -768,7 +1002,6 @@ export const useStore = create<AppState>((set, get) => ({
   companionOpen: true,
   companionFull: false,
   sidebarOpen: false,
-  sidebarPinned: loadSidebarPinned(),
   cmdkOpen: false,
   settingsOpen: false,
   nudgesOpen: false,
@@ -794,7 +1027,11 @@ export const useStore = create<AppState>((set, get) => ({
       get().loadReminders(),
       get().loadCatchup(),
       get().loadSettings(),
-      get().loadAiLabels()
+      get().loadAiLabels(),
+      get().loadSessions(),
+      // Keep the drafts list warm app-wide (not just in the Drafts folder) so the reading pane can
+      // surface a thread's pending reply draft.
+      get().loadDrafts()
     ])
     // Details is open by default: preview the most recent thread (without marking it read).
     const first = get().threads[0]
@@ -807,22 +1044,17 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   setCompanion(on) {
-    set((s) => ({ companionOpen: on, companionFull: on ? s.companionFull : false }))
+    // Companion is no longer a floating panel — it's the 'companion' tab. Route the toggle to the tab
+    // model: opening shows the Companion tab; closing returns to the inbox 'list' tab.
+    get().setTab(on ? 'companion' : 'list')
   },
-  setCompanionFull(on) {
-    set((s) => ({ companionFull: on, companionOpen: on ? true : s.companionOpen }))
+  setCompanionFull() {
+    // Dead shim: the old full-screen-companion toggle. Companion is a full tab now, so there is nothing
+    // to expand/collapse. Kept callable (CompanionPane "reveal the inbox" calls setCompanionFull(false)
+    // alongside setBriefMode(false), which already does the revealing) so existing code never crashes.
   },
   setSidebar(on) {
     set({ sidebarOpen: on })
-  },
-  setSidebarPinned(on) {
-    // Pinning docks the sidebar permanently; unpinning collapses the drawer back to hidden.
-    set({ sidebarPinned: on, sidebarOpen: false })
-    try {
-      localStorage.setItem(SIDEBAR_PINNED_KEY, on ? '1' : '0')
-    } catch {
-      /* ignore */
-    }
   },
   setCmdk(on) {
     set({ cmdkOpen: on })
@@ -1562,8 +1794,25 @@ export const useStore = create<AppState>((set, get) => ({
       citations: []
     }
     set({ agentRun: seed, agentRunId: null })
+    // Ensure a persisted session backs this run so main can append the transcript. A blank workspace
+    // (activeSessionId === null) creates a fresh session lazily here, named from the goal.
+    let sessionId = get().activeSessionId
+    if (!sessionId) {
+      try {
+        const session = await invoke('sessions:create', { title: deriveTitle(g), goal: g })
+        sessionId = session.id
+        set({ activeSessionId: sessionId })
+        void get().loadSessions()
+      } catch {
+        // Best-effort: a failed session create must not block the live run (it just won't persist).
+        sessionId = null
+      }
+    }
     try {
-      const { runId } = await invoke('agent:run', { goal: g })
+      const { runId } = await invoke('agent:run', {
+        goal: g,
+        ...(sessionId ? { sessionId } : {})
+      })
       // Stamp the run with its server id; events keyed on runId now match (stale guard).
       set((s) =>
         s.agentRun && s.agentRun.id === localId
@@ -1597,167 +1846,21 @@ export const useStore = create<AppState>((set, get) => ({
     }
     const run = get().agentRun
     if (!run) return
-    const sid = (): string => crypto.randomUUID()
-
-    switch (event.type) {
-      case 'narration': {
-        // Accumulate prose, and keep a trailing narration step so it renders inline in order. The
-        // trailing step lives in whichever list this event routes to (an open delegation, or top).
-        const narration = run.narration + event.delta
-        const target = openDelegation(run.steps, event.agentId)
-        const list = target ? target.steps : run.steps
-        const last = list[list.length - 1]
-        let steps: AgentStepVM[]
-        if (last && last.kind === 'narration') {
-          const merged = { ...last, text: last.text + event.delta }
-          const newList = [...list.slice(0, -1), merged]
-          steps = target
-            ? run.steps.map((st) => (st === target ? { ...target, steps: newList } : st))
-            : newList
-        } else {
-          steps = appendStep(run.steps, { kind: 'narration', id: sid(), text: event.delta }, event.agentId)
-        }
-        set({ agentRun: { ...run, narration, steps } })
-        return
-      }
-      case 'tool_call': {
-        const step: AgentStepVM = {
-          kind: 'tool',
-          id: sid(),
-          callId: event.callId,
-          tool: event.tool,
-          label: event.label,
-          status: 'running'
-        }
-        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.agentId) } })
-        return
-      }
-      case 'observation': {
-        const citations = mergeCitations(run.citations, event.citations)
-        const steps = mapSteps(run.steps, (st) =>
-          st.kind === 'tool' && st.callId === event.callId
-            ? { ...st, status: 'done' as const, summary: event.summary, citations: event.citations }
-            : st
-        )
-        const surfaced = [
-          ...new Set([
-            ...event.citations.map((c) => c.threadId),
-            ...get().surfaced
-          ])
-        ]
-        set({ agentRun: { ...run, steps, citations }, surfaced })
-        return
-      }
-      case 'proposal': {
-        const a = event.action
-        const step: AgentStepVM = {
-          kind: 'proposal',
-          id: sid(),
-          actionId: a.actionId,
-          tool: a.tool,
-          label: a.label,
-          detail: a.detail,
-          input: a.input,
-          status: 'awaiting'
-        }
-        set({
-          agentRun: { ...run, status: 'awaiting', steps: appendStep(run.steps, step, event.agentId) }
-        })
-        return
-      }
-      case 'action_result': {
-        const steps = mapSteps(run.steps, (st) =>
-          st.kind === 'proposal' && st.actionId === event.actionId
-            ? {
-                ...st,
-                status: event.skipped ? ('skipped' as const) : ('approved' as const),
-                resultSummary: event.summary
-              }
-            : st
-        )
-        // Resume the agent loop after a resolved proposal.
-        const status = run.status === 'awaiting' ? 'running' : run.status
-        set({ agentRun: { ...run, status, steps } })
-        return
-      }
-      case 'draft': {
-        const draft = { threadId: event.threadId, subject: event.subject, body: event.body }
-        const step: AgentStepVM = {
-          kind: 'draft',
-          id: sid(),
-          threadId: event.threadId,
-          subject: event.subject,
-          body: event.body
-        }
-        set({
-          agentRun: {
-            ...run,
-            drafts: [...run.drafts, draft],
-            steps: appendStep(run.steps, step, event.agentId)
-          }
-        })
-        return
-      }
-      case 'final': {
-        const citations = mergeCitations(run.citations, event.citations)
-        // The final turn's text streamed as a trailing narration step AND returns as the summary; drop
-        // that duplicate so the same prose doesn't render both inline and in the summary block.
-        const steps = [...run.steps]
-        const last = steps[steps.length - 1]
-        if (last && last.kind === 'narration' && last.text.trim() === event.summary.trim()) {
-          steps.pop()
-        }
-        set({
-          agentRun: { ...run, status: 'done', summary: event.summary, citations, steps },
-          agentRunId: null
-        })
-        return
-      }
-      case 'error': {
-        set({ agentRun: { ...run, status: 'error', summary: event.message }, agentRunId: null })
-        return
-      }
-      case 'unavailable': {
-        set({ agentRun: { ...run, status: 'unavailable' }, agentRunId: null })
-        return
-      }
-      case 'ui': {
-        const step: AgentStepVM = {
-          kind: 'ui',
-          id: sid(),
-          agentId: event.agentId,
-          block: event.block
-        }
-        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.agentId) } })
-        return
-      }
-      case 'delegation_start': {
-        // Open a nested section for the sub-agent. Route under a parent delegation if one is already
-        // open (grandchild nesting); else at the top level. Keyed by the child's own agentId, which
-        // every subsequent child-stamped event carries so its steps land inside this section.
-        const step: AgentStepVM = {
-          kind: 'delegation',
-          id: sid(),
-          agentId: event.agentId,
-          label: event.label,
-          status: 'running',
-          steps: []
-        }
-        set({ agentRun: { ...run, steps: appendStep(run.steps, step, event.parentAgentId) } })
-        return
-      }
-      case 'delegation_end': {
-        const steps = mapSteps(run.steps, (st) =>
-          st.kind === 'delegation' && st.agentId === event.agentId && st.status === 'running'
-            ? { ...st, status: 'done' as const }
-            : st
-        )
-        set({ agentRun: { ...run, steps } })
-        return
-      }
-      default:
-        return
+    // Single source of truth for the per-event reduction (shared with history replay). Side effects
+    // that aren't part of the AgentRun shape are applied here on top of the folded run.
+    const next = foldAgentEvent(run, event, () => crypto.randomUUID())
+    // An observation may surface cited threads into the inbox highlight set.
+    if (event.type === 'observation' && event.citations.length) {
+      const surfaced = [...new Set([...event.citations.map((c) => c.threadId), ...get().surfaced])]
+      set({ agentRun: next, surfaced })
+      return
     }
+    // Terminal events end the live run: clear the live runId so further (stale) events are ignored.
+    if (event.type === 'final' || event.type === 'error' || event.type === 'unavailable') {
+      set({ agentRun: next, agentRunId: null })
+      return
+    }
+    set({ agentRun: next })
   },
 
   dispatchUiAction(action) {
@@ -1924,6 +2027,79 @@ export const useStore = create<AppState>((set, get) => ({
     set({ agentRun: null, agentRunId: null })
   },
 
+  // ---- Companion sessions ----
+  async loadSessions() {
+    const { sessions, groups } = await invoke('sessions:list', {})
+    set({ sessions, sessionGroups: groups })
+  },
+
+  async selectSession(id) {
+    // Cancel any live run before swapping the workspace to historical content.
+    const live = get().agentRunId
+    if (live) void invoke('agent:cancel', { runId: live }).catch(() => {})
+    pendingAgentEvents = []
+    set({ activeSessionId: id, agentRunId: null })
+    const session = await invoke('sessions:get', { id })
+    // Guard against a race where the user opened a different session before this resolved.
+    if (get().activeSessionId !== id) return
+    if (!session) {
+      // The row vanished (e.g. deleted elsewhere) — fall back to a blank workspace.
+      set({ agentRun: null })
+      return
+    }
+    // Rebuild the persisted transcript into a complete AgentRun so its history renders.
+    set({ agentRun: reduceAgentEvents(session.goal, session.transcript) })
+  },
+
+  newSession() {
+    // Blank workspace; the persisted row is created lazily on the first run (runAgent).
+    set({ activeSessionId: null })
+    get().resetAgent()
+  },
+
+  async renameSession(id, title) {
+    await invoke('sessions:rename', { id, title })
+    await get().loadSessions()
+  },
+
+  async deleteSession(id) {
+    await invoke('sessions:delete', { id })
+    // If the deleted session was open, drop back to a blank workspace.
+    if (get().activeSessionId === id) get().newSession()
+    await get().loadSessions()
+  },
+
+  async moveSession(id, groupId) {
+    await invoke('sessions:move', { id, groupId })
+    await get().loadSessions()
+  },
+
+  async createGroup(name) {
+    await invoke('sessionGroups:create', { name })
+    await get().loadSessions()
+  },
+
+  async renameGroup(id, name) {
+    await invoke('sessionGroups:rename', { id, name })
+    await get().loadSessions()
+  },
+
+  async deleteGroup(id) {
+    await invoke('sessionGroups:delete', { id })
+    await get().loadSessions()
+  },
+
+  onSessionsUpdated({ id }) {
+    // Re-read the list (metadata/order may have changed). The event also fires on every transcript
+    // append during a live run; while a run is live (agentRunId !== null) onAgentEvent already keeps
+    // agentRun fresh, so don't clobber it by re-reducing the transcript. Only re-read the open session
+    // when idle (a background edit, or the run that just finished — idempotent there).
+    void get().loadSessions()
+    if (id === get().activeSessionId && get().agentRunId === null) {
+      void get().selectSession(id)
+    }
+  },
+
   async decomposeEmail(threadId) {
     // Cached: once we have a breakdown for this thread, don't re-run.
     if (get().decompositions[threadId]?.breakdown) return
@@ -1955,9 +2131,16 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  setTab(t) {
+    // `tab` is canonical; mirror briefMode so existing brief-reading components keep working.
+    set({ tab: t, briefMode: t === 'focus' })
+    // Lazily load the brief the first time Focus is shown (preserves the old setBriefMode behavior).
+    if (t === 'focus' && !get().brief) void get().loadBrief()
+  },
+
   setBriefMode(on) {
-    set({ briefMode: on })
-    if (on && !get().brief) void get().loadBrief()
+    // Thin shim: Focus mode is now tab==='focus'; turning it off returns to the inbox 'list' tab.
+    get().setTab(on ? 'focus' : 'list')
   },
 
   async loadBrief() {
@@ -2420,6 +2603,9 @@ export const useStore = create<AppState>((set, get) => ({
   async discardDraft(id) {
     const targetId = id ?? get().compose?.draftId ?? null
     const composeOpen = get().compose !== null
+    // Optimistically drop it from the in-memory list so any surfacing UI (reading-pane draft card,
+    // Drafts list) updates immediately — don't wait on the IPC + draftsChanged round-trip.
+    if (targetId) set({ drafts: get().drafts.filter((d) => d.id !== targetId) })
     if (targetId) await invoke('mail:deleteDraft', { id: targetId })
     if (composeOpen && (!id || id === get().compose?.draftId)) {
       set({ compose: null, composeBusy: false, composeError: null })

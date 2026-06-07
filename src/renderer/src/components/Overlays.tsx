@@ -27,9 +27,9 @@ const addBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 }
 
-type SettingsTab = 'accounts' | 'appearance' | 'notifications' | 'ai' | 'labels' | 'general'
+export type SettingsTab = 'accounts' | 'appearance' | 'notifications' | 'ai' | 'labels' | 'general'
 
-const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
+export const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'accounts', label: 'Accounts' },
   { id: 'appearance', label: 'Appearance' },
   { id: 'notifications', label: 'Notifications' },
@@ -88,7 +88,7 @@ export function SettingsPage(): JSX.Element {
 }
 
 /** Accounts + per-account signature editor. */
-function AccountsSection(): JSX.Element {
+export function AccountsSection(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const addingAccount = useStore((s) => s.addingAccount)
   const accountError = useStore((s) => s.accountError)
@@ -244,7 +244,7 @@ const THEMES: Array<{ value: ThemePreference; label: string }> = [
 ]
 
 /** Appearance: theme segmented control (System / Light / Dark). */
-function AppearanceSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+export function AppearanceSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
   const theme = settings?.theme ?? 'system'
 
@@ -300,7 +300,7 @@ function hhmmToMin(v: string): number | null {
 }
 
 /** Notifications: master toggle + quiet-hours window (sent WHOLE on every change). */
-function NotificationsSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+export function NotificationsSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
   if (!settings) return <SectionLoading title="Notifications" />
   const { notificationsEnabled, quietHours } = settings
@@ -402,7 +402,7 @@ function dateInputToMs(v: string): number | null {
 }
 
 /** General: provider mode + Ollama base URL/model (on-device chat backend). */
-function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
+export function GeneralSection({ settings }: { settings: SettingsView | null }): JSX.Element {
   const saveSettings = useStore((s) => s.saveSettings)
   const settingsBusy = useStore((s) => s.settingsBusy)
   const checkForUpdates = useStore((s) => s.checkForUpdates)
@@ -535,7 +535,7 @@ const CLOUD_PROVIDER_LABEL: Record<'anthropic' | 'openai', string> = {
  * persist via ai:setKey; the per-feature model is chosen in AiRoutingSection below. A bottom block
  * mirrors the resolved AI status for quick diagnostics.
  */
-function AiSettingsSection(): JSX.Element {
+export function AiSettingsSection(): JSX.Element {
   const aiStatus = useStore((s) => s.aiStatus)
   const refreshAiStatus = useStore((s) => s.refreshAiStatus)
   const pushToast = useStore((s) => s.pushToast)
@@ -731,7 +731,7 @@ const CUSTOM_OPTION = 'custom'
  * saves, it just isn't "ready" until that provider's key is added there. 'agent' never offers the
  * on-device option (Ollama has no tool use).
  */
-function AiRoutingSection(): JSX.Element {
+export function AiRoutingSection(): JSX.Element {
   const settings = useStore((s) => s.settings)
   const aiStatus = useStore((s) => s.aiStatus)
 
@@ -969,7 +969,7 @@ const NEW_AI_LABEL = {
  * Edits persist on blur (mirroring the Ollama on-blur pattern). "Re-label inbox" re-runs the model
  * over existing mail on demand; ordinary edits already apply to new mail automatically.
  */
-function AiLabelsSection(): JSX.Element {
+export function AiLabelsSection(): JSX.Element {
   const aiLabels = useStore((s) => s.aiLabels)
   const createAiLabel = useStore((s) => s.createAiLabel)
   const reclassifyMail = useStore((s) => s.reclassifyMail)

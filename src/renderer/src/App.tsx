@@ -7,26 +7,22 @@ import { SearchResultsPane } from './components/SearchResultsPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { DetailPane } from './components/DetailPane'
 import { BriefPane } from './components/BriefPane'
-import { CompanionPane } from './components/CompanionPane'
-import { SidebarDrawer } from './components/SidebarDrawer'
+import { CompanionTab } from './components/CompanionTab'
+import { Sidebar } from './components/Sidebar'
 import { CommandPalette } from './components/CommandPalette'
-import { SettingsPage, NudgesPage, ShortcutsOverlay } from './components/Overlays'
+import { ShortcutsOverlay } from './components/Overlays'
+import { SettingsDialog } from './components/SettingsDialog'
+import { NudgesPopover } from './components/NudgesPopover'
 import { ComposeOverlay } from './components/ComposeOverlay'
 import { ToastStack } from './components/ToastStack'
 import { ModelDownloadBanner } from './components/ModelDownloadBanner'
 import { Onboarding } from './components/Onboarding'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
-import { SEARCH_INPUT_ID } from './components/TitleBar'
 
 export function App(): JSX.Element {
   const ready = useStore((s) => s.ready)
   const accounts = useStore((s) => s.accounts)
-  const companionOpen = useStore((s) => s.companionOpen)
-  const companionFull = useStore((s) => s.companionFull)
-  const settingsOpen = useStore((s) => s.settingsOpen)
-  const nudgesOpen = useStore((s) => s.nudgesOpen)
-  const briefMode = useStore((s) => s.briefMode)
-  const sidebarPinned = useStore((s) => s.sidebarPinned)
+  const tab = useStore((s) => s.tab)
   const searchActive = useStore((s) => s.search.active)
 
   const init = useStore((s) => s.init)
@@ -66,16 +62,16 @@ export function App(): JSX.Element {
   useIpcEvent('dev:status', (p) => {
     if (import.meta.env.DEV) onDevStatus(p)
   })
-  useIpcEvent('mail:sent', () => {
-    if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
-  })
-  useIpcEvent('mail:draftsChanged', () => {
-    if (useStore.getState().activeFolder === 'drafts') void loadDrafts()
-  })
-  // OS-notification click-through: focus the mail view and open the referenced thread (if any).
+  // Always refresh drafts (not only in the Drafts folder): the reading pane surfaces a thread's
+  // pending reply draft, so the global list must stay current everywhere.
+  useIpcEvent('mail:sent', () => void loadDrafts())
+  useIpcEvent('mail:draftsChanged', () => void loadDrafts())
+  // Persisted agent sessions changed in main (rename/delete/new transcript) — re-read the list.
+  useIpcEvent('sessions:updated', (p) => useStore.getState().onSessionsUpdated(p))
+  // OS-notification click-through: land on the list view and open the referenced thread (if any).
   useIpcEvent('app:openThread', ({ threadId }) => {
     const s = useStore.getState()
-    s.setView('mail')
+    s.setTab('list')
     s.setNudges(false)
     s.setSettings(false)
     if (threadId) void s.openThreadAndSurface(threadId)
@@ -100,13 +96,9 @@ export function App(): JSX.Element {
   useIpcEvent('app:openSettings', () => {
     useStore.getState().setSettings(true)
   })
-  // App-menu "Search" (Cmd+F) — focus the header search input.
+  // App-menu "Search" (Cmd+F) — search now lives in the command palette (Cmd+K), so open that.
   useIpcEvent('app:focusSearch', () => {
-    const el = document.getElementById(SEARCH_INPUT_ID)
-    if (el instanceof HTMLInputElement) {
-      el.focus()
-      el.select()
-    }
+    useStore.getState().setCmdk(true)
   })
 
   // App-wide triage/navigation keyboard layer (no-ops while typing or in an overlay).
@@ -126,7 +118,6 @@ export function App(): JSX.Element {
         else if (s.nudgesOpen) s.setNudges(false)
         else if (s.search.active) s.clearSearch()
         else if (s.sidebarOpen) s.setSidebar(false)
-        else if (s.companionFull) s.setCompanionFull(false)
         else if (s.selected.size > 0) s.clearSelection()
         else if (s.detail) s.closeDetail()
       }
@@ -164,19 +155,16 @@ export function App(): JSX.Element {
     )
   }
 
-  const windowClass =
-    'window' + (companionFull ? ' comp-full' : '') + (sidebarPinned ? ' sidebar-pinned' : '')
-  // Settings/Nudges take over the content area as full pages; the floating Companion steps aside.
-  const pageOpen = settingsOpen || nudgesOpen
+  // The unified sidebar is docked (part of the layout, content shifts right) in List & Companion, and
+  // hidden by default in Focus — where the title-bar hamburger reveals it as an overlay drawer.
+  const windowClass = 'window' + (tab !== 'focus' ? ' sidebar-pinned' : '')
 
   return (
     <div className={windowClass}>
       <TitleBar />
-      {settingsOpen ? (
-        <SettingsPage />
-      ) : nudgesOpen ? (
-        <NudgesPage />
-      ) : briefMode && !searchActive ? (
+      {tab === 'companion' ? (
+        <CompanionTab />
+      ) : tab === 'focus' && !searchActive ? (
         <div className="panes brief-stage">
           <BriefPane />
         </div>
@@ -187,11 +175,10 @@ export function App(): JSX.Element {
           <DetailPane />
         </div>
       )}
-      <aside className={'companion' + (companionOpen && !pageOpen ? '' : ' hidden')}>
-        <CompanionPane />
-      </aside>
-      <SidebarDrawer />
+      <Sidebar />
       <CommandPalette />
+      <SettingsDialog />
+      <NudgesPopover />
       <ShortcutsOverlay />
       <ComposeOverlay />
       <ToastStack />

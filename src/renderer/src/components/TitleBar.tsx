@@ -1,67 +1,39 @@
-import { useEffect, useRef, useState } from 'react'
+import './titlebar-redesign.css'
 import { useStore } from '../store'
+import type { Tab } from '../store'
 import { DevStatusPanel } from './DevStatusPanel'
 
-/** id of the header search input so the global `/` shortcut can focus it. */
+/**
+ * id kept only so App.tsx keeps compiling; the header search input was removed
+ * (search now lives exclusively in the Cmd+K command palette).
+ */
 export const SEARCH_INPUT_ID = 'header-search-input'
 
+/** id on the notification bell so the Nudges popover (anchored in App.tsx) can position to it. */
+export const NUDGE_BELL_ID = 'tb-notification-bell'
+
+const TABS: Array<{ id: Tab; label: string }> = [
+  { id: 'focus', label: 'Brief' },
+  { id: 'list', label: 'List' },
+  { id: 'companion', label: 'Companion' }
+]
+
 export function TitleBar(): JSX.Element {
-  const companionOpen = useStore((s) => s.companionOpen)
-  const setCompanion = useStore((s) => s.setCompanion)
+  const tab = useStore((s) => s.tab)
+  const setTab = useStore((s) => s.setTab)
   const nudges = useStore((s) => s.nudges)
   const setNudges = useStore((s) => s.setNudges)
   const setSidebar = useStore((s) => s.setSidebar)
-  const setCmdk = useStore((s) => s.setCmdk)
-  const runSearch = useStore((s) => s.runSearch)
-  const clearSearch = useStore((s) => s.clearSearch)
-  const searchActive = useStore((s) => s.search.active)
-  const briefMode = useStore((s) => s.briefMode)
-  const setBriefMode = useStore((s) => s.setBriefMode)
-  const view = useStore((s) => s.view)
   // DEV-ONLY background-process status menu.
   const devStatus = useStore((s) => s.devStatus)
   const devPanelOpen = useStore((s) => s.devPanelOpen)
   const setDevPanel = useStore((s) => s.setDevPanel)
 
-  // Local input value (debounced into runSearch). Kept in sync when the store clears the search
-  // (e.g. folder switch, opening a result, Esc) so the field empties with the view.
-  const [value, setValue] = useState('')
-  const inputRef = useRef<HTMLInputElement>(null)
-
-  useEffect(() => {
-    if (!searchActive) setValue('')
-  }, [searchActive])
-
-  // Debounce search-as-you-type (~200ms). A blank value collapses the search view.
-  useEffect(() => {
-    const q = value
-    const handle = setTimeout(() => {
-      if (q.trim()) void runSearch(q)
-      else clearSearch()
-    }, 200)
-    return () => clearTimeout(handle)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value])
-
   const weekday = new Date().toLocaleDateString(undefined, { weekday: 'short' })
-
-  const onKeyDown = (e: React.KeyboardEvent): void => {
-    if (e.key === 'Escape') {
-      // Esc clears the search and returns focus to the body (→ back to inbox).
-      e.preventDefault()
-      e.stopPropagation()
-      setValue('')
-      clearSearch()
-      inputRef.current?.blur()
-    } else if (e.key === 'Enter') {
-      e.preventDefault()
-      if (value.trim()) void runSearch(value)
-    }
-  }
 
   return (
     <div className="titlebar">
-      <div className="tb-left">
+      <div className="tb-spacer">
         <button
           type="button"
           className="btn-reset menu-btn"
@@ -73,84 +45,45 @@ export function TitleBar(): JSX.Element {
           <span></span>
           <span></span>
         </button>
-        {view === 'mail' && !searchActive ? (
-          <div className="tb-segmented" role="group" aria-label="View mode">
-            <button
-              type="button"
-              className={'btn-reset' + (briefMode ? ' active' : '')}
-              aria-pressed={briefMode}
-              onClick={() => setBriefMode(true)}
-            >
-              Focus
-            </button>
-            <button
-              type="button"
-              className={'btn-reset' + (!briefMode ? ' active' : '')}
-              aria-pressed={!briefMode}
-              onClick={() => setBriefMode(false)}
-            >
-              List
-            </button>
-          </div>
-        ) : null}
       </div>
-      <div className={'tb-search' + (searchActive ? ' active' : '')}>
-        <span className="tb-search-ic">Search</span>
-        <input
-          id={SEARCH_INPUT_ID}
-          ref={inputRef}
-          type="text"
-          className="tb-search-input"
-          placeholder="Search your mail…"
-          autoComplete="off"
-          spellCheck={false}
-          value={value}
-          onChange={(e) => setValue(e.target.value)}
-          onKeyDown={onKeyDown}
-        />
-        {value ? (
+
+      <div className="tb-switcher" role="group" aria-label="View">
+        {TABS.map((t) => (
           <button
+            key={t.id}
             type="button"
-            className="tb-search-clear"
-            aria-label="Clear search"
-            onClick={() => {
-              setValue('')
-              clearSearch()
-              inputRef.current?.focus()
-            }}
+            className={'btn-reset' + (tab === t.id ? ' active' : '')}
+            aria-pressed={tab === t.id}
+            onClick={() => setTab(t.id)}
           >
-            ×
+            {t.label}
           </button>
-        ) : (
-          <button
-            type="button"
-            className="btn-reset"
-            onClick={() => setCmdk(true)}
-            title="Command palette"
-            aria-label="Open command palette"
-          >
-            <kbd>⌘K</kbd>
-          </button>
-        )}
+        ))}
       </div>
-      <div className="tb-right">
+
+      <div className="tb-spacer tb-spacer-right">
         <button
           type="button"
-          className="btn-reset tb-nudge"
-          aria-label="Open nudges"
+          id={NUDGE_BELL_ID}
+          className="btn-reset tb-bell"
+          aria-label="Notifications"
           onClick={() => setNudges(true)}
         >
-          Nudges
-          {nudges.length > 0 ? <span className="ct">{nudges.length}</span> : null}
-        </button>
-        <button
-          type="button"
-          className={'btn-reset comp-toggle' + (companionOpen ? '' : ' off')}
-          aria-pressed={companionOpen}
-          aria-label="Toggle Companion panel"
-          onClick={() => setCompanion(!companionOpen)}
-        >
-          <span className="dot"></span>Companion
+          <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+            <path
+              d="M8 1.75a3.5 3.5 0 0 0-3.5 3.5c0 2.7-.7 4.1-1.4 4.9-.3.35-.05.85.4.85h9c.45 0 .7-.5.4-.85-.7-.8-1.4-2.2-1.4-4.9A3.5 3.5 0 0 0 8 1.75Z"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinejoin="round"
+            />
+            <path
+              d="M6.5 13a1.5 1.5 0 0 0 3 0"
+              stroke="currentColor"
+              strokeWidth="1.2"
+              strokeLinecap="round"
+            />
+          </svg>
+          {nudges.length > 0 ? <span className="tb-bell-dot" aria-hidden="true" /> : null}
         </button>
         {import.meta.env.DEV ? (
           <span className="dev-status-wrap" style={{ position: 'relative' }}>

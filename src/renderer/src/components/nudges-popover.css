@@ -1,0 +1,152 @@
+/* Nudges popover — a notification dropdown anchored to the title-bar bell.
+   New styles only; reuses design tokens (--paper/--ink/--line/etc.) for consistency. */
+
+.nudges-pop-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: 80;
+  background: transparent;
+}
+
+.nudges-pop {
+  position: fixed;
+  top: 52px;
+  right: 16px;
+  z-index: 81;
+  width: 360px;
+  max-height: calc(100vh - 72px);
+  display: flex;
+  flex-direction: column;
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.2), 0 2px 6px rgba(0, 0, 0, 0.08);
+  overflow: hidden;
+  font-family: var(--sans);
+  color: var(--ink);
+}
+
+.nudges-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 12px 14px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: 0 0 auto;
+}
+
+.nudges-pop-head h2 {
+  margin: 0;
+  font-family: var(--sans);
+  font-size: 14px;
+  font-weight: 700;
+  letter-spacing: 0.01em;
+}
+
+.nudges-pop-refresh {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: transparent;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 4px 9px;
+  cursor: pointer;
+}
+
+.nudges-pop-refresh:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+.nudges-pop-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: 8px 10px 12px;
+}
+
+.nudges-pop-empty {
+  margin: 0;
+  padding: 28px 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--gray-1);
+}
+
+.nudges-pop-item {
+  padding: 10px 8px;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.nudges-pop-item:last-child {
+  border-bottom: none;
+}
+
+.nudges-pop-kind {
+  font-family: var(--sans);
+  font-size: 10.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+  color: var(--gray-1);
+  margin-bottom: 3px;
+}
+
+.nudges-pop-title {
+  font-size: 13.5px;
+  font-weight: 600;
+  color: var(--ink);
+  line-height: 1.3;
+}
+
+.nudges-pop-detail {
+  margin-top: 2px;
+  font-size: 12.5px;
+  color: var(--ink-2);
+  line-height: 1.35;
+}
+
+.nudges-pop-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.nudges-pop-actions button {
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--ink-2);
+  background: var(--paper);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+
+.nudges-pop-actions button.primary {
+  color: var(--on-ink);
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+.nudges-pop-subhead {
+  font-family: var(--sans);
+  font-size: 11px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.07em;
+  color: var(--gray-1);
+  padding: 12px 8px 6px;
+}
+
+.nudges-pop-composer {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding: 4px 8px 10px;
+  border-bottom: 1px solid var(--line-soft);
+}

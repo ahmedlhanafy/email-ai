@@ -14,7 +14,7 @@ import { UiBlockRenderer } from './UiBlockRenderer'
  * belt-and-suspenders so the surface always reads like prose. Rendered with white-space: pre-wrap so
  * the remaining line breaks + bullets lay out cleanly.
  */
-function cleanAgentText(s: string): string {
+export function cleanAgentText(s: string): string {
   return s
     .replace(/\[\s*`?[0-9][0-9A-Z]{25}`?\s*\]/g, '') // [ULID] / [ `ULID` ]
     .replace(/`+\s*[0-9][0-9A-Z]{25}\s*`+/g, '') // `ULID`
@@ -281,7 +281,7 @@ function DraftStep({
   )
 }
 
-function Timeline({ steps }: { steps: AgentStepVM[] }): JSX.Element {
+export function Timeline({ steps }: { steps: AgentStepVM[] }): JSX.Element {
   return (
     <div className="agent-timeline">
       {steps.map((step) => {

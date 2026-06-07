@@ -24,6 +24,7 @@ import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
 import type { SettingsView, SettingsPatch } from '../domain/settings'
 import type { BriefResult } from '../domain/brief'
 import type { AgentEvent } from '../domain/agent'
+import type { AgentSession, SessionSummary, SessionGroup } from '../domain/sessions'
 import type { DecomposeResult } from '../domain/decompose'
 
 // Request/response channels (renderer -> main, awaited).
@@ -148,12 +149,26 @@ export interface IpcRequestMap {
   // ---- companion agent (agentic runs) ----
   /** Start an agentic run. Returns { runId } immediately; the agent's work streams as 'agent:event'
    *  { runId, event } and terminates with a single { type:'final' } (or 'error'/'unavailable'). */
-  'agent:run': { req: { goal: string; accountIds?: AccountId[]; threadId?: ThreadId | null }; res: { runId: string } }
+  'agent:run': { req: { goal: string; accountIds?: AccountId[]; threadId?: ThreadId | null; sessionId?: string }; res: { runId: string } }
   /** Resolve a pending proposed action (propose+confirm). The renderer executes the action itself via
    *  its existing triage/compose store actions, then calls this with the outcome so the agent resumes. */
   'agent:approve': { req: { runId: string; actionId: string; approved: boolean; resultSummary?: string }; res: { ok: true } }
   /** Abort an in-flight agent run (aborts the backend request + rejects any pending approval). */
   'agent:cancel': { req: { runId: string }; res: { ok: true } }
+
+  // ---- companion sessions (persisted agent conversations + manual groups) ----
+  /** Sidebar payload: every session (transcript-less summaries, newest-activity first) + the groups. */
+  'sessions:list': { req: Record<string, never>; res: { sessions: SessionSummary[]; groups: SessionGroup[] } }
+  /** Full session including its parsed transcript (AgentEvent[]); null when the id is unknown. */
+  'sessions:get': { req: { id: string }; res: AgentSession | null }
+  'sessions:create': { req: { title: string; goal?: string; groupId?: string | null }; res: AgentSession }
+  'sessions:rename': { req: { id: string; title: string }; res: { ok: true } }
+  'sessions:delete': { req: { id: string }; res: { ok: true } }
+  /** Move a session into a manual group (null = ungrouped). */
+  'sessions:move': { req: { id: string; groupId: string | null }; res: { ok: true } }
+  'sessionGroups:create': { req: { name: string }; res: SessionGroup }
+  'sessionGroups:rename': { req: { id: string; name: string }; res: { ok: true } }
+  'sessionGroups:delete': { req: { id: string }; res: { ok: true } }
 
   // ---- contacts (compose autocomplete) ----
   /**
@@ -528,6 +543,9 @@ export interface IpcEventMap {
   'ai:done': { runId: string; text: string }
   /** One streamed agent event for the run identified by runId. Ignore stale runIds in the renderer. */
   'agent:event': { runId: string; event: AgentEvent }
+  /** A persisted session changed (created/renamed/deleted/moved, a group op, or a run appended an
+   *  event). The renderer re-reads sessions:list (and the open session if `id` matches). */
+  'sessions:updated': { id: string }
   'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>

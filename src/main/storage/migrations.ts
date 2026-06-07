@@ -381,6 +381,37 @@ const migrations: Migration[] = [
         update.run({ name: d.name, description: d.description, sortOrder: i, color: d.color })
       })
     }
+  },
+  {
+    version: 9,
+    name: 'agent-sessions',
+    up: (db) => {
+      // Persisted Companion agent sessions + their manual groups. A session carries the goal its last
+      // run started with and the full streamed transcript (AgentEvent[] as JSON, appended as a run
+      // executes) so the Companion tab can list and re-open prior conversations across restarts. A
+      // session's group_id points at a manual user-created group; deleting a group leaves its sessions
+      // ungrouped (ON DELETE SET NULL) rather than nuking the conversations.
+      db.exec(`
+        CREATE TABLE agent_session_groups (
+          id          TEXT PRIMARY KEY,
+          name        TEXT NOT NULL,
+          sort_order  INTEGER NOT NULL DEFAULT 0,
+          created_at  INTEGER NOT NULL
+        );
+
+        CREATE TABLE agent_sessions (
+          id          TEXT PRIMARY KEY,
+          title       TEXT NOT NULL,
+          group_id    TEXT,
+          goal        TEXT NOT NULL DEFAULT '',
+          created_at  INTEGER NOT NULL,
+          updated_at  INTEGER NOT NULL,
+          transcript  TEXT NOT NULL DEFAULT '[]',
+          FOREIGN KEY(group_id) REFERENCES agent_session_groups(id) ON DELETE SET NULL
+        );
+        CREATE INDEX idx_agent_sessions_updated ON agent_sessions(updated_at);
+      `)
+    }
   }
 ]
 

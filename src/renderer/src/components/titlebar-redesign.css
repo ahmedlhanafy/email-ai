@@ -1,0 +1,50 @@
+/* Title-bar redesign: centered 3-way Focus/List/Companion switcher + notification bell.
+   Co-located with TitleBar.tsx; reuses the global design tokens from styles.css :root.
+   Mirrors the look of the existing .tb-segmented control (see styles.css ~1572). */
+
+/* Flexed spacers push the switcher to the true center regardless of left/right widths. */
+.tb-spacer{ flex:1 1 0; min-width:0; display:flex; align-items:center; gap:14px; }
+.tb-spacer.tb-spacer-right{ justify-content:flex-end; gap:16px; }
+
+/* Centered 3-way switcher */
+.tb-switcher{
+  display:flex;
+  border:1px solid var(--line);
+  border-radius:8px;
+  overflow:hidden;
+  background:var(--paper);
+  -webkit-app-region:no-drag;
+}
+.tb-switcher button{
+  font-family:var(--sans);
+  font-size:11.5px;
+  font-weight:600;
+  letter-spacing:.02em;
+  color:var(--gray-1);
+  background:transparent;
+  padding:5px 16px;
+  cursor:pointer;
+  transition:background .15s ease, color .15s ease;
+}
+.tb-switcher button + button{ border-left:1px solid var(--line); }
+.tb-switcher button:hover{ color:var(--ink); }
+.tb-switcher button.active{ background:var(--ink); color:var(--on-ink); }
+.tb-switcher button.active:hover{ color:var(--on-ink); }
+
+/* Notification bell */
+.tb-bell{
+  position:relative;
+  display:inline-flex; align-items:center; justify-content:center;
+  width:24px; height:24px;
+  color:var(--gray-1); cursor:pointer;
+  -webkit-app-region:no-drag;
+  transition:color .15s ease;
+}
+.tb-bell:hover{ color:var(--ink); }
+.tb-bell svg{ display:block; }
+.tb-bell .tb-bell-dot{
+  position:absolute; top:2px; right:2px;
+  width:7px; height:7px; border-radius:50%;
+  background:var(--ink);
+  border:1.5px solid var(--paper);
+}
