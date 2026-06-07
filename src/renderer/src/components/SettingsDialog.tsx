@@ -8,10 +8,11 @@ import {
   AppearanceSection,
   NotificationsSection,
   AiSettingsSection,
-  AiRoutingSection,
   AiLabelsSection,
   GeneralSection
 } from './Overlays'
+import { Tabs, TabList, Tab as TabBtn, TabPanel } from '../a11y/Tabs'
+import { useFocusTrap } from '../a11y/useFocusTrap'
 
 /**
  * Settings as a centered modal dialog over a dimmed scrim. Self-gates on `settingsOpen` (returns null
@@ -27,12 +28,19 @@ export function SettingsDialog(): JSX.Element | null {
   const settings = useStore((s) => s.settings)
   const [tab, setTab] = useState<SettingsTab>('general')
   const titleId = useRef(`settings-dialog-title-${Math.random().toString(36).slice(2)}`).current
+  // Focus the currently-selected tab button on open so the user immediately starts on the section
+  // they care about (Arrow keys then walk the rail). The close × would be the default first
+  // focusable, which dumps the user in the corner — not what they want.
+  const trapRef = useFocusTrap<HTMLDivElement>(settingsOpen, () =>
+    document.querySelector<HTMLElement>('.settings-dialog [role="tab"][aria-selected="true"]')
+  )
 
   if (!settingsOpen) return null
 
   return (
     <div className="settings-dialog-scrim" onClick={() => setSettings(false)}>
       <div
+        ref={trapRef}
         className="settings-dialog"
         role="dialog"
         aria-modal="true"
@@ -53,32 +61,37 @@ export function SettingsDialog(): JSX.Element | null {
           </button>
         </div>
         <div className="settings-dialog-body">
-          <nav className="set-nav" aria-label="Settings sections">
-            {SETTINGS_TABS.map((t) => (
-              <button
-                key={t.id}
-                type="button"
-                className={tab === t.id ? 'on' : ''}
-                aria-current={tab === t.id ? 'page' : undefined}
-                onClick={() => setTab(t.id)}
-              >
-                {t.label}
-              </button>
-            ))}
-          </nav>
-          <div className="settings-dialog-content">
-            {tab === 'general' ? (
-              <>
+          <Tabs value={tab} onChange={(v) => setTab(v as SettingsTab)} orientation="vertical">
+            <TabList aria-label="Settings sections" className="set-nav">
+              {SETTINGS_TABS.map((t) => (
+                <TabBtn
+                  key={t.id}
+                  value={t.id}
+                  className={tab === t.id ? 'on' : ''}
+                >
+                  {t.label}
+                </TabBtn>
+              ))}
+            </TabList>
+            <div className="settings-dialog-content">
+              <TabPanel value="general">
                 <AppearanceSection settings={settings} />
                 <GeneralSection settings={settings} />
-              </>
-            ) : null}
-            {tab === 'accounts' ? <AccountsSection /> : null}
-            {tab === 'notifications' ? <NotificationsSection settings={settings} /> : null}
-            {tab === 'ai' ? <AiSettingsSection /> : null}
-            {tab === 'routing' ? <AiRoutingSection /> : null}
-            {tab === 'labels' ? <AiLabelsSection /> : null}
-          </div>
+              </TabPanel>
+              <TabPanel value="accounts">
+                <AccountsSection />
+              </TabPanel>
+              <TabPanel value="notifications">
+                <NotificationsSection settings={settings} />
+              </TabPanel>
+              <TabPanel value="ai">
+                <AiSettingsSection />
+              </TabPanel>
+              <TabPanel value="labels">
+                <AiLabelsSection />
+              </TabPanel>
+            </div>
+          </Tabs>
         </div>
       </div>
     </div>

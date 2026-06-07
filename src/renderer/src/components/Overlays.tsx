@@ -6,9 +6,10 @@ import type { ProviderFamily, AiLabelDef } from '@shared/domain/model'
 import { OTHER_AI_LABEL_NAME } from '@shared/domain/model'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId, AccountId } from '@shared/domain/ids'
-import type { ChatProvider, AiFeature } from '@shared/domain/ai'
-import { AI_FEATURES, CLOUD_MODELS, providerForModel } from '@shared/domain/ai'
+import type { AiModelRole, ChatProvider } from '@shared/domain/ai'
+import { AI_MODEL_ROLES, CLOUD_MODELS } from '@shared/domain/ai'
 import type { ThemePreference, SettingsView } from '@shared/domain/settings'
+import { DEFAULT_WRITER_PROMPT } from '@shared/domain/settings'
 
 const addProviders: Array<{ family: ProviderFamily; label: string }> = [
   { family: 'google', label: 'Add Google' },
@@ -27,18 +28,16 @@ const addBtnStyle: React.CSSProperties = {
   cursor: 'pointer'
 }
 
-export type SettingsTab = 'general' | 'accounts' | 'notifications' | 'ai' | 'routing' | 'labels'
+export type SettingsTab = 'general' | 'accounts' | 'notifications' | 'ai' | 'labels'
 
-// General (app-level prefs: appearance + sync + updates) leads, then Accounts and Notifications, then
-// the AI pipeline as a contiguous setup → route → categorize block. The old 'AI · chat' tab is split
-// into 'AI Setup' (keys + status) and 'AI Routing' (per-feature model picks) so neither is overloaded;
-// the former standalone 'Appearance' tab is folded into General.
+// General (appearance + sync + updates) leads, then Accounts and Notifications, then a single AI tab
+// that bundles providers (keys + Ollama URL), per-role model routing (Agent / Writer / Small), the
+// Writer's editable system prompt, and a live status block.
 export const SETTINGS_TABS: Array<{ id: SettingsTab; label: string }> = [
   { id: 'general', label: 'General' },
   { id: 'accounts', label: 'Accounts' },
   { id: 'notifications', label: 'Notifications' },
-  { id: 'ai', label: 'AI Setup' },
-  { id: 'routing', label: 'AI Routing' },
+  { id: 'ai', label: 'AI' },
   { id: 'labels', label: 'Labels' }
 ]
 
@@ -435,83 +434,31 @@ const CLOUD_PROVIDER_LABEL: Record<'anthropic' | 'openai', string> = {
 }
 
 /**
- * On-device (Ollama) backend config: base URL + model, persisted on blur (not per keystroke). Lives
- * in the AI Setup tab alongside the cloud keys — it's the on-device counterpart the routing dropdowns
- * target via the "On-device (Ollama)" option. Self-sources settings/saveSettings from the store.
- */
-function OllamaFields(): JSX.Element {
-  const settings = useStore((s) => s.settings)
-  const saveSettings = useStore((s) => s.saveSettings)
-  const [ollamaUrl, setOllamaUrl] = useState('')
-  const [ollamaModel, setOllamaModel] = useState('')
-
-  useEffect(() => {
-    if (settings) {
-      setOllamaUrl(settings.ollamaBaseUrl)
-      setOllamaModel(settings.ollamaModel)
-    }
-  }, [settings])
-
-  return (
-    <>
-      <div className="set-field">
-        <label className="set-label" htmlFor="ollama-url">
-          Ollama base URL
-        </label>
-        <input
-          id="ollama-url"
-          className="set-input"
-          value={ollamaUrl}
-          placeholder="http://localhost:11434"
-          onChange={(e) => setOllamaUrl(e.target.value)}
-          onBlur={() => {
-            if (settings && ollamaUrl !== settings.ollamaBaseUrl)
-              void saveSettings({ ollamaBaseUrl: ollamaUrl })
-          }}
-        />
-      </div>
-      <div className="set-field" style={{ marginBottom: 0 }}>
-        <label className="set-label" htmlFor="ollama-model">
-          Ollama model
-        </label>
-        <input
-          id="ollama-model"
-          className="set-input"
-          value={ollamaModel}
-          placeholder="llama3.2"
-          onChange={(e) => setOllamaModel(e.target.value)}
-          onBlur={() => {
-            if (settings && ollamaModel !== settings.ollamaModel)
-              void saveSettings({ ollamaModel: ollamaModel })
-          }}
-        />
-      </div>
-    </>
-  )
-}
-
-/**
- * AI Setup / API keys: write-only BYOK key entry, one field per cloud provider. The key value is NEVER
- * displayed — each row shows only a "key set ✓" status sourced from aiStatus.hasKey[provider]. Keys
- * persist via ai:setKey; the per-feature model is chosen in AiRoutingSection below. A bottom block
- * mirrors the resolved AI status for quick diagnostics.
+ * The single AI tab: providers (keys + Ollama URL), per-role model routing (Agent / Writer / Small),
+ * the Writer's editable system prompt, and a live status block. Replaces the old split AI Setup +
+ * AI Routing tabs with a unified flow: configure providers ONCE, then pick the model each role uses.
  */
 export function AiSettingsSection(): JSX.Element {
   const aiStatus = useStore((s) => s.aiStatus)
   const refreshAiStatus = useStore((s) => s.refreshAiStatus)
+  const fetchOllamaModels = useStore((s) => s.fetchOllamaModels)
   const pushToast = useStore((s) => s.pushToast)
   const [testing, setTesting] = useState(false)
+
+  // Refresh installed Ollama tags whenever the panel mounts so the per-role model picker is current.
+  // We don't poll — Ollama installs/removes are user-driven; a re-mount is the right refresh signal.
+  useEffect(() => {
+    void fetchOllamaModels()
+  }, [fetchOllamaModels])
 
   const onTest = async (): Promise<void> => {
     setTesting(true)
     try {
-      await refreshAiStatus()
+      await Promise.all([refreshAiStatus(), fetchOllamaModels()])
       const next = useStore.getState().aiStatus
       pushToast({
         level: next?.chatAvailable ? 'success' : 'error',
-        message: next?.chatAvailable
-          ? `Healthy · ${next.chatProvider}${next.chatModel ? ` (${next.chatModel})` : ''}`
-          : 'Chat backend unreachable'
+        message: next?.chatAvailable ? 'AI backends healthy' : 'No AI backend reachable'
       })
     } finally {
       setTesting(false)
@@ -520,26 +467,34 @@ export function AiSettingsSection(): JSX.Element {
 
   return (
     <section className="set-section">
-      <div className="set-h">API keys</div>
+      <div className="set-h">Providers</div>
       <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 12 }}>
-        Paste a write-only key for each cloud provider you want to use. Keys are stored on this device
-        and never shown again — choose which model uses them in per-feature routing below.
+        Configure the providers you want to use. API keys are write-only — stored on this device and
+        never shown again. Pick which model uses each provider in Models below.
       </p>
 
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 12 }}>
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 14, marginBottom: 18 }}>
         <ApiKeyField provider="anthropic" />
         <ApiKeyField provider="openai" />
+        <OllamaUrlField />
       </div>
 
-      <div className="set-h">On-device (Ollama)</div>
-      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 12 }}>
-        The local backend for any feature routed to “On-device (Ollama)”. Runs on your machine — no
-        key needed.
+      <div className="set-h">Models</div>
+      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 14 }}>
+        Each role uses a different model: the <b>Agent</b> does the heavy lifting (Companion, ask,
+        brief — needs tool use); the <b>Writer</b> drafts on your behalf (replies + compose); the
+        <b> Small</b> model handles classification. Pick any model from the providers above.
       </p>
-      <div style={{ marginBottom: 14 }}>
-        <OllamaFields />
+      <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginBottom: 18 }}>
+        {AI_MODEL_ROLES.map((role) => (
+          <AiRoleRow key={role} role={role} />
+        ))}
       </div>
 
+      <div className="set-h">Writer voice</div>
+      <WriterPromptField />
+
+      <div className="set-h" style={{ marginTop: 24 }}>Status</div>
       <div style={{ display: 'flex', gap: 8, marginBottom: 12 }}>
         <button
           type="button"
@@ -547,36 +502,64 @@ export function AiSettingsSection(): JSX.Element {
           onClick={() => void onTest()}
           style={{ ...addBtnStyle, opacity: testing ? 0.55 : 1, cursor: testing ? 'default' : 'pointer' }}
         >
-          {testing ? 'Testing…' : 'Test'}
+          {testing ? 'Testing…' : 'Test backends'}
         </button>
       </div>
-
-      <div className="set-h">AI status</div>
       {aiStatus ? (
         <div style={{ fontSize: 13, color: 'var(--ink-2)', lineHeight: 1.7 }}>
           <div>
-            Active provider: <b>{aiStatus.chatProvider}</b>
-          </div>
-          <div>
-            Chat model: <b>{aiStatus.chatModel ?? '—'}</b>
-          </div>
-          <div>
-            Chat available:{' '}
-            <b className={aiStatus.chatAvailable ? 'set-status-ok' : 'set-status-bad'}>
-              {aiStatus.chatAvailable ? 'yes' : 'no'}
-            </b>
+            Embed model: <b>{aiStatus.embedModel}</b> ({aiStatus.embedBackend}, {aiStatus.embedDim}d)
           </div>
           <div>
             Streaming: <b>{aiStatus.supportsStreaming ? 'yes' : 'no'}</b>
-          </div>
-          <div>
-            Embed model: <b>{aiStatus.embedModel}</b> ({aiStatus.embedBackend}, {aiStatus.embedDim}d)
           </div>
         </div>
       ) : (
         <div>Loading…</div>
       )}
     </section>
+  )
+}
+
+/**
+ * Ollama base URL field — persisted on blur, same pattern as the API-key fields. The Ollama "model"
+ * was removed: each role now picks its own installed tag in the Models section.
+ */
+function OllamaUrlField(): JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const saveSettings = useStore((s) => s.saveSettings)
+  const fetchOllamaModels = useStore((s) => s.fetchOllamaModels)
+  const [url, setUrl] = useState('')
+
+  useEffect(() => {
+    if (settings) setUrl(settings.ollamaBaseUrl)
+  }, [settings])
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <span style={{ fontFamily: 'var(--sans)', fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
+        Ollama (on-device)
+      </span>
+      <input
+        type="text"
+        aria-label="Ollama base URL"
+        value={url}
+        placeholder="http://localhost:11434"
+        onChange={(e) => setUrl(e.target.value)}
+        onBlur={() => {
+          if (settings && url !== settings.ollamaBaseUrl) {
+            void (async () => {
+              await saveSettings({ ollamaBaseUrl: url })
+              await fetchOllamaModels()
+            })()
+          }
+        }}
+        style={aiInputStyle}
+      />
+      <div style={{ fontSize: 11.5, color: 'var(--gray-2)' }}>
+        Where your local Ollama daemon is listening. No key needed.
+      </div>
+    </div>
   )
 }
 
@@ -670,145 +653,67 @@ function ApiKeyField({ provider }: { provider: 'anthropic' | 'openai' }): JSX.El
   )
 }
 
-/** Human-facing labels for each independently-routable AI feature, ordered as in AI_FEATURES. */
-const AI_FEATURE_LABELS: Record<AiFeature, string> = {
-  labeling: 'Labeling',
-  brief: 'Brief',
+/** Human-facing labels for each role, ordered as in AI_MODEL_ROLES. */
+const AI_ROLE_LABELS: Record<AiModelRole, string> = {
   agent: 'Agent',
-  ask: 'Ask',
-  reply: 'Reply'
+  writer: 'Writer',
+  small: 'Small'
 }
 
-/** One-line "what this feature does" helpers, shown under each routing row's label. */
-const AI_FEATURE_HINTS: Record<AiFeature, string> = {
-  labeling: 'Sorts incoming mail into your labels.',
-  brief: 'Writes the Focus-mode editorial brief.',
-  agent: 'Powers the Companion (needs tool use).',
-  ask: 'Answers questions about your mail.',
-  reply: 'Drafts replies on your behalf.'
+/** One-line hint shown under each role's label in the model picker. */
+const AI_ROLE_HINTS: Record<AiModelRole, string> = {
+  agent: 'Heavy lifting: Companion, ask, brief. Cloud only (needs native tool use).',
+  writer: 'On-your-behalf drafting: replies + compose-assist.',
+  small: 'Cheap classification: labeling + the reply-needed gate.'
 }
 
-/** The single sentinel option value for the on-device Ollama backend (model is implied by settings). */
-const OLLAMA_OPTION = 'ollama'
-/** The sentinel option value that reveals the manual provider+id inputs for an off-catalog model. */
-const CUSTOM_OPTION = 'custom'
+/** Sentinel value for the on-device Ollama option in the model <select>. */
+const OLLAMA_PREFIX = 'ollama'
 
 /**
- * Per-feature AI routing: for each feature (Labeling / Brief / Agent / Ask / Reply) the user picks a
- * single model from a catalog-backed dropdown (the model implies its provider). Routes save
- * individually via saveSettings; the live per-feature chips come from aiStatus.features. API keys are
- * managed by AiSettingsSection above — a routing row that points at a keyless cloud model still
- * saves, it just isn't "ready" until that provider's key is added there. 'agent' never offers the
- * on-device option (Ollama has no tool use).
+ * A single role's model picker. ONE <select> grouped by provider whose option values encode
+ * `<provider>:<modelId>`. Cloud groups are populated from the static catalog and disabled until a
+ * key is set; the Ollama group is populated dynamically from the installed-tags list (ai:listOllama-
+ * Models). The Agent role hides the Ollama group entirely — Ollama has no native tool use, so
+ * routing it there would just mean a broken Companion. Picking an option persists {provider, model}
+ * via a single saveSettings call.
  */
-export function AiRoutingSection(): JSX.Element {
+function AiRoleRow({ role }: { role: AiModelRole }): JSX.Element {
   const settings = useStore((s) => s.settings)
   const aiStatus = useStore((s) => s.aiStatus)
-
-  if (!settings || !aiStatus) {
-    return (
-      <section className="set-section">
-        <div className="set-h">Per-feature routing</div>
-        <div style={{ color: 'var(--gray-2)', fontSize: 12.5 }}>Loading…</div>
-      </section>
-    )
-  }
-
-  // A main process running pre-routing code returns a settings view with no aiRouting. Guide a restart
-  // rather than rendering rows backed by undefined.
-  if (!settings.aiRouting) {
-    return (
-      <section className="set-section">
-        <div className="set-h">Per-feature routing</div>
-        <div style={{ color: 'var(--gray-1)', fontSize: 12.5, lineHeight: 1.6 }}>
-          Restart the app to enable per-feature routing.
-        </div>
-      </section>
-    )
-  }
-
-  return (
-    <section className="set-section">
-      <div className="set-h">Per-feature routing</div>
-      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 14 }}>
-        Route each AI feature to its own model. Cloud models use the API keys you set in the AI Setup
-        tab.
-      </p>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-        {AI_FEATURES.map((feature) => (
-          <AiRouteRow key={feature} feature={feature} />
-        ))}
-      </div>
-    </section>
-  )
-}
-
-/**
- * A single feature's routing row: label + status chip, then ONE model <select> whose option values
- * encode provider+id (`${provider}:${id}`). Picking an option persists {provider, model} in a single
- * step (model=null for the on-device Ollama option). Cloud models are grouped by provider in
- * <optgroup>s and disabled until that provider's key is set. A saved model that isn't in the catalog
- * selects the "Custom…" option, which reveals prefilled provider + id inputs.
- */
-function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
-  const settings = useStore((s) => s.settings)
-  const aiStatus = useStore((s) => s.aiStatus)
+  const ollamaModels = useStore((s) => s.ollamaModels)
   const saveSettings = useStore((s) => s.saveSettings)
   const refreshAiStatus = useStore((s) => s.refreshAiStatus)
   const pushToast = useStore((s) => s.pushToast)
 
-  const route = settings?.aiRouting?.[feature]
-  const featureStatus = aiStatus?.features?.[feature]
+  const route = settings?.aiRouting?.[role]
+  const roleStatus = aiStatus?.roles?.[role]
+  const isAgent = role === 'agent'
 
-  const isAgent = feature === 'agent'
-
-  // The saved route resolves to a known catalog model when providerForModel recognizes its id; a
-  // non-null model that isn't in the catalog is a "custom" id (manual provider+id inputs are shown).
-  const savedProvider = route?.provider ?? 'ollama'
+  const savedProvider: ChatProvider = route?.provider ?? 'ollama'
   const savedModel = route?.model ?? null
-  const isCustom =
-    savedModel != null && (savedProvider === 'anthropic' || savedProvider === 'openai') &&
-    providerForModel(savedModel) == null
-
-  // The <select> value: 'ollama' for on-device, '<provider>:<id>' for a catalog model, 'custom' when
-  // the saved cloud model isn't in the catalog.
+  // <select> value: `<provider>:<modelId>` always. For Ollama with no pinned model, we surface a
+  // sentinel "ollama:" that selects "Pick an installed model…".
   const selectValue =
     savedProvider === 'ollama'
-      ? OLLAMA_OPTION
-      : isCustom
-        ? CUSTOM_OPTION
-        : `${savedProvider}:${savedModel ?? ''}`
+      ? savedModel
+        ? `${OLLAMA_PREFIX}:${savedModel}`
+        : `${OLLAMA_PREFIX}:`
+      : `${savedProvider}:${savedModel ?? ''}`
 
-  // Draft state for the Custom… inputs; seeded from the persisted route.
-  const [customProvider, setCustomProvider] = useState<'anthropic' | 'openai'>(
-    savedProvider === 'openai' ? 'openai' : 'anthropic'
-  )
-  const [customModel, setCustomModel] = useState<string>(savedModel ?? '')
   const [busy, setBusy] = useState(false)
 
-  // Re-seed the Custom… inputs when the persisted route changes (e.g. after a refresh).
-  useEffect(() => {
-    if (isCustom) {
-      setCustomProvider(savedProvider === 'openai' ? 'openai' : 'anthropic')
-      setCustomModel(savedModel ?? '')
-    }
-  }, [isCustom, savedProvider, savedModel])
-
-  // A cloud route needs a stored key to actually run; we still let the user save a keyless route.
-  const effectiveProvider: ChatProvider = isCustom ? customProvider : savedProvider
+  // A cloud route needs a stored key; we still let a keyless route save so the user can fix it later.
   const needsKey =
-    (effectiveProvider === 'anthropic' || effectiveProvider === 'openai') && aiStatus
-      ? aiStatus.hasKey[effectiveProvider] === false
+    (savedProvider === 'anthropic' || savedProvider === 'openai') && aiStatus
+      ? aiStatus.hasKey[savedProvider] === false
       : false
-  const available = featureStatus?.available ?? false
+  const available = roleStatus?.available ?? false
 
   const persist = async (next: { provider: ChatProvider; model: string | null }): Promise<void> => {
     setBusy(true)
     try {
-      await saveSettings({
-        aiRouting: { [feature]: { provider: next.provider, model: next.model } }
-      })
-      // saveSettings only refreshes aiStatus for legacy chat fields — pull it so the chips update.
+      await saveSettings({ aiRouting: { [role]: { provider: next.provider, model: next.model } } })
       await refreshAiStatus()
     } catch (e) {
       pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
@@ -818,41 +723,22 @@ function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
   }
 
   const onPickModel = (value: string): void => {
-    if (value === OLLAMA_OPTION) {
-      void persist({ provider: 'ollama', model: null })
-      return
-    }
-    if (value === CUSTOM_OPTION) {
-      // Persist the current Custom… draft (or just switch provider if no id typed yet).
-      void persist({ provider: customProvider, model: customModel.trim() || null })
-      return
-    }
-    // '<provider>:<id>' — split on the first ':' so model ids that contain ':' survive.
+    // `<provider>:<modelId>` — split on the FIRST ':' so cloud ids that contain ':' survive.
     const sep = value.indexOf(':')
-    const prov = value.slice(0, sep) as 'anthropic' | 'openai'
-    const id = value.slice(sep + 1)
-    void persist({ provider: prov, model: id })
-  }
-
-  const onCustomBlur = (): void => {
-    const id = customModel.trim()
-    if (savedProvider === customProvider && (savedModel ?? '') === id) return
-    void persist({ provider: customProvider, model: id || null })
+    const prov = (sep === -1 ? value : value.slice(0, sep)) as ChatProvider
+    const id = sep === -1 ? '' : value.slice(sep + 1)
+    if (prov === 'ollama') {
+      void persist({ provider: 'ollama', model: id ? id : null })
+      return
+    }
+    void persist({ provider: prov, model: id || null })
   }
 
   return (
-    <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        gap: 8,
-        opacity: busy ? 0.7 : 1,
-        ...(needsKey ? { borderLeft: '2px solid var(--line)', paddingLeft: 12, marginLeft: -2 } : {})
-      }}
-    >
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 8, opacity: busy ? 0.7 : 1 }}>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <span style={{ fontFamily: 'var(--sans)', fontSize: 13, fontWeight: 600, color: 'var(--ink)' }}>
-          {AI_FEATURE_LABELS[feature]}
+          {AI_ROLE_LABELS[role]}
         </span>
         <span
           className={available ? 'set-status-ok' : 'set-status-bad'}
@@ -861,17 +747,31 @@ function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
           {available ? 'ready' : needsKey ? 'needs key' : 'off'}
         </span>
       </div>
-      <div style={{ fontSize: 11.5, color: 'var(--gray-2)' }}>{AI_FEATURE_HINTS[feature]}</div>
+      <div style={{ fontSize: 11.5, color: 'var(--gray-2)' }}>{AI_ROLE_HINTS[role]}</div>
 
       <select
-        aria-label={`${AI_FEATURE_LABELS[feature]} model`}
+        aria-label={`${AI_ROLE_LABELS[role]} model`}
         value={selectValue}
         disabled={busy}
         onChange={(e) => onPickModel(e.target.value)}
         style={{ ...aiInputStyle, cursor: busy ? 'default' : 'pointer' }}
       >
-        {/* Agent needs tool use, which the on-device backend lacks — never offer Ollama there. */}
-        {!isAgent ? <option value={OLLAMA_OPTION}>On-device (Ollama)</option> : null}
+        {/* Agent needs tool use, which the on-device backend lacks — hide Ollama there entirely. */}
+        {!isAgent ? (
+          <optgroup label="Ollama (on-device)">
+            {ollamaModels.length === 0 ? (
+              <option value={`${OLLAMA_PREFIX}:`} disabled>
+                No installed models — run `ollama pull …`
+              </option>
+            ) : (
+              ollamaModels.map((m) => (
+                <option key={m.name} value={`${OLLAMA_PREFIX}:${m.name}`}>
+                  {m.name}
+                </option>
+              ))
+            )}
+          </optgroup>
+        ) : null}
         {(['anthropic', 'openai'] as const).map((prov) => {
           const keyless = aiStatus ? aiStatus.hasKey[prov] === false : false
           return (
@@ -885,43 +785,105 @@ function AiRouteRow({ feature }: { feature: AiFeature }): JSX.Element {
             </optgroup>
           )
         })}
-        <option value={CUSTOM_OPTION}>Custom…</option>
       </select>
-
-      {isCustom ? (
-        <div style={{ display: 'flex', gap: 8 }}>
-          <select
-            aria-label={`${AI_FEATURE_LABELS[feature]} custom provider`}
-            value={customProvider}
-            disabled={busy}
-            onChange={(e) => {
-              const p = e.target.value as 'anthropic' | 'openai'
-              setCustomProvider(p)
-              void persist({ provider: p, model: customModel.trim() || null })
-            }}
-            style={{ ...aiInputStyle, width: 'auto', cursor: busy ? 'default' : 'pointer' }}
-          >
-            <option value="anthropic">Anthropic</option>
-            <option value="openai">OpenAI</option>
-          </select>
-          <input
-            type="text"
-            aria-label={`${AI_FEATURE_LABELS[feature]} custom model id`}
-            value={customModel}
-            placeholder="Model id"
-            disabled={busy}
-            onChange={(e) => setCustomModel(e.target.value)}
-            onBlur={onCustomBlur}
-            style={{ ...aiInputStyle, flex: 1 }}
-          />
-        </div>
-      ) : null}
 
       {needsKey ? (
         <div style={{ fontSize: 11.5, color: 'var(--gray-1)' }}>
-          Add a key in the AI Setup tab to turn this on.
+          Add a key in the Providers section above to turn this on.
         </div>
       ) : null}
+      {isAgent && savedProvider === 'ollama' ? (
+        <div style={{ fontSize: 11.5, color: 'var(--gray-1)' }}>
+          Ollama has no native tool use — the Agent role needs an Anthropic or OpenAI model.
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Writer system prompt: an editable textarea with a "Reset to default" affordance. Persisted on
+ * blur (only when actually changed). A null value (the default) shows DEFAULT_WRITER_PROMPT in the
+ * textarea but doesn't persist anything until the user edits it; Reset sends null to clear back.
+ */
+function WriterPromptField(): JSX.Element {
+  const settings = useStore((s) => s.settings)
+  const saveSettings = useStore((s) => s.saveSettings)
+  const pushToast = useStore((s) => s.pushToast)
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const saved = settings?.writerPrompt ?? null
+  const isCustom = saved !== null && saved.trim().length > 0
+
+  useEffect(() => {
+    setDraft(saved ?? DEFAULT_WRITER_PROMPT)
+  }, [saved])
+
+  const onBlur = (): void => {
+    if (!settings) return
+    const trimmed = draft.trim()
+    // No-op if unchanged from current persisted state (custom or default).
+    const wouldBe = trimmed.length === 0 ? null : trimmed
+    if (wouldBe === saved) return
+    void (async () => {
+      setBusy(true)
+      try {
+        await saveSettings({ writerPrompt: wouldBe })
+      } catch (e) {
+        pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+      } finally {
+        setBusy(false)
+      }
+    })()
+  }
+
+  const onReset = (): void => {
+    if (!isCustom) return
+    void (async () => {
+      setBusy(true)
+      try {
+        await saveSettings({ writerPrompt: null })
+        setDraft(DEFAULT_WRITER_PROMPT)
+        pushToast({ level: 'info', message: 'Writer prompt reset to default' })
+      } catch (e) {
+        pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+      } finally {
+        setBusy(false)
+      }
+    })()
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, margin: 0 }}>
+        Tells the Writer how to sound — tone, brevity, and house style. The "never fabricate" and
+        "output only the body" rules stay fixed.
+      </p>
+      <textarea
+        aria-label="Writer system prompt"
+        className="set-textarea"
+        value={draft}
+        onChange={(e) => setDraft(e.target.value)}
+        onBlur={onBlur}
+        disabled={busy}
+        rows={6}
+        style={{ minHeight: 120 }}
+      />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ fontSize: 11, color: 'var(--gray-2)' }}>
+          {isCustom ? 'Custom prompt' : 'Using default'}
+        </span>
+        <button
+          type="button"
+          className="btn-reset"
+          disabled={busy || !isCustom}
+          style={{ fontSize: 11.5, color: isCustom ? 'var(--gray-1)' : 'var(--gray-2)' }}
+          onClick={onReset}
+        >
+          Reset to default
+        </button>
+      </div>
     </div>
   )
 }
