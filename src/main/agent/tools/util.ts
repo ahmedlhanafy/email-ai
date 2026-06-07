@@ -9,8 +9,8 @@ export const READ_MSG_CHARS = 1500
 /** How many of the most-recent messages read_thread includes. */
 export const READ_RECENT = 6
 /** Default + ceiling for search_mail result counts. */
-export const SEARCH_LIMIT_DEFAULT = 6
-export const SEARCH_LIMIT_MAX = 12
+export const SEARCH_LIMIT_DEFAULT = 20
+export const SEARCH_LIMIT_MAX = 50
 /** Max length of a citation preview snippet (chars). */
 export const CITATION_SNIPPET_CAP = 200
 
