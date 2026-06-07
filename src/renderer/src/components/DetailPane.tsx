@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { invoke } from '../ipc/client'
 import { EmailBody } from './EmailBody'
@@ -39,7 +39,6 @@ export function DetailPane(): JSX.Element {
   const detail = useStore((s) => s.detail)
   const labels = useStore((s) => s.labels)
   const accounts = useStore((s) => s.accounts)
-  const closeDetail = useStore((s) => s.closeDetail)
   const setFlags = useStore((s) => s.setFlags)
   const archiveThread = useStore((s) => s.archiveThread)
   const trashThread = useStore((s) => s.trashThread)
@@ -100,9 +99,6 @@ export function DetailPane(): JSX.Element {
   return (
     <section className="detail" style={{ display: 'flex' }}>
       <div className="detail-bar">
-        <button type="button" className="btn-reset d-close" onClick={() => closeDetail()}>
-          ← Inbox
-        </button>
         <div className="d-actions">
           <button type="button" className="btn-reset" onClick={onReply}>
             Reply
@@ -129,26 +125,14 @@ export function DetailPane(): JSX.Element {
           <button type="button" className="btn-reset" onClick={() => void archiveThread(threadId)}>
             Archive
           </button>
-          <button type="button" className="btn-reset" onClick={() => void trashThread(threadId)}>
-            Trash
-          </button>
-          <button
-            type="button"
-            className="btn-reset"
-            title="Delete permanently"
-            onClick={() => void deleteThread(threadId)}
-          >
-            Delete
-          </button>
-          <button
-            type="button"
-            className="btn-reset"
-            onClick={() => void (inSpam ? notSpam(threadId) : markSpam(threadId))}
-          >
-            {inSpam ? 'Not spam' : 'Mark as spam'}
-          </button>
-          <MoveButton align="right" onPick={(folder) => void moveThread(threadId, folder)} />
           <SnoozeButton align="right" onPick={(untilMs) => void snoozeThread(threadId, untilMs)} />
+          <MoreMenu
+            inSpam={inSpam}
+            onTrash={() => void trashThread(threadId)}
+            onDelete={() => void deleteThread(threadId)}
+            onToggleSpam={() => void (inSpam ? notSpam(threadId) : markSpam(threadId))}
+            onMove={(folder) => void moveThread(threadId, folder)}
+          />
         </div>
       </div>
 
@@ -251,19 +235,54 @@ const MOVE_TARGETS = WELL_KNOWN_FOLDERS.filter(
 ) as readonly WellKnownFolder[]
 
 /**
- * Stateful "Move to" trigger + popover, mirroring SnoozeButton: a btn-reset trigger that toggles a
- * small menu of WellKnownFolder targets. Picking a folder fires onPick and closes.
+ * The detail-bar overflow: a "More ▾" trigger toggling a popover of the secondary actions (trash,
+ * delete, spam) plus a flat "Move to" folder list. Keeps the bar to the few primary actions while
+ * the rest stay one click away. Closes on pick, outside click, or Escape (mirrors SnoozeMenu).
  */
-function MoveButton({
-  onPick,
-  align = 'left'
+function MoreMenu({
+  inSpam,
+  onTrash,
+  onDelete,
+  onToggleSpam,
+  onMove
 }: {
-  onPick: (folder: WellKnownFolder) => void
-  align?: 'left' | 'right'
+  inSpam: boolean
+  onTrash: () => void
+  onDelete: () => void
+  onToggleSpam: () => void
+  onMove: (folder: WellKnownFolder) => void
 }): JSX.Element {
   const [open, setOpen] = useState(false)
+  const ref = useRef<HTMLSpanElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent): void => {
+      if (ref.current && !ref.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+      }
+    }
+    // Defer the doc listener so the opening click doesn't immediately close the menu.
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDoc), 0)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const act = (fn: () => void) => (): void => {
+    fn()
+    setOpen(false)
+  }
+
   return (
-    <span className="snooze-wrap" style={{ position: 'relative' }}>
+    <span className="snooze-wrap" ref={ref} style={{ position: 'relative' }}>
       <button
         type="button"
         className="btn-reset"
@@ -274,20 +293,24 @@ function MoveButton({
           setOpen((v) => !v)
         }}
       >
-        Move to
+        More ▾
       </button>
       {open ? (
-        <div className={'snooze-menu ' + align} onClick={(e) => e.stopPropagation()}>
+        <div className="snooze-menu right" onClick={(e) => e.stopPropagation()}>
+          <button type="button" className="snooze-opt" onClick={act(onTrash)}>
+            <span className="so-label">Trash</span>
+          </button>
+          <button type="button" className="snooze-opt" onClick={act(onDelete)}>
+            <span className="so-label">Delete</span>
+          </button>
+          <button type="button" className="snooze-opt" onClick={act(onToggleSpam)}>
+            <span className="so-label">{inSpam ? 'Not spam' : 'Mark as spam'}</span>
+          </button>
+          <div className="menu-head" aria-hidden="true">
+            Move to
+          </div>
           {MOVE_TARGETS.map((f) => (
-            <button
-              key={f}
-              type="button"
-              className="snooze-opt"
-              onClick={() => {
-                onPick(f)
-                setOpen(false)
-              }}
-            >
+            <button key={f} type="button" className="snooze-opt" onClick={act(() => onMove(f))}>
               <span className="so-label">{f}</span>
             </button>
           ))}
