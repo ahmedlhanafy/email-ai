@@ -1,5 +1,5 @@
 import { useEffect, useRef } from 'react'
-import { useStore, visibleThreads } from '../store'
+import { useStore, visibleThreads, UNREAD_FILTER } from '../store'
 import { relTime } from './util'
 import { SnoozeButton } from './SnoozeMenu'
 import { FilterBar } from './FilterBar'
@@ -31,6 +31,8 @@ export function InboxPane(): JSX.Element {
   const selected = useStore((s) => s.selected)
   const inboxWidth = useStore((s) => s.inboxWidth)
   const drafts = useStore((s) => s.drafts)
+  const aiLabels = useStore((s) => s.aiLabels)
+  const listLabels = useStore((s) => s.settings?.listLabels ?? null)
   const threadsHasMore = useStore((s) => s.threadsHasMore)
   const threadsLoadingMore = useStore((s) => s.threadsLoadingMore)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
@@ -40,12 +42,13 @@ export function InboxPane(): JSX.Element {
   const openDraft = useStore((s) => s.openDraft)
   const discardDraft = useStore((s) => s.discardDraft)
   const loadMoreThreads = useStore((s) => s.loadMoreThreads)
+  const selectedThreadId = useStore((s) => s.selectedThreadId)
 
   const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
   const folderTitle = snoozedView ? 'Snoozed' : activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
   const isDrafts = !snoozedView && activeFolder === 'drafts'
 
-  const visible = visibleThreads({ threads, activeLabel })
+  const visible = visibleThreads({ threads, activeLabel, selectedThreadId })
   const allSelected = visible.length > 0 && visible.every((t) => selected.has(t.id))
 
   // Virtualized window over the visible threads. `activeLabel` filtering happens before the window,
@@ -54,7 +57,6 @@ export function InboxPane(): JSX.Element {
   const vlist = useVirtualList(visible.length, ROW_HEIGHT)
 
   // When the active (j/k) row moves, scroll it into view under virtualization.
-  const selectedThreadId = useStore((s) => s.selectedThreadId)
   useEffect(() => {
     if (!selectedThreadId) return
     const idx = visible.findIndex((t) => t.id === selectedThreadId)
@@ -68,8 +70,12 @@ export function InboxPane(): JSX.Element {
     else selectRow(id, 'open')
   }
 
-  // Infinite scroll: fetch the next folder page as the user nears the bottom.
+  // Infinite scroll: fetch the next folder page as the user nears the bottom. Filtered tabs (Unread
+  // and any label) are a CLIENT-SIDE narrowing of already-loaded threads — pulling more pages in
+  // that mode would just churn the folder count and (worse) loop if the filter is sparse, since the
+  // filtered list bottom is reached again on every page. So freeze pagination while a filter is on.
   const onScroll = (): void => {
+    if (activeLabel) return
     const el = vlist.containerRef.current
     if (!el) return
     if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD) {
@@ -77,16 +83,16 @@ export function InboxPane(): JSX.Element {
     }
   }
 
-  const attention = threads.filter((t) =>
-    t.labels.some((l) => l.name === 'Action needed' || l.name === 'Awaiting reply')
-  ).length
-
+  // Filter tabs mirror the "Show in inbox list" setting: All, then each AI label the user has chosen
+  // to show (listLabels === null means show every label). Keep the active filter visible even if the
+  // user has just hidden it, so the list doesn't silently switch on them.
+  const shownLabels = aiLabels.filter(
+    (l) => listLabels === null || listLabels.includes(l.name) || l.name === activeLabel
+  )
   const tabs: Array<{ label: string; value: string | null }> = [
     { label: 'All', value: null },
-    { label: 'Action needed', value: 'Action needed' },
-    { label: 'Awaiting reply', value: 'Awaiting reply' },
-    { label: 'Receipts', value: 'Receipt' },
-    { label: 'FYI', value: 'FYI' }
+    { label: 'Unread', value: UNREAD_FILTER },
+    ...shownLabels.map((l) => ({ label: l.name, value: l.name }))
   ]
 
   return (
@@ -99,24 +105,19 @@ export function InboxPane(): JSX.Element {
           </button>
         </div>
         <h1>Good morning, {firstName}.</h1>
-        <div className="sub">
-          {isDrafts ? (
+        {isDrafts ? (
+          <div className="sub">
             <b>
               {drafts.length} draft{drafts.length === 1 ? '' : 's'}
             </b>
-          ) : snoozedView ? (
+          </div>
+        ) : snoozedView ? (
+          <div className="sub">
             <b>
               {threads.length} snoozed conversation{threads.length === 1 ? '' : 's'}
             </b>
-          ) : (
-            <>
-              <b>
-                {threads.length} message{threads.length === 1 ? '' : 's'}
-              </b>{' '}
-              · {attention} want your attention
-            </>
-          )}
-        </div>
+          </div>
+        ) : null}
       </div>
 
       {isDrafts ? (
@@ -144,7 +145,6 @@ export function InboxPane(): JSX.Element {
             onToggleAll={() =>
               allSelected ? useStore.getState().clearSelection() : selectAll(visible.map((t) => t.id))
             }
-            showingCount={activeLabel ? visible.length : null}
           />
 
           {selected.size > 0 ? <BulkBar count={selected.size} /> : null}
@@ -170,7 +170,9 @@ export function InboxPane(): JSX.Element {
               </div>
             )}
             {threadsHasMore && !activeLabel ? (
-              <div className="list-sentinel">{threadsLoadingMore ? 'Loading…' : ''}</div>
+              <div className="list-sentinel" role="status" aria-live="polite">
+                {threadsLoadingMore ? 'Loading…' : ''}
+              </div>
             ) : null}
           </div>
         </>

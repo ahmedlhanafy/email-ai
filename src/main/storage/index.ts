@@ -15,6 +15,7 @@ export function initStorage(c: CoreContainer): StorageHandle {
   runMigrations(db, { embeddingDim: cfg.embeddingDim }, c.logger.child('migrate'))
   const repos = new Repositories(db)
   repos.labels.ensureAiLabels()
+  repos.labels.pruneLeakedProviderLabels()
   return { db, repos }
 }
 

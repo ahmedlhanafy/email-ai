@@ -7,15 +7,13 @@ import type { Thread, MessageLabel, WellKnownFolder } from '@shared/domain/model
 
 /**
  * The AI labels to badge a row with: every distinct AI-sourced label on the thread (a thread can
- * carry several, one per message), de-duped by name and narrowed to the user's `listLabels`
- * allowlist (`null` = show all). Order follows first appearance on the thread.
+ * carry several, one per message), de-duped by name. Order follows first appearance on the thread.
  */
-function aiLabels(thread: Thread, allow: string[] | null): MessageLabel[] {
+function aiLabels(thread: Thread): MessageLabel[] {
   const seen = new Set<string>()
   const out: MessageLabel[] = []
   for (const l of thread.labels) {
     if (l.source !== 'ai' || seen.has(l.name)) continue
-    if (allow !== null && !allow.includes(l.name)) continue
     seen.add(l.name)
     out.push(l)
   }
@@ -103,7 +101,6 @@ export function ThreadRow({
   const toggleSelect = useStore((s) => s.toggleSelect)
   const snoozeThread = useStore((s) => s.snoozeThread)
   const unsnoozeThread = useStore((s) => s.unsnoozeThread)
-  const listLabels = useStore((s) => s.settings?.listLabels ?? null)
 
   // Native right-click menu: ask main to pop an OS menu (state flags drive the toggle labels), then
   // map the chosen action key back onto the store actions. Snooze keys are resolved to a wake time
@@ -119,7 +116,7 @@ export function ThreadRow({
     })
   }
 
-  const labels = aiLabels(thread, listLabels)
+  const labels = aiLabels(thread)
   const shown = labels.slice(0, MAX_ROW_LABELS)
   const overflow = labels.slice(MAX_ROW_LABELS)
   const sender = thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown'
@@ -160,7 +157,11 @@ export function ThreadRow({
             </div>
           ))}
           {overflow.length > 0 ? (
-            <div className="label label-more" title={overflow.map((l) => l.name).join(', ')}>
+            <div
+              className="label label-more"
+              aria-label={`${overflow.length} more labels: ${overflow.map((l) => l.name).join(', ')}`}
+              title={overflow.map((l) => l.name).join(', ')}
+            >
               +{overflow.length}
             </div>
           ) : null}
@@ -172,7 +173,7 @@ export function ThreadRow({
           <button
             type="button"
             className="row-act"
-            title="Unsnooze"
+            aria-label="Unsnooze conversation"
             onClick={() => void unsnoozeThread(thread.id)}
           >
             Unsnooze
