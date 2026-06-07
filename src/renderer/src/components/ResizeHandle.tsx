@@ -1,7 +1,8 @@
-import { useStore } from '../store'
+import { INBOX_MAX_WIDTH, INBOX_MIN_WIDTH, useStore } from '../store'
 
 /** Drag divider between the inbox list and the details pane; resizes + persists the inbox width. */
 export function ResizeHandle(): JSX.Element {
+  const inboxWidth = useStore((s) => s.inboxWidth)
   const setInboxWidth = useStore((s) => s.setInboxWidth)
 
   const onMouseDown = (e: React.MouseEvent<HTMLDivElement>): void => {
@@ -23,5 +24,36 @@ export function ResizeHandle(): JSX.Element {
     window.addEventListener('mouseup', onUp)
   }
 
-  return <div className="resize-handle" onMouseDown={onMouseDown} title="Drag to resize" />
+  // Arrow keys nudge by 16px; Shift+Arrow snaps by 64px; Home/End jump to min/max.
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    const step = e.shiftKey ? 64 : 16
+    if (e.key === 'ArrowLeft') {
+      e.preventDefault()
+      setInboxWidth(inboxWidth - step)
+    } else if (e.key === 'ArrowRight') {
+      e.preventDefault()
+      setInboxWidth(inboxWidth + step)
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      setInboxWidth(INBOX_MIN_WIDTH)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      setInboxWidth(INBOX_MAX_WIDTH)
+    }
+  }
+
+  return (
+    <div
+      className="resize-handle"
+      role="separator"
+      aria-orientation="vertical"
+      aria-label="Resize inbox list"
+      aria-valuenow={Math.round(inboxWidth)}
+      aria-valuemin={INBOX_MIN_WIDTH}
+      aria-valuemax={INBOX_MAX_WIDTH}
+      tabIndex={0}
+      onMouseDown={onMouseDown}
+      onKeyDown={onKeyDown}
+    />
+  )
 }

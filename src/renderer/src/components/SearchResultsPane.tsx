@@ -137,9 +137,18 @@ export function SearchResultsPane(): JSX.Element {
         ) : null}
       </div>
 
-      <div className="list" ref={vlist.containerRef} onScroll={onScroll}>
+      <div
+        className="list"
+        ref={vlist.containerRef}
+        onScroll={onScroll}
+        role="list"
+        aria-label="Search results"
+        aria-busy={search.loading}
+      >
         {search.items.length === 0 && !search.loading ? (
-          <div className="inbox-empty">No messages match your search.</div>
+          <div className="inbox-empty" role="status">
+            No messages match your search.
+          </div>
         ) : (
           <div className="vlist-spacer" style={{ height: vlist.totalHeight }}>
             <div className="vlist-window" style={{ transform: `translateY(${vlist.offsetTop}px)` }}>
@@ -151,7 +160,11 @@ export function SearchResultsPane(): JSX.Element {
             </div>
           </div>
         )}
-        {search.loadingMore ? <div className="list-sentinel">Loading…</div> : null}
+        {search.loadingMore ? (
+          <div className="list-sentinel" role="status" aria-live="polite">
+            Loading…
+          </div>
+        ) : null}
       </div>
     </section>
   )
@@ -162,8 +175,21 @@ function SearchRow({ item, onOpen }: { item: SearchResultItem; onOpen: () => voi
   const m = item.message
   const aiLabel = m.labels.find((l) => l.source === 'ai')?.name
   const sender = m.from.name || m.from.email || 'Unknown'
+  const label = `From ${sender}: ${m.subject || 'no subject'}`
   return (
-    <article className="mail search-row" onClick={onOpen}>
+    <article
+      className="mail search-row"
+      role="button"
+      tabIndex={0}
+      aria-label={label}
+      onClick={onOpen}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault()
+          onOpen()
+        }
+      }}
+    >
       <div className="row">
         <span className="sender">{sender}</span>
         <span className="subject">{m.subject || '(no subject)'}</span>

@@ -151,10 +151,10 @@ export function EmailBody({ bodyHtml, bodyText }: EmailBodyProps): JSX.Element {
             type="button"
             className="btn-reset d-quote-toggle"
             aria-expanded={expanded}
-            title={expanded ? 'Hide quoted text' : 'Show quoted text'}
+            aria-label={expanded ? 'Hide quoted text' : 'Show quoted text'}
             onClick={() => setExpanded((v) => !v)}
           >
-            •••
+            <span aria-hidden="true">•••</span>
           </button>
         ) : null}
       </div>

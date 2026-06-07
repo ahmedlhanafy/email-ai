@@ -61,7 +61,9 @@ export function BriefPane(): JSX.Element {
   if (briefLoading && !brief) {
     return (
       <div className="brief-pane">
-        <div className="brief-loading">Reading your inbox…</div>
+        <div className="brief-loading" role="status" aria-live="polite">
+          Reading your inbox…
+        </div>
       </div>
     )
   }
@@ -88,7 +90,9 @@ export function BriefPane(): JSX.Element {
   if (!brief) {
     return (
       <div className="brief-pane">
-        <div className="brief-loading">Reading your inbox…</div>
+        <div className="brief-loading" role="status" aria-live="polite">
+          Reading your inbox…
+        </div>
       </div>
     )
   }

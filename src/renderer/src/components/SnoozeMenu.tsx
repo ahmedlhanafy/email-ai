@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { SNOOZE_PRESETS, fmtWhen, promptCustomSnooze } from './snooze'
 
 /**
@@ -11,11 +11,13 @@ import { SNOOZE_PRESETS, fmtWhen, promptCustomSnooze } from './snooze'
 export function SnoozeMenu({
   onPick,
   onClose,
-  align = 'left'
+  align = 'left',
+  menuId
 }: {
   onPick: (untilMs: number) => void
   onClose: () => void
   align?: 'left' | 'right'
+  menuId?: string
 }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
 
@@ -39,19 +41,51 @@ export function SnoozeMenu({
     }
   }, [onClose])
 
+  // Move focus into the first menuitem and let Arrow/Home/End cycle items (WAI-ARIA menu pattern).
+  useEffect(() => {
+    const items = ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')
+    items?.[0]?.focus()
+  }, [])
+
+  const onKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    const items = Array.from(
+      ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? []
+    )
+    if (items.length === 0) return
+    const active = document.activeElement as HTMLElement | null
+    const idx = items.findIndex((el) => el === active)
+    let target = idx
+    if (e.key === 'ArrowDown') target = idx < 0 ? 0 : (idx + 1) % items.length
+    else if (e.key === 'ArrowUp') target = idx <= 0 ? items.length - 1 : idx - 1
+    else if (e.key === 'Home') target = 0
+    else if (e.key === 'End') target = items.length - 1
+    e.preventDefault()
+    items[target].focus()
+  }
+
   const pick = (untilMs: number): void => {
     onPick(untilMs)
     onClose()
   }
 
   return (
-    <div ref={ref} className={'snooze-menu ' + align} onClick={(e) => e.stopPropagation()}>
+    <div
+      ref={ref}
+      id={menuId}
+      role="menu"
+      aria-label="Snooze until"
+      className={'snooze-menu ' + align}
+      onClick={(e) => e.stopPropagation()}
+      onKeyDown={onKeyDown}
+    >
       {SNOOZE_PRESETS.map((p) => {
         const at = p.at(new Date())
         return (
           <button
             key={p.key}
             type="button"
+            role="menuitem"
             className="snooze-opt"
             onClick={() => {
               const when = p.key === 'custom' ? promptCustomSnooze() : at
@@ -87,13 +121,25 @@ export function SnoozeButton({
   as?: 'span' | 'button'
 }): JSX.Element {
   const [open, setOpen] = useState(false)
+  const btnRef = useRef<HTMLButtonElement>(null)
+  const menuId = useId()
+
+  const close = (): void => {
+    setOpen(false)
+    // Return focus to the trigger so the user lands somewhere predictable after Escape / outside click.
+    btnRef.current?.focus()
+  }
+
   return (
     <span className="snooze-wrap" style={{ position: 'relative' }}>
       <button
+        ref={btnRef}
         type="button"
         className={className ?? 'btn-reset'}
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-controls={open ? menuId : undefined}
+        aria-label={label === 'Snooze' ? 'Snooze conversation' : undefined}
         onClick={(e: React.MouseEvent) => {
           e.stopPropagation()
           setOpen((v) => !v)
@@ -101,7 +147,9 @@ export function SnoozeButton({
       >
         {label}
       </button>
-      {open ? <SnoozeMenu align={align} onPick={onPick} onClose={() => setOpen(false)} /> : null}
+      {open ? (
+        <SnoozeMenu menuId={menuId} align={align} onPick={onPick} onClose={close} />
+      ) : null}
     </span>
   )
 }

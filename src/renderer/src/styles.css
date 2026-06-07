@@ -436,7 +436,7 @@
     border-radius:100px;
     padding:5px 12px;
     cursor:pointer; background:var(--paper);
-    transition:all .15s ease;
+    transition:border-color .15s ease, color .15s ease, background .15s ease;
     white-space:nowrap;
   }
   .chip:hover{ border-color:var(--ink); color:var(--ink); }
@@ -721,11 +721,14 @@
   }
   .scrim.show{ opacity:1; pointer-events:auto; }
   .sidebar{
-    position:absolute; top:0; left:0; bottom:0; width:290px;
+    position:absolute; top:0; left:0; bottom:0; width:var(--sidebar-w, 290px);
     background:var(--paper); border-right:1px solid var(--line);
     transform:translateX(-100%); transition:transform .22s cubic-bezier(.4,0,.2,1);
     z-index:50; display:flex; flex-direction:column;
   }
+  /* Drag while resizing the rail itself: lock the slide-in transition so the column tracks the
+     pointer 1:1 instead of catching up after each frame. */
+  body.resizing-sidebar .sidebar{ transition:none; }
   .sidebar.open{ transform:translateX(0); -webkit-app-region:no-drag; }
   /* Shadow ONLY for the floating Focus drawer when it's open. A docked (pinned) rail is part of the
      layout, and a hidden drawer must not bleed a shadow onto the content's left edge. */
@@ -738,7 +741,9 @@
      and the hamburger is hidden since the rail is already visible. */
   .window.sidebar-pinned .menu-btn{ display:none; }
   .window.sidebar-pinned .panes,
-  .window.sidebar-pinned .companion-tab{ margin-left:290px; }
+  .window.sidebar-pinned .companion-tab{ margin-left:var(--sidebar-w, 290px); }
+  body.resizing-sidebar .panes,
+  body.resizing-sidebar .companion-tab{ transition:none; }
   /* top of the drawer is draggable padding that clears the inset traffic lights */
   .sb-acct .now{ -webkit-app-region:no-drag; padding-right:34px; }
   .sb-acct .nm{ font-family:var(--serif); font-size:16px; font-weight:500; line-height:1.2; }
@@ -1002,6 +1007,22 @@
   .resize-handle:hover::after,
   body.resizing .resize-handle::after{ background:var(--ink); }
   body.resizing, body.resizing *{ cursor:col-resize !important; user-select:none; }
+
+  /* Sidebar rail resize: a thin invisible strip on the right edge of .sidebar. Sits in the docked
+     case (it's where the seam lives between the rail and the panes) and in the overlay case (lets
+     users widen the Focus drawer). */
+  .sidebar-resize{
+    position:absolute; top:0; bottom:0; right:-3px; width:6px;
+    cursor:col-resize; z-index:55; -webkit-app-region:no-drag;
+  }
+  .sidebar-resize::after{
+    content:""; position:absolute; top:0; bottom:0; left:50%;
+    transform:translateX(-50%); width:2px; background:transparent;
+    transition:background .15s ease;
+  }
+  .sidebar-resize:hover::after,
+  body.resizing-sidebar .sidebar-resize::after{ background:var(--ink); }
+  body.resizing-sidebar, body.resizing-sidebar *{ cursor:col-resize !important; user-select:none; }
 
   /* ============ Compose entry (inbox header) ============ */
   .ih-top{ display:flex; align-items:center; justify-content:space-between; margin-bottom:10px; }
@@ -1324,6 +1345,16 @@
   .rt-btn:hover{ color:var(--ink); background:var(--hover, rgba(0,0,0,.05)); }
   .rt-btn[aria-pressed="true"]{ color:var(--ink); border-color:var(--line); background:var(--hover, rgba(0,0,0,.06)); }
   .rt-btn:focus-visible{ outline:2px solid var(--focus); outline-offset:1px; }
+  .rt-btn:disabled{ opacity:.5; cursor:default; }
+  .ai-menu-item{
+    display:block; width:100%; text-align:left;
+    font-family:var(--sans); font-size:12.5px; font-weight:500; line-height:1;
+    color:var(--ink); background:transparent; border:none;
+    border-radius:6px; padding:8px 10px; cursor:pointer;
+  }
+  .ai-menu-item:hover:not(:disabled){ background:var(--hover, rgba(0,0,0,.05)); }
+  .ai-menu-item:disabled{ color:var(--gray-2); cursor:default; }
+  .ai-menu-item:focus-visible{ outline:2px solid var(--focus); outline-offset:1px; }
   .rt-editor:focus-visible{ outline:none; }
   .rt-editor:empty::before{
     content:attr(data-placeholder); color:var(--gray-2); pointer-events:none;
@@ -1917,3 +1948,122 @@
   white-space:pre-wrap; margin-bottom:10px;
 }
 .companion-tab .agent-decomp-reply .agent-email-btn{ margin-top:2px; }
+
+  /* ===== Auto-draft reply card (inline, on action-needed inbox threads) =====
+     A clearly-marked "AI draft" surface above the thread: a shimmer pill while classifying, then a
+     dashed pop-in card that streams the draft (blinking caret) and finally becomes an editable
+     textarea with Send / Discard / Open-in-composer. The pop-in + spark + shimmer + caret are the
+     "cool" animation set; all reuse the restrained palette vars + the app's shared easing curve. */
+  .auto-reply-card{
+    position:relative; max-width:660px; margin:0 0 26px; padding:16px 18px;
+    border:1.5px dashed var(--focus); border-radius:14px;
+    background:color-mix(in srgb, var(--focus) 5%, var(--paper));
+    animation:auto-reply-in .34s cubic-bezier(.4,0,.2,1);
+  }
+  @keyframes auto-reply-in{
+    from{ opacity:0; transform:translateY(10px) scale(.97); }
+    to{ opacity:1; transform:none; }
+  }
+  .auto-reply-badge{
+    display:inline-flex; align-items:center; gap:6px;
+    font-family:var(--sans); font-size:9.5px; font-weight:600; letter-spacing:.14em;
+    text-transform:uppercase; color:var(--focus);
+  }
+  .auto-reply-spark{
+    display:inline-block; animation:auto-reply-spark 1.4s ease-in-out infinite;
+  }
+  @keyframes auto-reply-spark{
+    0%,100%{ opacity:.5; transform:scale(1); }
+    50%{ opacity:1; transform:scale(1.18); }
+  }
+  .auto-reply-body{
+    font-family:var(--serif); line-height:1.55; white-space:pre-wrap; margin-top:10px; color:var(--ink-2);
+  }
+  .auto-reply-caret{ animation:auto-reply-blink 1s steps(2,start) infinite; }
+  @keyframes auto-reply-blink{ 50%{ opacity:0; } }
+  .auto-reply-edit{
+    width:100%; border:none; background:transparent; resize:none;
+    font-family:var(--serif); font-size:inherit; line-height:1.55; color:var(--ink);
+    margin-top:10px; outline:none;
+  }
+  .auto-reply-acts{ display:flex; gap:10px; align-items:center; margin-top:14px; }
+  .auto-reply-send{
+    font-family:var(--sans); font-size:12px; font-weight:600; cursor:pointer;
+    color:var(--on-ink); background:var(--focus); border:1px solid var(--focus);
+    border-radius:999px; padding:6px 16px;
+  }
+  .auto-reply-send:hover:not(:disabled){ opacity:.9; }
+  .auto-reply-send:disabled{ opacity:.55; cursor:default; }
+  .auto-reply-acts button.btn-reset{ font-size:12px; color:var(--gray-1); cursor:pointer; }
+  .auto-reply-acts button.btn-reset:hover{ color:var(--ink); }
+  .auto-reply-pill{
+    display:inline-flex; align-items:center; gap:8px; margin:0 0 26px;
+    font-family:var(--sans); font-size:11px; color:var(--gray-3,#888);
+    padding:8px 12px; border-radius:999px; background:var(--sunken);
+    position:relative; overflow:hidden;
+  }
+  .auto-reply-pill::after{
+    content:""; position:absolute; inset:0; transform:translateX(-100%);
+    background:linear-gradient(90deg, transparent, color-mix(in srgb, var(--focus) 14%, transparent), transparent);
+    animation:auto-reply-shimmer 1.3s ease-in-out infinite;
+  }
+  @keyframes auto-reply-shimmer{ to{ transform:translateX(100%); } }
+
+  /* Main landmark wrapper — pass through flex layout from .window to inner panes. */
+  .app-main{ flex:1; min-height:0; display:flex; flex-direction:column; }
+
+  /* ============ A11y: recovery + extras ============ */
+  /* Inputs that strip outline:none on the base rule need an explicit :focus-visible recovery —
+     the global :focus-visible above is lower-specificity than `.foo input{ outline:none }`. */
+  .input-wrap input:focus-visible,
+  .cmdk-in input:focus-visible,
+  .set-input:focus-visible,
+  .set-textarea:focus-visible{
+    outline:2px solid var(--focus); outline-offset:0;
+  }
+  /* The rich-text editor explicitly hides :focus-visible inside (toolbar drives intent); place the
+     ring on the wrapper so keyboard users still see when focus is in the body. */
+  .rt-wrap:focus-within{ box-shadow:0 0 0 2px var(--focus); border-radius:6px; }
+
+  /* Hover-revealed row actions must also reveal on keyboard focus, otherwise the controls are
+     unreachable without a mouse. */
+  .mail:focus-within .mail-actions,
+  .mail:focus-within .mail-check{ opacity:1; }
+
+  /* Skip-to-main link — invisible until focused. */
+  .skip-link{
+    position:absolute; left:8px; top:8px; z-index:1000;
+    padding:8px 12px; border-radius:6px;
+    background:var(--paper); color:var(--ink);
+    border:1px solid var(--ink);
+    transform:translateY(-150%); transition:transform .15s ease;
+    text-decoration:none; font-family:var(--sans); font-size:13px;
+  }
+  .skip-link:focus-visible{ transform:translateY(0); outline:2px solid var(--focus); outline-offset:2px; }
+
+  /* Resize separators — give them a clear keyboard-focus ring. */
+  .resize-handle:focus-visible,
+  .sidebar-resize:focus-visible{
+    outline:2px solid var(--focus); outline-offset:-2px;
+    background:color-mix(in srgb, var(--focus) 20%, transparent);
+  }
+
+  /* Screen-reader-only utility for text that should be announced but not seen. */
+  .sr-only{
+    position:absolute; width:1px; height:1px; padding:0; margin:-1px;
+    overflow:hidden; clip:rect(0,0,0,0); white-space:nowrap; border:0;
+  }
+
+  /* Respect prefers-reduced-motion globally — disable animations + cut transitions to near-instant
+     for users with vestibular sensitivity. Anything that *must* animate (e.g. progress bars) can
+     opt back in by setting `animation-duration` on a more specific selector inside this query. */
+  @media (prefers-reduced-motion: reduce){
+    *,
+    *::before,
+    *::after{
+      animation-duration:.001ms !important;
+      animation-iteration-count:1 !important;
+      transition-duration:.001ms !important;
+      scroll-behavior:auto !important;
+    }
+  }

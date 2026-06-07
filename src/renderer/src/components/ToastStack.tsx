@@ -28,13 +28,20 @@ function ToastItem({ toast }: { toast: Toast }): JSX.Element {
     return () => clearTimeout(h)
   }, [toast.id, toast.undoToken, dismissToast])
 
+  // Errors are interruption-worthy (use role=alert / assertive); success/info politely announce.
+  const assertive = toast.level === 'error'
   return (
-    <div className={'toast toast-' + toast.level} role="status">
+    <div
+      className={'toast toast-' + toast.level}
+      role={assertive ? 'alert' : 'status'}
+      aria-live={assertive ? 'assertive' : 'polite'}
+    >
       <span className="toast-msg">{toast.message}</span>
       {toast.undoToken ? (
         <button
           type="button"
           className="toast-undo"
+          aria-label={`Undo: ${toast.message}`}
           onClick={() => void undoToast(toast.id, toast.undoToken as string)}
         >
           Undo
@@ -43,10 +50,10 @@ function ToastItem({ toast }: { toast: Toast }): JSX.Element {
       <button
         type="button"
         className="toast-x"
-        aria-label="Dismiss"
+        aria-label="Dismiss notification"
         onClick={() => dismissToast(toast.id)}
       >
-        ×
+        <span aria-hidden="true">×</span>
       </button>
     </div>
   )

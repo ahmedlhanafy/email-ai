@@ -24,6 +24,9 @@ export function App(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
   const tab = useStore((s) => s.tab)
   const searchActive = useStore((s) => s.search.active)
+  // Read up top so it's called unconditionally — early returns below otherwise skip this useStore and
+  // break the rules of hooks ("Rendered more hooks than during the previous render").
+  const sidebarWidth = useStore((s) => s.sidebarWidth)
 
   const init = useStore((s) => s.init)
   const onChangeset = useStore((s) => s.onChangeset)
@@ -36,6 +39,8 @@ export function App(): JSX.Element {
   const onAgentEvent = useStore((s) => s.onAgentEvent)
   const onAiChunk = useStore((s) => s.onAiChunk)
   const onAiDone = useStore((s) => s.onAiDone)
+  const onAutoReplyChunk = useStore((s) => s.onAutoReplyChunk)
+  const onAutoReplyDone = useStore((s) => s.onAutoReplyDone)
   const onModelProgress = useStore((s) => s.onModelProgress)
   const onDevStatus = useStore((s) => s.onDevStatus)
   const hydrateCompose = useStore((s) => s.hydrateCompose)
@@ -55,6 +60,9 @@ export function App(): JSX.Element {
   useIpcEvent('agent:event', (p) => onAgentEvent(p))
   useIpcEvent('ai:chunk', (p) => onAiChunk(p))
   useIpcEvent('ai:done', (p) => onAiDone(p))
+  // Inline auto-draft reply stream (separate runId space from the composer's ai:chunk/ai:done).
+  useIpcEvent('autoreply:chunk', (p) => onAutoReplyChunk(p))
+  useIpcEvent('autoreply:done', (p) => onAutoReplyDone(p))
   // First-run on-device model download progress → non-blocking banner.
   useIpcEvent('ai:modelProgress', (p) => onModelProgress(p))
   // DEV-ONLY background-process status → title-bar dev menu. The event never fires in a packaged
@@ -158,23 +166,35 @@ export function App(): JSX.Element {
   // The unified sidebar is docked (part of the layout, content shifts right) in List & Companion, and
   // hidden by default in Focus — where the title-bar hamburger reveals it as an overlay drawer.
   const windowClass = 'window' + (tab !== 'focus' ? ' sidebar-pinned' : '')
+  // `--sidebar-w` drives both the sidebar's width and the docked panes' left margin in CSS, so the
+  // rail and the content shift together as the user drags. (sidebarWidth is read above the early
+  // returns so the rules of hooks aren't violated.)
+  const windowStyle = { ['--sidebar-w' as string]: `${sidebarWidth}px` } as React.CSSProperties
+
+  const mainLabel =
+    tab === 'companion' ? 'Companion' : tab === 'focus' && !searchActive ? 'Brief' : 'Inbox'
 
   return (
-    <div className={windowClass}>
+    <div className={windowClass} style={windowStyle}>
+      <a href="#app-main" className="skip-link">
+        Skip to main content
+      </a>
       <TitleBar />
-      {tab === 'companion' ? (
-        <CompanionTab />
-      ) : tab === 'focus' && !searchActive ? (
-        <div className="panes brief-stage">
-          <BriefPane />
-        </div>
-      ) : (
-        <div className="panes">
-          {searchActive ? <SearchResultsPane /> : <InboxPane />}
-          <ResizeHandle />
-          <DetailPane />
-        </div>
-      )}
+      <main id="app-main" className="app-main" aria-label={mainLabel}>
+        {tab === 'companion' ? (
+          <CompanionTab />
+        ) : tab === 'focus' && !searchActive ? (
+          <div className="panes brief-stage">
+            <BriefPane />
+          </div>
+        ) : (
+          <div className="panes">
+            {searchActive ? <SearchResultsPane /> : <InboxPane />}
+            <ResizeHandle />
+            <DetailPane />
+          </div>
+        )}
+      </main>
       <Sidebar />
       <CommandPalette />
       <SettingsDialog />

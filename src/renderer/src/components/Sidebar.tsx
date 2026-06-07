@@ -1,6 +1,7 @@
 import { useEffect } from 'react'
 import './sidebar.css'
 import { useStore } from '../store'
+import { SidebarResizeHandle } from './SidebarResizeHandle'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
 import type { Label, WellKnownFolder } from '@shared/domain/model'
 import type { SessionSummary, SessionGroup } from '@shared/domain/sessions'
@@ -237,26 +238,41 @@ function SessionRow({
     void moveSession(session.id, target)
   }
 
+  const sessionLabel = session.title || 'Untitled'
+
   return (
-    <div
-      className={'sb-item sb-session' + (active ? ' active' : '')}
-      role="button"
-      tabIndex={0}
-      aria-pressed={active}
-      onClick={() => void selectSession(session.id)}
-      onKeyDown={(e) => {
-        if (e.key === 'Enter' || e.key === ' ') void selectSession(session.id)
-      }}
-    >
-      <span className="sb-session-title">{session.title || 'Untitled'}</span>
-      <span className="sb-session-actions">
-        <button type="button" className="btn-reset sb-act" title="Rename" onClick={rename}>
+    <div className={'sb-item sb-session' + (active ? ' active' : '')}>
+      <button
+        type="button"
+        className="btn-reset sb-session-main"
+        aria-pressed={active}
+        onClick={() => void selectSession(session.id)}
+      >
+        <span className="sb-session-title">{sessionLabel}</span>
+      </button>
+      <span className="sb-session-actions" role="group" aria-label={`Actions for ${sessionLabel}`}>
+        <button
+          type="button"
+          className="btn-reset sb-act"
+          aria-label={`Rename ${sessionLabel}`}
+          onClick={rename}
+        >
           ✎
         </button>
-        <button type="button" className="btn-reset sb-act" title="Move to group" onClick={move}>
+        <button
+          type="button"
+          className="btn-reset sb-act"
+          aria-label={`Move ${sessionLabel} to group`}
+          onClick={move}
+        >
           ⇄
         </button>
-        <button type="button" className="btn-reset sb-act" title="Delete" onClick={remove}>
+        <button
+          type="button"
+          className="btn-reset sb-act"
+          aria-label={`Delete ${sessionLabel}`}
+          onClick={remove}
+        >
           ✕
         </button>
       </span>
@@ -291,11 +307,21 @@ function GroupBlock({
     <div className="sb-group">
       <div className="gh sb-gh">
         <span className="sb-gh-name">{group.name}</span>
-        <span className="sb-gh-actions">
-          <button type="button" className="btn-reset sb-act" title="Rename group" onClick={rename}>
+        <span className="sb-gh-actions" role="group" aria-label={`Actions for ${group.name}`}>
+          <button
+            type="button"
+            className="btn-reset sb-act"
+            aria-label={`Rename group ${group.name}`}
+            onClick={rename}
+          >
             ✎
           </button>
-          <button type="button" className="btn-reset sb-act" title="Delete group" onClick={remove}>
+          <button
+            type="button"
+            className="btn-reset sb-act"
+            aria-label={`Delete group ${group.name}`}
+            onClick={remove}
+          >
             ✕
           </button>
         </span>
@@ -312,16 +338,10 @@ function SessionsNav(): JSX.Element {
   const sessions = useStore((s) => s.sessions)
   const sessionGroups = useStore((s) => s.sessionGroups)
   const newSession = useStore((s) => s.newSession)
-  const createGroup = useStore((s) => s.createGroup)
 
   const ungrouped = sessions.filter((s) => s.groupId == null)
   const sessionsFor = (groupId: string): SessionSummary[] =>
     sessions.filter((s) => s.groupId === groupId)
-
-  const addGroup = (): void => {
-    const n = window.prompt('New group name')
-    if (n && n.trim()) void createGroup(n.trim())
-  }
 
   return (
     <>
@@ -345,10 +365,6 @@ function SessionsNav(): JSX.Element {
             <div className="sb-empty">No sessions yet. Start a new task to begin.</div>
           ) : null}
         </div>
-
-        <button type="button" className="btn-reset sb-item sb-newgroup" onClick={addGroup}>
-          <span>+ New group</span>
-        </button>
       </nav>
     </>
   )
@@ -387,6 +403,7 @@ export function Sidebar(): JSX.Element {
       ></div>
       <aside
         className={'sidebar' + (sidebarOpen || docked ? ' open' : '') + (docked ? ' pinned' : '')}
+        aria-label="Sidebar"
       >
         <div className="sb-acct">
           <div className="now">
@@ -402,6 +419,7 @@ export function Sidebar(): JSX.Element {
             <span>Settings</span>
           </button>
         </div>
+        <SidebarResizeHandle />
       </aside>
     </>
   )

@@ -2,6 +2,7 @@ import './titlebar-redesign.css'
 import { useStore } from '../store'
 import type { Tab } from '../store'
 import { DevStatusPanel } from './DevStatusPanel'
+import { Tabs, TabList, Tab as TabBtn } from '../a11y/Tabs'
 
 /**
  * id kept only so App.tsx keeps compiling; the header search input was removed
@@ -47,19 +48,19 @@ export function TitleBar(): JSX.Element {
         </button>
       </div>
 
-      <div className="tb-switcher" role="group" aria-label="View">
-        {TABS.map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            className={'btn-reset' + (tab === t.id ? ' active' : '')}
-            aria-pressed={tab === t.id}
-            onClick={() => setTab(t.id)}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      <Tabs value={tab} onChange={(v) => setTab(v as Tab)}>
+        <TabList aria-label="Main view" className="tb-switcher">
+          {TABS.map((t) => (
+            <TabBtn
+              key={t.id}
+              value={t.id}
+              className={'btn-reset' + (tab === t.id ? ' active' : '')}
+            >
+              {t.label}
+            </TabBtn>
+          ))}
+        </TabList>
+      </Tabs>
 
       <div className="tb-spacer tb-spacer-right">
         <button

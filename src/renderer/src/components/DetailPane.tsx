@@ -137,6 +137,7 @@ export function DetailPane(): JSX.Element {
                 type="button"
                 className="btn-reset"
                 aria-pressed={lastMessage.isStarred}
+                aria-label={lastMessage.isStarred ? 'Unstar conversation' : 'Star conversation'}
                 onClick={() =>
                   void setFlags(lastMessage.id, { isStarred: !lastMessage.isStarred })
                 }
@@ -146,6 +147,9 @@ export function DetailPane(): JSX.Element {
               <button
                 type="button"
                 className="btn-reset"
+                aria-label={
+                  lastMessage.isRead ? 'Mark conversation unread' : 'Mark conversation read'
+                }
                 onClick={() => void setFlags(lastMessage.id, { isRead: !lastMessage.isRead })}
               >
                 {lastMessage.isRead ? 'Mark unread' : 'Mark read'}
@@ -211,10 +215,10 @@ export function DetailPane(): JSX.Element {
                   <button
                     type="button"
                     className="btn-reset d-label-x"
-                    title="Remove label"
+                    aria-label={`Remove label ${label.name}`}
                     onClick={() => void removeLabel(m.id, label.labelId)}
                   >
-                    ×
+                    <span aria-hidden="true">×</span>
                   </button>
                 </div>
               ) : null}
@@ -231,6 +235,7 @@ export function DetailPane(): JSX.Element {
                 {userLabels.length > 0 ? (
                   <select
                     defaultValue=""
+                    aria-label="Add label to message"
                     onChange={(e) => {
                       const id = e.target.value
                       if (id) void applyLabel(m.id, id as Message['labels'][number]['labelId'])
@@ -325,29 +330,46 @@ function MoreMenu({
         className="btn-reset"
         aria-haspopup="menu"
         aria-expanded={open}
+        aria-label="More actions"
         onClick={(e: React.MouseEvent) => {
           e.stopPropagation()
           setOpen((v) => !v)
         }}
       >
-        More ▾
+        More <span aria-hidden="true">▾</span>
       </button>
       {open ? (
-        <div className="snooze-menu right" onClick={(e) => e.stopPropagation()}>
-          <button type="button" className="snooze-opt" onClick={act(onTrash)}>
+        <div
+          className="snooze-menu right"
+          role="menu"
+          aria-label="More actions"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button type="button" role="menuitem" className="snooze-opt" onClick={act(onTrash)}>
             <span className="so-label">Trash</span>
           </button>
-          <button type="button" className="snooze-opt" onClick={act(onDelete)}>
+          <button type="button" role="menuitem" className="snooze-opt" onClick={act(onDelete)}>
             <span className="so-label">Delete</span>
           </button>
-          <button type="button" className="snooze-opt" onClick={act(onToggleSpam)}>
+          <button
+            type="button"
+            role="menuitem"
+            className="snooze-opt"
+            onClick={act(onToggleSpam)}
+          >
             <span className="so-label">{inSpam ? 'Not spam' : 'Mark as spam'}</span>
           </button>
-          <div className="menu-head" aria-hidden="true">
+          <div className="menu-head" role="presentation">
             Move to
           </div>
           {MOVE_TARGETS.map((f) => (
-            <button key={f} type="button" className="snooze-opt" onClick={act(() => onMove(f))}>
+            <button
+              key={f}
+              type="button"
+              role="menuitem"
+              className="snooze-opt"
+              onClick={act(() => onMove(f))}
+            >
               <span className="so-label">{f}</span>
             </button>
           ))}

@@ -69,13 +69,14 @@ export function Onboarding(): JSX.Element {
         </div>
 
         <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          {providers.map((p) => {
+          {providers.map((p, i) => {
             const busy = addingAccount !== null
             const active = addingAccount === p.family
             return (
               <button
                 key={p.family}
                 type="button"
+                autoFocus={i === 0}
                 disabled={busy}
                 style={providerBtn(busy)}
                 onClick={() => void addAccount(p.family)}

@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { SNOOZE_PRESETS, fmtWhen } from './snooze'
+import { useFocusTrap } from '../a11y/useFocusTrap'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId } from '@shared/domain/ids'
 import './nudges-popover.css'
@@ -60,7 +61,8 @@ export function NudgesPopover(): JSX.Element | null {
   const refreshNudges = useStore((s) => s.refreshNudges)
   const loadReminders = useStore((s) => s.loadReminders)
   const [refreshing, setRefreshing] = useState(false)
-  const panelRef = useRef<HTMLDivElement>(null)
+  const panelRef = useFocusTrap<HTMLDivElement>(nudgesOpen)
+  const titleId = useId()
 
   // Click-outside closes the popover. Mousedown (capture) so it fires before inner handlers
   // and dismisses cleanly even when other floating UI is present.
@@ -73,7 +75,7 @@ export function NudgesPopover(): JSX.Element | null {
     }
     document.addEventListener('mousedown', onDown, true)
     return () => document.removeEventListener('mousedown', onDown, true)
-  }, [nudgesOpen, setNudges])
+  }, [nudgesOpen, setNudges, panelRef])
 
   if (!nudgesOpen) return null
 
@@ -98,9 +100,15 @@ export function NudgesPopover(): JSX.Element | null {
   }
 
   return (
-    <div ref={panelRef} className="nudges-pop" role="dialog" aria-label="Nudges">
+    <div
+      ref={panelRef}
+      className="nudges-pop"
+      role="dialog"
+      aria-modal="true"
+      aria-labelledby={titleId}
+    >
       <div className="nudges-pop-head">
-        <h2>Nudges</h2>
+        <h2 id={titleId}>Nudges</h2>
         <button
           type="button"
           className="nudges-pop-refresh"
@@ -134,7 +142,7 @@ export function NudgesPopover(): JSX.Element | null {
 
         {/* Reminders section always shows its header + a "New reminder" affordance so a first
             reminder can be created even when the list is empty. */}
-        <div className="nudges-pop-subhead">Reminders</div>
+        <h3 className="nudges-pop-subhead">Reminders</h3>
         <NewReminderRow onCreate={createReminder} />
         {liveReminders.map((r) => {
           const fired = r.firedAt != null

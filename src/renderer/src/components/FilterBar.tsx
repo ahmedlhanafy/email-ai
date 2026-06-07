@@ -12,20 +12,20 @@ export function FilterBar({
   activeLabel,
   onSelect,
   allSelected,
-  onToggleAll,
-  showingCount
+  onToggleAll
 }: {
   tabs: FilterTab[]
   activeLabel: string | null
   onSelect: (value: string | null) => void
   allSelected: boolean
   onToggleAll: () => void
-  showingCount: number | null
 }): JSX.Element {
   const navRef = useRef<HTMLElement>(null)
   const rightRef = useRef<HTMLDivElement>(null)
   const measureRef = useRef<HTMLDivElement>(null)
   const moreRef = useRef<HTMLDivElement>(null)
+  const menuRef = useRef<HTMLDivElement>(null)
+  const moreBtnRef = useRef<HTMLButtonElement>(null)
   const [visibleCount, setVisibleCount] = useState(tabs.length)
   const [menuOpen, setMenuOpen] = useState(false)
 
@@ -69,7 +69,7 @@ export function FilterBar({
     ro.observe(nav)
     ro.observe(right)
     return () => ro.disconnect()
-  }, [tabs, showingCount, allSelected])
+  }, [tabs, allSelected])
 
   // Close the More menu on outside click / Escape.
   useEffect(() => {
@@ -78,7 +78,10 @@ export function FilterBar({
       if (moreRef.current && !moreRef.current.contains(e.target as Node)) setMenuOpen(false)
     }
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key === 'Escape') setMenuOpen(false)
+      if (e.key === 'Escape') {
+        setMenuOpen(false)
+        moreBtnRef.current?.focus()
+      }
     }
     const id = window.setTimeout(() => document.addEventListener('mousedown', onDoc), 0)
     document.addEventListener('keydown', onKey)
@@ -88,6 +91,30 @@ export function FilterBar({
       document.removeEventListener('keydown', onKey)
     }
   }, [menuOpen])
+
+  // Move focus into the menu on open and let Arrow keys cycle the items (WAI-ARIA menu pattern).
+  useEffect(() => {
+    if (!menuOpen) return
+    const items = menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]')
+    items?.[0]?.focus()
+  }, [menuOpen])
+
+  const onMenuKeyDown = (e: React.KeyboardEvent<HTMLDivElement>): void => {
+    if (!['ArrowDown', 'ArrowUp', 'Home', 'End'].includes(e.key)) return
+    const items = Array.from(
+      menuRef.current?.querySelectorAll<HTMLButtonElement>('[role="menuitemradio"]') ?? []
+    )
+    if (items.length === 0) return
+    const active = document.activeElement as HTMLElement | null
+    const idx = items.findIndex((el) => el === active)
+    let target = idx
+    if (e.key === 'ArrowDown') target = idx < 0 ? 0 : (idx + 1) % items.length
+    else if (e.key === 'ArrowUp') target = idx <= 0 ? items.length - 1 : idx - 1
+    else if (e.key === 'Home') target = 0
+    else if (e.key === 'End') target = items.length - 1
+    e.preventDefault()
+    items[target].focus()
+  }
 
   const visibleTabs = tabs.slice(0, visibleCount)
   const hiddenTabs = tabs.slice(visibleCount)
@@ -110,16 +137,25 @@ export function FilterBar({
       {hiddenTabs.length > 0 ? (
         <div className="filter-more" ref={moreRef}>
           <button
+            ref={moreBtnRef}
             type="button"
             className={'btn-reset filter-more-btn' + (activeHidden ? ' active' : '')}
             aria-haspopup="menu"
             aria-expanded={menuOpen}
+            aria-label="More filters"
             onClick={() => setMenuOpen((o) => !o)}
           >
             More <span aria-hidden="true">▾</span>
           </button>
           {menuOpen ? (
-            <div className="filter-more-menu" role="menu" onClick={(e) => e.stopPropagation()}>
+            <div
+              ref={menuRef}
+              className="filter-more-menu"
+              role="menu"
+              aria-label="More filters"
+              onClick={(e) => e.stopPropagation()}
+              onKeyDown={onMenuKeyDown}
+            >
               {hiddenTabs.map((t) => (
                 <button
                   key={t.label}
@@ -130,6 +166,7 @@ export function FilterBar({
                   onClick={() => {
                     onSelect(t.value)
                     setMenuOpen(false)
+                    moreBtnRef.current?.focus()
                   }}
                 >
                   {t.label}
@@ -146,7 +183,6 @@ export function FilterBar({
         <button type="button" className="btn-reset selectall" onClick={onToggleAll}>
           {allSelected ? 'Clear' : 'Select all'}
         </button>
-        {showingCount !== null ? <span className="count">Showing {showingCount}</span> : null}
       </div>
 
       {/* Hidden ghost row used only to measure intrinsic tab widths. */}

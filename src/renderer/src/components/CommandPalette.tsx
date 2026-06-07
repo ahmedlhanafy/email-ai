@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { invoke } from '../ipc/client'
 import type { SearchResultItem } from '@shared/domain/search'
@@ -23,6 +23,9 @@ export function CommandPalette(): JSX.Element | null {
   const [results, setResults] = useState<SearchResultItem[]>([])
   const [sel, setSel] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const baseId = useId()
+  const listboxId = `${baseId}-listbox`
+  const optionId = (i: number): string => `${baseId}-opt-${i}`
 
   useEffect(() => {
     if (cmdkOpen) {
@@ -80,6 +83,7 @@ export function CommandPalette(): JSX.Element | null {
   }
 
   const clampedSel = rows.length ? Math.min(sel, rows.length - 1) : 0
+  const activeId = rows.length ? optionId(clampedSel) : undefined
 
   const onKeyDown = (e: React.KeyboardEvent): void => {
     if (e.key === 'ArrowDown') {
@@ -88,6 +92,12 @@ export function CommandPalette(): JSX.Element | null {
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
       setSel((i) => (rows.length ? (i - 1 + rows.length) % rows.length : 0))
+    } else if (e.key === 'Home') {
+      e.preventDefault()
+      setSel(0)
+    } else if (e.key === 'End') {
+      e.preventDefault()
+      setSel(rows.length ? rows.length - 1 : 0)
     } else if (e.key === 'Enter') {
       e.preventDefault()
       rows[clampedSel]?.run()
@@ -102,12 +112,23 @@ export function CommandPalette(): JSX.Element | null {
 
   return (
     <div className="cmdk-scrim show" onClick={(e) => { if (e.target === e.currentTarget) close() }}>
-      <div className="cmdk" role="dialog" aria-label="Command palette">
+      <div
+        className="cmdk"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+      >
         <div className="cmdk-in">
-          <span className="lead">⌘K</span>
+          <span className="lead" aria-hidden="true">⌘K</span>
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded="true"
+            aria-controls={listboxId}
+            aria-autocomplete="list"
+            aria-activedescendant={activeId}
+            aria-label="Search your mail or ask the companion"
             placeholder="Search your mail, or ask anything…"
             autoComplete="off"
             spellCheck={false}
@@ -120,19 +141,29 @@ export function CommandPalette(): JSX.Element | null {
           />
         </div>
 
-        <div className="cmdk-body">
+        <div
+          className="cmdk-body"
+          role="listbox"
+          id={listboxId}
+          aria-label={q ? 'Search results' : 'Suggestions'}
+        >
           {q ? (
             <>
               {results.length > 0 ? (
-                <div className="cmdk-grp">
-                  <div className="gh">Mail</div>
+                <div className="cmdk-grp" role="group" aria-label="Mail">
+                  <div className="gh" aria-hidden="true">Mail</div>
                   {results.map((item) => {
                     const i = nextIdx()
                     const m = item.message
                     const aiLabel = m.labels.find((l) => l.source === 'ai')?.name
+                    const label = `${m.from.name || m.from.email}, ${m.subject || 'no subject'}`
                     return (
                       <div
                         key={m.id}
+                        id={optionId(i)}
+                        role="option"
+                        aria-selected={i === clampedSel}
+                        aria-label={label}
                         className={'cmdk-row' + (i === clampedSel ? ' sel' : '')}
                         onMouseMove={() => setSel(i)}
                         onClick={() => {
@@ -151,13 +182,20 @@ export function CommandPalette(): JSX.Element | null {
                     )
                   })}
                 </div>
-              ) : null}
-              <div className="cmdk-grp">
-                <div className="gh">Ask</div>
+              ) : (
+                <div className="cmdk-grp" role="status" aria-live="polite">
+                  <div className="gh">No mail matches</div>
+                </div>
+              )}
+              <div className="cmdk-grp" role="group" aria-label="Ask">
+                <div className="gh" aria-hidden="true">Ask</div>
                 {(() => {
                   const i = nextIdx()
                   return (
                     <div
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={i === clampedSel}
                       className={'cmdk-row' + (i === clampedSel ? ' sel' : '')}
                       onMouseMove={() => setSel(i)}
                       onClick={() => ask(q)}
@@ -172,13 +210,16 @@ export function CommandPalette(): JSX.Element | null {
             </>
           ) : (
             <>
-              <div className="cmdk-grp">
-                <div className="gh">Try asking</div>
+              <div className="cmdk-grp" role="group" aria-label="Try asking">
+                <div className="gh" aria-hidden="true">Try asking</div>
                 {SUGGESTIONS.map((s) => {
                   const i = nextIdx()
                   return (
                     <div
                       key={s}
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={i === clampedSel}
                       className={'cmdk-row' + (i === clampedSel ? ' sel' : '')}
                       onMouseMove={() => setSel(i)}
                       onClick={() => ask(s)}
@@ -190,8 +231,8 @@ export function CommandPalette(): JSX.Element | null {
                   )
                 })}
               </div>
-              <div className="cmdk-grp">
-                <div className="gh">Go to</div>
+              <div className="cmdk-grp" role="group" aria-label="Go to">
+                <div className="gh" aria-hidden="true">Go to</div>
                 {[
                   { t: 'Inbox', value: null as string | null },
                   { t: 'Receipts', value: 'Receipt' },
@@ -201,6 +242,9 @@ export function CommandPalette(): JSX.Element | null {
                   return (
                     <div
                       key={nav.t}
+                      id={optionId(i)}
+                      role="option"
+                      aria-selected={i === clampedSel}
                       className={'cmdk-row' + (i === clampedSel ? ' sel' : '')}
                       onMouseMove={() => setSel(i)}
                       onClick={() => {
@@ -219,7 +263,7 @@ export function CommandPalette(): JSX.Element | null {
           )}
         </div>
 
-        <div className="cmdk-foot">
+        <div className="cmdk-foot" aria-hidden="true">
           <span>
             <kbd>↑↓</kbd>navigate
           </span>

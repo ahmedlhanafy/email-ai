@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { forwardRef, useEffect, useId, useImperativeHandle, useRef, useState } from 'react'
 import { useStore } from '../store'
 import type { ContactSuggestion } from '@shared/ipc/contract'
 import type { AccountId } from '@shared/domain/ids'
@@ -79,16 +79,13 @@ function splitTokens(value: string): { prefix: string; token: string } {
   return { prefix: value.slice(0, lastComma + 1), token: value.slice(lastComma + 1) }
 }
 
-export function RecipientField({
-  label,
-  value,
-  onChange,
-  placeholder,
-  accountId,
-  autoFocus,
-  right
-}: RecipientFieldProps): JSX.Element {
+export const RecipientField = forwardRef<HTMLInputElement, RecipientFieldProps>(function RecipientField(
+  { label, value, onChange, placeholder, accountId, autoFocus, right }: RecipientFieldProps,
+  externalRef
+): JSX.Element {
   const inputRef = useRef<HTMLInputElement>(null)
+  // Expose the underlying input to a forwarded ref so parents can focus / measure / etc.
+  useImperativeHandle(externalRef, () => inputRef.current as HTMLInputElement, [])
   const containerRef = useRef<HTMLDivElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   // Guards against stale async results clobbering a newer query.
@@ -97,6 +94,10 @@ export function RecipientField({
   const [open, setOpen] = useState(false)
   const [suggestions, setSuggestions] = useState<ContactSuggestion[]>([])
   const [highlight, setHighlight] = useState(0)
+  const baseId = useId()
+  const inputId = `${baseId}-input`
+  const listboxId = `${baseId}-listbox`
+  const optionId = (i: number): string => `${baseId}-opt-${i}`
 
   // Debounced contact search on the current (last) token.
   useEffect(() => {
@@ -166,11 +167,16 @@ export function RecipientField({
     }
   }
 
+  const activeId = open && suggestions.length > 0 ? optionId(highlight) : undefined
+
   return (
     <div style={rowStyle} ref={containerRef}>
-      <label style={labelStyle}>{label}</label>
+      <label htmlFor={inputId} style={labelStyle}>
+        {label}
+      </label>
       <input
         ref={inputRef}
+        id={inputId}
         style={fieldInput}
         value={value}
         placeholder={placeholder}
@@ -178,6 +184,8 @@ export function RecipientField({
         role="combobox"
         aria-expanded={open}
         aria-autocomplete="list"
+        aria-controls={listboxId}
+        aria-activedescendant={activeId}
         onChange={(e) => onChange(e.target.value)}
         onKeyDown={onKeyDown}
         onFocus={() => {
@@ -186,10 +194,16 @@ export function RecipientField({
       />
       {right}
       {open && suggestions.length > 0 ? (
-        <div style={dropdownStyle} role="listbox">
+        <div
+          id={listboxId}
+          style={dropdownStyle}
+          role="listbox"
+          aria-label={`${label} suggestions`}
+        >
           {suggestions.map((s, i) => (
             <div
               key={s.email}
+              id={optionId(i)}
               role="option"
               aria-selected={i === highlight}
               style={{
@@ -213,4 +227,4 @@ export function RecipientField({
       ) : null}
     </div>
   )
-}
+})
