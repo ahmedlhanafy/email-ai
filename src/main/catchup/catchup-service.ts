@@ -151,7 +151,7 @@ export class CatchMeUpService {
             )}`
           }
         ],
-        { json: true, temperature: 0, maxTokens: 320, feature: 'brief' }
+        { json: true, temperature: 0, maxTokens: 320, role: 'agent' }
       )
       const parsed = llmDigestSchema.safeParse(JSON.parse(out))
       if (parsed.success) {

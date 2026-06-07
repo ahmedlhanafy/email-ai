@@ -1,10 +1,12 @@
 import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions } from './types'
 import type { Logger } from '../core/logger'
+import type { OllamaModelInfo } from '@shared/domain/ai'
+import { OLLAMA_FALLBACK_MODEL } from '../core/config'
 import { createOllama, type OllamaProvider } from 'ollama-ai-provider-v2'
 import { streamText, type JSONValue, type ModelMessage } from 'ai'
 
 interface OllamaTagsResponse {
-  models?: Array<{ name?: string; model?: string }>
+  models?: Array<{ name?: string; model?: string; size?: number }>
 }
 
 /**
@@ -22,38 +24,75 @@ function withContext(messages: ChatMessage[], opts?: ChatOptions): ChatMessage[]
   )
 }
 
-/** Minimal Ollama chat client for on-device chat/labeling, via the Vercel AI SDK (ollama-ai-provider-v2). */
+/**
+ * Minimal Ollama chat client for on-device chat/labeling, via the Vercel AI SDK
+ * (ollama-ai-provider-v2). The model is per-call now (each role picks its own), so the client only
+ * carries the base URL + a cached list of installed model tags it learned from /api/tags.
+ */
 export class OllamaClient implements ChatBackend {
-  /** Resolved to an actually-installed tag by available(); falls back to the configured name. */
-  private resolvedModel: string | null = null
+  /** Set of installed model tags (e.g. 'llama3.2:3b') refreshed by available()/listModels(). */
+  private installed = new Set<string>()
+  /** Most recent listModels() probe so callers can read installed without re-fetching. */
+  private cached: OllamaModelInfo[] = []
   /** Lazily-built AI SDK ollama provider bound to this.baseUrl. */
   private sdkProvider: OllamaProvider | null = null
 
   constructor(
     private baseUrl: string,
-    private model: string,
     private log: Logger
   ) {}
 
-  /**
-   * True only if Ollama is reachable AND a matching model is pulled (else features degrade).
-   * Resolves the configured model to an actually-installed tag (e.g. :3b -> :latest) so chat()
-   * never 404s on a tag mismatch.
-   */
+  /** Quick reachability probe + refresh of the installed-models cache. */
   async available(): Promise<boolean> {
+    const list = await this.fetchTags()
+    if (list === null) return false
+    this.cached = list
+    this.installed = new Set(list.map((m) => m.name))
+    return true
+  }
+
+  /** Returns true iff Ollama is reachable AND has `model` installed (exact-tag match). */
+  async hasModel(model: string | null): Promise<boolean> {
+    if (this.installed.size === 0) {
+      const ok = await this.available()
+      if (!ok) return false
+    }
+    if (!model) return this.installed.size > 0
+    return this.installed.has(model)
+  }
+
+  /** Best-effort default Ollama model when a role doesn't pin one: first installed tag, else fallback. */
+  defaultModel(): string {
+    return this.cached[0]?.name ?? OLLAMA_FALLBACK_MODEL
+  }
+
+  /** Currently-known installed models (from the last available()/listModels probe). */
+  installedModels(): OllamaModelInfo[] {
+    return this.cached
+  }
+
+  /** Probe /api/tags and return the installed model list (or null on transport/HTTP failure). */
+  async listModels(): Promise<OllamaModelInfo[]> {
+    const list = await this.fetchTags()
+    if (list === null) return []
+    this.cached = list
+    this.installed = new Set(list.map((m) => m.name))
+    return list
+  }
+
+  private async fetchTags(): Promise<OllamaModelInfo[] | null> {
     try {
-      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(1500) })
-      if (!res.ok) return false
+      const res = await fetch(`${this.baseUrl}/api/tags`, { signal: AbortSignal.timeout(2000) })
+      if (!res.ok) return null
       const data = (await res.json()) as OllamaTagsResponse
-      const models = (data.models ?? []).map((m) => m.name ?? '').filter(Boolean)
-      const base = this.model.split(':')[0]
-      const exact = models.find((n) => n === this.model)
-      const family = models.find((n) => n.split(':')[0] === base)
-      const pick = exact ?? family ?? null
-      this.resolvedModel = pick
-      return pick !== null
+      return (data.models ?? [])
+        .map((m): OllamaModelInfo => {
+          const name = m.name ?? m.model ?? ''
+          return typeof m.size === 'number' ? { name, size: m.size } : { name }
+        })
+        .filter((m) => m.name.length > 0)
     } catch {
-      return false
+      return null
     }
   }
 
@@ -65,11 +104,12 @@ export class OllamaClient implements ChatBackend {
 
   /**
    * Stream a chat completion via streamText against the ollama provider. We re-emit text deltas as
-   * ChatChunks, ending with a terminal done chunk.
+   * ChatChunks, ending with a terminal done chunk. The model is opts.modelOverride or the first
+   * installed tag (fallback to a sensible 3B default if nothing is installed yet).
    */
   async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
     const result = streamText({
-      model: this.languageModel(),
+      model: this.languageModel(opts?.modelOverride ?? this.defaultModel()),
       messages: this.toModelMessages(withContext(messages, opts)),
       abortSignal: requestSignal(opts),
       temperature: opts?.temperature ?? 0,
@@ -83,11 +123,11 @@ export class OllamaClient implements ChatBackend {
     yield { delta: '', done: true }
   }
 
-  private languageModel(): ReturnType<OllamaProvider> {
+  private languageModel(modelId: string): ReturnType<OllamaProvider> {
     if (!this.sdkProvider) {
       this.sdkProvider = createOllama({ baseURL: `${this.baseUrl}/api` })
     }
-    return this.sdkProvider(this.resolvedModel ?? this.model)
+    return this.sdkProvider(modelId)
   }
 
   private toModelMessages(messages: ChatMessage[]): ModelMessage[] {

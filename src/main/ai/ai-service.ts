@@ -3,8 +3,8 @@ import { CLOUD_DEFAULT_MODEL } from '../core/config'
 import type { AppPaths } from '../core/paths'
 import type { Logger } from '../core/logger'
 import type { SecretStore } from '../core/secret-store'
-import type { AiFeature, AiFeatureStatus } from '@shared/domain/ai'
-import { AI_FEATURES } from '@shared/domain/ai'
+import type { AiModelRole, AiRoleStatus, OllamaModelInfo } from '@shared/domain/ai'
+import { AI_MODEL_ROLES } from '@shared/domain/ai'
 import {
   NoChatBackendError,
   NoToolSupportError,
@@ -14,7 +14,6 @@ import {
   type ChatChunk,
   type ChatMessage,
   type ChatOptions,
-  type ChatProvider,
   type ChatTool,
   type EmbedBackend,
   type ToolChatMessage,
@@ -30,9 +29,6 @@ import { CloudProvider } from './cloud-provider'
  * the renderer. 'downloading' carries best-effort byte counts + percent; 'ready' fires once the model
  * is loaded; 'fallback' fires if the transformers embedder fails and the hash embedder takes over.
  */
-/** A resolved route shape: the per-feature AiRoute, or a synthesized one for the legacy global path. */
-type AiRouteLike = { provider: ChatProvider; model: string | null }
-
 export type ModelProgressEvent =
   | { phase: 'downloading'; loaded?: number; total?: number; pct?: number }
   | { phase: 'ready' }
@@ -82,10 +78,9 @@ function contextWindowFor(model: string | null): number {
 
 /**
  * Default AI implementation. Embeddings: transformers.js (fallback: deterministic hash) — ALWAYS
- * on-device, never cloud (privacy decision). Chat/labeling/ask/smart-reply: the configured
- * chatProvider (ollama | anthropic | openai), with a resilient fallback chain cloud -> Ollama ->
- * heuristic (consumers own the heuristic fallback; we just throw NoChatBackendError when nothing is
- * reachable).
+ * on-device, never cloud (privacy decision). Chat/labeling/ask/smart-reply: the configured 3-role
+ * routing (agent/writer/small), each pointing at its own provider+model. When no backend is reachable
+ * for a role, callers throw NoChatBackendError and consumers fall back to heuristics.
  */
 export class OnDeviceAI implements AIService {
   private hash: HashEmbedder
@@ -95,11 +90,12 @@ export class OnDeviceAI implements AIService {
   /** One cloud backend per provider that has a stored key. Rebuilt on construct + reconfigure. */
   private cloudByProvider = new Map<'anthropic' | 'openai', CloudProvider>()
   private caps: AICapabilities
-  /** Latest config, held so resolveRoute() can read aiRouting + the legacy chatProvider/ollamaModel. */
+  /** Latest config, held so resolveRoute() can read aiRouting. */
   private cfg: AppConfig
   private chatChecked = false
-  /** Per-backend reachability cache from the last probe: ollama + one entry per cloud provider. */
+  /** Last reachability of the Ollama daemon (it's reachable iff its tags endpoint answered). */
   private ollamaReachable = false
+  /** Per-cloud-provider reachability cache from the last probe. */
   private cloudReachable = new Map<'anthropic' | 'openai', boolean>()
   /** Held so capabilities().hasKey + reconfigure() can re-check stored BYOK keys (never reads values out). */
   private secrets: SecretStore | undefined
@@ -123,32 +119,24 @@ export class OnDeviceAI implements AIService {
         : new WorkerEmbedder(cfg.embeddingModel, paths.modelCache, log, (p) =>
             this.onModelProgress?.(p)
           )
-    this.ollama = new OllamaClient(cfg.ollamaBaseUrl, cfg.ollamaModel, log)
+    this.ollama = new OllamaClient(cfg.ollamaBaseUrl, log)
 
     // Build a cloud backend for every provider that has a key in the SecretStore. Keys are read here
     // once and held in the backend; they are NEVER surfaced through capabilities() or any IPC response.
     this.buildClouds(cfg, secrets)
 
+    const agentRoute = cfg.aiRouting.agent
+    const agentModel = this.routeModel(agentRoute)
     this.caps = {
       embedModel: this.transformers ? cfg.embeddingModel : 'hash-fallback',
       embedDim: cfg.embeddingDim,
       embedBackend: this.transformers ? 'transformers' : 'hash',
-      chatModel: this.legacyModel(cfg),
-      contextWindow: contextWindowFor(this.legacyModel(cfg)),
+      contextWindow: contextWindowFor(agentModel),
       chatAvailable: false,
-      chatProvider: cfg.chatProvider,
       supportsStreaming: true,
-      supportsTools: cfg.chatProvider !== 'ollama' && this.cloudByProvider.has(cfg.chatProvider),
       hasKey: this.readHasKey(secrets),
-      features: this.computeFeatures(cfg)
+      roles: this.computeRoles(cfg)
     }
-  }
-
-  /** The model the legacy global chatProvider resolves to (cloud route model or ollamaModel). */
-  private legacyModel(cfg: AppConfig): string {
-    return cfg.chatProvider === 'ollama'
-      ? cfg.ollamaModel
-      : cfg.chatModel || CLOUD_DEFAULT_MODEL[cfg.chatProvider]
   }
 
   private readHasKey(secrets?: SecretStore): AICapabilities['hasKey'] {
@@ -160,17 +148,16 @@ export class OnDeviceAI implements AIService {
 
   /**
    * Rebuild the chat backends IN PLACE from the latest config + secrets (e.g. after a BYOK key,
-   * provider, or per-feature routing change in Settings) without replacing the AIService instance, so
+   * provider, or per-role routing change in Settings) without replacing the AIService instance, so
    * every consumer that holds a reference keeps working. Embeddings are untouched. Re-probes + returns.
    */
   async reconfigure(cfg: AppConfig, secrets: SecretStore): Promise<boolean> {
     this.cfg = cfg
     this.secrets = secrets
-    this.ollama = new OllamaClient(cfg.ollamaBaseUrl, cfg.ollamaModel, this.log)
+    this.ollama = new OllamaClient(cfg.ollamaBaseUrl, this.log)
     this.buildClouds(cfg, secrets)
-    this.caps.chatModel = this.legacyModel(cfg)
-    this.caps.contextWindow = contextWindowFor(this.caps.chatModel)
-    this.caps.chatProvider = cfg.chatProvider
+    const agentModel = this.routeModel(cfg.aiRouting.agent)
+    this.caps.contextWindow = contextWindowFor(agentModel)
     this.caps.hasKey = this.readHasKey(secrets)
     this.chatChecked = false
     return this.refreshChatAvailability()
@@ -178,8 +165,8 @@ export class OnDeviceAI implements AIService {
 
   /**
    * (Re)build the cloud backend cache: one CloudProvider per cloud provider that has a key stored.
-   * Each is constructed with that provider's default route model (the model on any aiRouting entry
-   * pointing at it, else CLOUD_DEFAULT_MODEL[provider]); per-call routes still override via modelOverride.
+   * Each backend gets a default model (used when a per-call modelOverride isn't passed): the model on
+   * any aiRouting entry pointing at it, else the catalog default.
    */
   private buildClouds(cfg: AppConfig, secrets?: SecretStore): void {
     this.cloudByProvider.clear()
@@ -191,34 +178,34 @@ export class OnDeviceAI implements AIService {
     }
   }
 
-  /** A sensible default model for a cloud provider: a configured route's model, else the built-in default. */
+  /** A sensible default model for a cloud provider: a configured role's model, else the built-in default. */
   private defaultModelFor(cfg: AppConfig, provider: 'anthropic' | 'openai'): string {
-    for (const feature of AI_FEATURES) {
-      const route = cfg.aiRouting[feature]
+    for (const role of AI_MODEL_ROLES) {
+      const route = cfg.aiRouting[role]
       if (route.provider === provider && route.model) return route.model
     }
-    if (cfg.chatProvider === provider && cfg.chatModel) return cfg.chatModel
     return CLOUD_DEFAULT_MODEL[provider]
   }
 
+  /** Resolve a route's model id: explicit model wins; otherwise the provider-appropriate default. */
+  private routeModel(route: { provider: 'ollama' | 'anthropic' | 'openai'; model: string | null }): string {
+    if (route.provider === 'ollama') return route.model ?? this.ollama.defaultModel()
+    return route.model ?? CLOUD_DEFAULT_MODEL[route.provider]
+  }
+
   /**
-   * Resolve the backend + model for a call, routed per feature. Unset feature → the legacy global
-   * provider (cfg.chatProvider/chatModel). Ollama → the ollama client + the route model or ollamaModel.
+   * Resolve the backend + model for a call, routed per role (defaulting to 'agent' if unset).
+   * Ollama → the ollama client + the route's model (or the on-device default).
    * Cloud → the cached CloudProvider (throws NoChatBackendError if no key) + the route model or default.
    */
-  private resolveRoute(feature?: AiFeature): {
+  private resolveRoute(role: AiModelRole = 'agent'): {
     backend: ChatBackend
-    provider: ChatProvider
-    model: string | null
+    provider: 'ollama' | 'anthropic' | 'openai'
+    model: string
   } {
-    const route: AiRouteLike = feature
-      ? this.cfg.aiRouting[feature]
-      : { provider: this.cfg.chatProvider, model: this.cfg.chatProvider === 'ollama' ? null : this.cfg.chatModel }
+    const route = this.cfg.aiRouting[role]
     if (route.provider === 'ollama') {
-      // The OllamaClient runs a single configured model (cfg.ollamaModel); it has no per-call model
-      // switch, so a per-feature Ollama model would be advertised but never honored. Pin to the real
-      // model so capabilities() and the actual call agree.
-      return { backend: this.ollama, provider: 'ollama', model: this.cfg.ollamaModel }
+      return { backend: this.ollama, provider: 'ollama', model: route.model ?? this.ollama.defaultModel() }
     }
     const backend = this.cloudByProvider.get(route.provider)
     if (!backend) throw new NoChatBackendError()
@@ -246,55 +233,61 @@ export class OnDeviceAI implements AIService {
   }
 
   async chat(messages: ChatMessage[], opts?: ChatOptions): Promise<string> {
-    const { backend, model } = await this.resolveAvailable(opts?.feature)
+    const { backend, model } = await this.resolveAvailable(opts?.role)
     return backend.chat(messages, this.withModel(opts, model))
   }
 
   async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
-    const { backend, model } = await this.resolveAvailable(opts?.feature)
+    const { backend, model } = await this.resolveAvailable(opts?.role)
     yield* backend.chatStream(messages, this.withModel(opts, model))
   }
 
   /**
-   * Native tool-use streaming for an agent loop. Routes via the feature (default 'agent'); the
-   * resolved backend MUST be a tool-capable cloud provider — Ollama has no native tool use, so we
-   * throw NoToolSupportError and the consumer drops the tool path.
+   * Native tool-use streaming for an agent loop. Routes via the role (default 'agent'); the resolved
+   * backend MUST be a tool-capable cloud provider — Ollama has no native tool use, so we throw
+   * NoToolSupportError and the consumer drops the tool path.
    */
   async *chatWithToolsStream(
     messages: ToolChatMessage[],
     tools: ChatTool[],
     opts?: ChatOptions
   ): AsyncIterable<ToolStreamChunk> {
-    const { backend, model } = await this.resolveAvailable(opts?.feature ?? 'agent')
+    const { backend, model } = await this.resolveAvailable(opts?.role ?? 'agent')
     if (!backend.chatWithToolsStream) throw new NoToolSupportError()
     yield* backend.chatWithToolsStream(messages, tools, this.withModel(opts, model))
   }
 
   /**
-   * Resolve a feature's route to a backend + verify that backend is reachable (re-probing when not
-   * yet checked), throwing NoChatBackendError when it isn't so consumers fall back to heuristics.
+   * Resolve a role's route to a backend + verify that backend is reachable (re-probing when not yet
+   * checked), throwing NoChatBackendError when it isn't so consumers fall back to heuristics. For
+   * Ollama we additionally require the chosen model to be installed.
    */
   private async resolveAvailable(
-    feature?: AiFeature
-  ): Promise<{ backend: ChatBackend; model: string | null }> {
+    role: AiModelRole = 'agent'
+  ): Promise<{ backend: ChatBackend; model: string }> {
     if (!this.chatChecked) await this.refreshChatAvailability()
-    const { backend, provider, model } = this.resolveRoute(feature)
-    let reachable = provider === 'ollama' ? this.ollamaReachable : this.cloudReachable.get(provider) === true
-    if (!reachable) {
-      // Don't latch a transient probe failure for the whole session. The boot-time probe can time out
-      // (e.g. while the embedding model load hogs the CPU), which would otherwise mark a perfectly
-      // healthy cloud backend unreachable forever. Re-probe THIS backend once, on demand, and recover.
-      reachable = await backend.available()
-      if (provider === 'ollama') this.ollamaReachable = reachable
-      else this.cloudReachable.set(provider, reachable)
+    const { backend, provider, model } = this.resolveRoute(role)
+    let reachable: boolean
+    if (provider === 'ollama') {
+      // Don't latch a transient boot probe miss: re-check the daemon + model on demand.
+      reachable = this.ollamaReachable && (await this.ollama.hasModel(model))
+      if (!reachable) {
+        reachable = await this.ollama.hasModel(model)
+        this.ollamaReachable = reachable
+      }
+    } else {
+      reachable = this.cloudReachable.get(provider) === true
+      if (!reachable) {
+        reachable = await backend.available()
+        this.cloudReachable.set(provider, reachable)
+      }
     }
     if (!reachable) throw new NoChatBackendError()
     return { backend, model }
   }
 
   /** Apply the resolved route model as modelOverride WITHOUT mutating the caller's opts object. */
-  private withModel(opts: ChatOptions | undefined, model: string | null): ChatOptions | undefined {
-    if (!model) return opts
+  private withModel(opts: ChatOptions | undefined, model: string): ChatOptions | undefined {
     return { ...(opts ?? {}), modelOverride: model }
   }
 
@@ -302,10 +295,14 @@ export class OnDeviceAI implements AIService {
     return this.caps
   }
 
+  /** Expose installed Ollama models for the renderer model picker (refreshed on the last probe). */
+  async listOllamaModels(): Promise<OllamaModelInfo[]> {
+    return this.ollama.listModels()
+  }
+
   /**
    * Probe every chat backend (Ollama + each keyed cloud provider) and cache per-backend reachability.
-   * Refreshes the legacy top-level caps fields (reflecting the global chatProvider) + the per-feature
-   * map. Returns true if ANY backend is reachable (the legacy single-return contract).
+   * Refreshes the per-role status map. Returns true if ANY role's backend is reachable right now.
    */
   async refreshChatAvailability(): Promise<boolean> {
     this.chatChecked = true
@@ -316,35 +313,23 @@ export class OnDeviceAI implements AIService {
       this.cloudReachable.set(provider, await backend.available())
     }
 
-    // Legacy top-level caps reflect the global chatProvider's reachability.
-    const legacyAvailable =
-      this.cfg.chatProvider === 'ollama'
-        ? this.ollamaReachable
-        : this.cloudReachable.get(this.cfg.chatProvider) === true
-    this.caps.chatAvailable = legacyAvailable || this.ollamaReachable || [...this.cloudReachable.values()].some(Boolean)
-    this.caps.chatProvider = this.cfg.chatProvider
-    this.caps.supportsTools =
-      this.cfg.chatProvider !== 'ollama' && this.cloudByProvider.has(this.cfg.chatProvider)
-    this.caps.features = this.computeFeatures(this.cfg)
-
+    this.caps.roles = this.computeRoles(this.cfg)
+    this.caps.chatAvailable = Object.values(this.caps.roles).some((r) => r.available)
     return this.caps.chatAvailable
   }
 
-  /** Resolve every AiFeature's route to a live status snapshot for the renderer to gate/label per feature. */
-  private computeFeatures(cfg: AppConfig): Record<AiFeature, AiFeatureStatus> {
-    const out = {} as Record<AiFeature, AiFeatureStatus>
-    for (const feature of AI_FEATURES) {
-      const route = cfg.aiRouting[feature]
+  /** Resolve every role's route to a live status snapshot for the renderer to gate/label per role. */
+  private computeRoles(cfg: AppConfig): Record<AiModelRole, AiRoleStatus> {
+    const out = {} as Record<AiModelRole, AiRoleStatus>
+    for (const role of AI_MODEL_ROLES) {
+      const route = cfg.aiRouting[role]
       const cloud = route.provider !== 'ollama' ? this.cloudByProvider.has(route.provider) : false
-      const model =
-        route.provider === 'ollama'
-          ? cfg.ollamaModel // single configured Ollama model; per-feature override isn't honored (see resolveRoute)
-          : (route.model ?? CLOUD_DEFAULT_MODEL[route.provider])
+      const model = this.routeModel(route)
       const available =
         route.provider === 'ollama'
-          ? this.ollamaReachable
+          ? this.ollamaReachable && this.ollama.installedModels().some((m) => m.name === model)
           : cloud && this.cloudReachable.get(route.provider) === true
-      out[feature] = {
+      out[role] = {
         provider: route.provider,
         model,
         available,

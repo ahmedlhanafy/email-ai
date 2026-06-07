@@ -131,7 +131,7 @@ export class Labeler {
             }
           ],
           // deterministic single-label classification; tiny JSON output
-          { json: true, temperature: 0, maxTokens: 64, feature: 'labeling' }
+          { json: true, temperature: 0, maxTokens: 64, role: 'small' }
         )
         const parsed = rawLabelSchema.safeParse(JSON.parse(out))
         const def = parsed.success ? byName.get(parsed.data.label) : undefined

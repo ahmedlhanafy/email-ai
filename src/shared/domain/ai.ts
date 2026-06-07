@@ -3,20 +3,33 @@ export type EmbedBackend = 'transformers' | 'hash'
 /** Which chat backend is active. 'ollama' is the on-device default; the others are opt-in cloud BYOK. */
 export type ChatProvider = 'ollama' | 'anthropic' | 'openai'
 
-/** The independently-routable AI features. Each maps to its own provider+model in config.aiRouting. */
-export type AiFeature = 'labeling' | 'brief' | 'agent' | 'ask' | 'reply'
-export const AI_FEATURES: AiFeature[] = ['labeling', 'brief', 'agent', 'ask', 'reply']
-/** A feature's chosen backend. model=null means "use the provider's default model" (ollamaModel for
- *  'ollama'; a built-in cloud default otherwise). */
+/**
+ * Independently-routable AI roles. Each role has its own provider+model in config.aiRouting.
+ *  - agent: heavy lifting (Companion agent, ask, brief, decompose, catch-me-up). Tool-use lands here too.
+ *  - writer: user-voice drafting (smart reply, auto-draft, compose-assist). Has a configurable system prompt.
+ *  - small: cheap classification (labeling, reply-need gate). Defaults to on-device Ollama.
+ */
+export type AiModelRole = 'agent' | 'writer' | 'small'
+export const AI_MODEL_ROLES: AiModelRole[] = ['agent', 'writer', 'small']
+/** A role's chosen backend. model=null means "use the provider's default model" (or the first installed
+ *  Ollama model when provider==='ollama'). */
 export interface AiRoute { provider: ChatProvider; model: string | null }
-/** Live status of one feature's resolved backend (for the renderer to gate/label per feature). */
-export interface AiFeatureStatus { provider: ChatProvider; model: string | null; available: boolean; supportsTools: boolean }
+/** Live status of one role's resolved backend (for the renderer to gate/label per role). */
+export interface AiRoleStatus { provider: ChatProvider; model: string | null; available: boolean; supportsTools: boolean }
 
 /** One selectable chat model in the Settings dropdowns. provider is implied by the model choice. */
 export interface ModelOption {
   id: string
   label: string
   provider: 'anthropic' | 'openai'
+}
+
+/** One installed Ollama model surfaced to the renderer for the per-role model picker. */
+export interface OllamaModelInfo {
+  /** Full tag (e.g. 'llama3.2:3b'), used as the model id. */
+  name: string
+  /** Best-effort size in bytes (omitted when unknown). */
+  size?: number
 }
 
 /** Anthropic catalog (canonical dateless API ids, verified June 2026). */
@@ -54,25 +67,21 @@ export interface AICapabilities {
   embedModel: string
   embedDim: number
   embedBackend: EmbedBackend
-  chatModel: string | null
   /**
-   * Token context window of the active chat model. Consumers use it to size char/token budgets
-   * for context they pack into prompts (e.g. downscale retrieved-context length on small on-device
-   * models). Defaults conservatively when the model is unknown.
+   * Token context window of the active 'agent' role's chat model. Consumers use it to size char/token
+   * budgets for context they pack into prompts (e.g. downscale retrieved-context length on small on-
+   * device models). Defaults conservatively when the model is unknown.
    */
   contextWindow: number
+  /** True iff ANY role's backend is reachable right now (the legacy summary flag). */
   chatAvailable: boolean
-  /** Which backend chat() currently resolves to (after fallback). */
-  chatProvider: ChatProvider
-  /** Streaming chat is supported by the active backend. */
+  /** Streaming chat is supported by every backend we ship today. */
   supportsStreaming: boolean
-  /** Native tool-calling is supported by the active backend. */
-  supportsTools: boolean
   /**
    * Per cloud-provider "an API key is stored" flag (write-only BYOK status). The key value itself is
    * NEVER returned — only whether one is configured, so the renderer can show "key set ✓".
    */
   hasKey: { anthropic: boolean; openai: boolean }
-  /** Per-feature resolved backend status. Renderer gates each feature (e.g. agent needs supportsTools). */
-  features: Record<AiFeature, AiFeatureStatus>
+  /** Per-role resolved backend status. Renderer gates each role (e.g. agent needs supportsTools). */
+  roles: Record<AiModelRole, AiRoleStatus>
 }

@@ -95,8 +95,8 @@ export interface ChatOptions {
    * ask/draftReply handlers to stop wasting tokens once the renderer abandons a run.
    */
   signal?: AbortSignal
-  /** Route this call to a specific feature's configured backend (config.aiRouting[feature]). Unset → the legacy global provider. */
-  feature?: import('@shared/domain/ai').AiFeature
+  /** Route this call to a specific role's configured backend (config.aiRouting[role]). Defaults to 'agent'. */
+  role?: import('@shared/domain/ai').AiModelRole
 }
 
 /**
@@ -130,6 +130,13 @@ export interface AIService {
 
   /** Cheap capability probe (cached). */
   capabilities(): AICapabilities
+
+  /**
+   * List the models currently installed in the on-device Ollama daemon, freshly probed each call.
+   * Returns an empty list when Ollama is unreachable. The renderer's per-role model picker reads this
+   * so the user can pick any installed tag without typing it.
+   */
+  listOllamaModels(): Promise<import('@shared/domain/ai').OllamaModelInfo[]>
 
   /** Live check whether a chat backend (e.g. Ollama) is reachable right now. */
   refreshChatAvailability(): Promise<boolean>

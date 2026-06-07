@@ -64,7 +64,7 @@ export class DecomposeService {
         json: true,
         temperature: 0,
         maxTokens: 700,
-        feature: 'ask'
+        role: 'agent'
       })
     } catch (e) {
       if (e instanceof NoChatBackendError) this.log.warn('no chat backend; suppressing decompose')

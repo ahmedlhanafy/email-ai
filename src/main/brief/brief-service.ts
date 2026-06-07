@@ -349,7 +349,7 @@ export class BriefService {
             `Inbox candidates (${context.length}):\n\n${JSON.stringify(context)}`
         }
       ],
-      { json: true, temperature: 0, maxTokens: 700, feature: 'brief' }
+      { json: true, temperature: 0, maxTokens: 700, role: 'agent' }
     )
 
     let raw: unknown

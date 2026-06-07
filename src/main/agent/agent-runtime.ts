@@ -96,7 +96,7 @@ export class AgentRuntime {
       for await (const chunk of ctx.ai.chatWithToolsStream(messages, this.schemas, {
         signal: ctx.signal,
         maxTokens: 1024,
-        feature: 'agent'
+        role: 'agent'
       })) {
         if (chunk.type === 'text') {
           assistantText += chunk.delta

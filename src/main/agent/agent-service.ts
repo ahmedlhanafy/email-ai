@@ -65,11 +65,10 @@ export class AgentService {
     signal: AbortSignal
   ): Promise<void> {
     try {
-      // Gate on the AGENT feature's route (not the legacy global supportsTools, which reflects the
-      // unrelated global chatProvider — typically 'ollama' → always false). The agent needs a reachable,
-      // tool-capable cloud backend for its configured route.
+      // Gate on the AGENT role's route: it must be reachable AND tool-capable. Ollama has no native
+      // tool use, so an Ollama-routed agent role surfaces as unavailable here even when reachable.
       await this.deps.ai.refreshChatAvailability()
-      const agentCap = this.deps.ai.capabilities().features.agent
+      const agentCap = this.deps.ai.capabilities().roles.agent
       if (!agentCap || !agentCap.supportsTools || !agentCap.available) {
         emit({ type: 'unavailable' })
         return
