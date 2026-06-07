@@ -22,7 +22,7 @@ import type {
 } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus, ChangeSet } from '@shared/domain/events'
-import type { AICapabilities, ChatProvider } from '@shared/domain/ai'
+import type { AICapabilities, OllamaModelInfo } from '@shared/domain/ai'
 import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
@@ -178,6 +178,31 @@ export interface ComposePrefill {
   /** Optional rich-text body (reply/forward quote when the original had HTML). */
   bodyHtml?: string
   attachments?: ComposeAttachment[]
+  /**
+   * When true, openCompose must NOT prepend the account signature — the supplied body is already
+   * signed (e.g. an AI auto-draft whose text the model integrated the signature into).
+   */
+  skipSignature?: boolean
+}
+
+/**
+ * Lifecycle of the inline "AI draft" reply card surfaced when an inbound thread awaits the user's
+ * reply: 'classifying' (Ollama deciding if a reply is needed), 'drafting' (frontier cloud streaming
+ * the body), 'ready' (editable draft awaiting send), 'sending' (mail:send in flight).
+ */
+export type AutoReplyStatus = 'classifying' | 'drafting' | 'ready' | 'sending'
+
+/**
+ * The single in-flight auto-draft reply for the currently-open thread, or null when none. `text` is
+ * the accumulating/edited draft body; `runId` keys the autoreply:chunk/done stream (null until the
+ * draft run starts); `reason` is the classifier's one-line rationale.
+ */
+export interface AutoReplyState {
+  threadId: ThreadId
+  status: AutoReplyStatus
+  text: string
+  runId: string | null
+  reason: string
 }
 
 function errMsg(e: unknown): string {
@@ -446,7 +471,22 @@ let pendingAgentEvents: { runId: string; event: AgentEvent }[] = []
  * active AI/user label tab. Single source of truth so InboxPane render order and keyboard `j/k`
  * navigation stay aligned.
  */
-export function visibleThreads(s: Pick<AppState, 'threads' | 'activeLabel'>): Thread[] {
+/**
+ * Sentinel `activeLabel` value for the "Unread" filter chip. Lives in the same slot as a label name
+ * so the FilterBar/Sidebar API stays uniform (one filter selected at a time, mutually exclusive
+ * with the label tabs and "All").
+ */
+export const UNREAD_FILTER = '__unread__'
+
+export function visibleThreads(
+  s: Pick<AppState, 'threads' | 'activeLabel' | 'selectedThreadId'>
+): Thread[] {
+  if (s.activeLabel === UNREAD_FILTER) {
+    // Pin the thread the user is currently reading: it stays visible even after the open action
+    // marks it read, so it doesn't fall out from under them. Selecting a different row drops the
+    // pin on the previous one — at that point a now-read thread can fade out of the Unread list.
+    return s.threads.filter((t) => t.unreadCount > 0 || t.id === s.selectedThreadId)
+  }
   return s.activeLabel
     ? s.threads.filter((t) => t.labels.some((l) => l.name === s.activeLabel))
     : s.threads
@@ -568,6 +608,8 @@ interface AppState {
   shortcutsOpen: boolean
   syncStatuses: SyncStatus[]
   aiStatus: AICapabilities | null
+  /** Installed Ollama models for the per-role model picker (refreshed via fetchOllamaModels). */
+  ollamaModels: OllamaModelInfo[]
   /** First-run on-device AI model-download banner state (see ModelDownloadState). */
   modelDownload: ModelDownloadState
   /**
@@ -642,6 +684,16 @@ interface AppState {
   draftRunId: string | null
   /** true while an ai:draftReply suggestion is streaming into the composer. */
   draftingReply: boolean
+  /**
+   * The inline "AI draft" reply card for the currently-open thread, or null when none. Drives the
+   * pop-in card in the reading pane; lifecycle classifying→drafting→ready→sending. See maybeAutoReply.
+   */
+  autoReply: AutoReplyState | null
+  /**
+   * Thread ids already considered for an auto-draft reply THIS session (whether or not a draft was
+   * produced). Prevents re-classifying/re-drafting — and re-drafting after dismiss — on reopen.
+   */
+  handledAutoReply: Set<ThreadId>
   /** runId of the in-flight ai:composeAssist stream, else null. Deltas for stale runIds are dropped. */
   composeAssistRunId: string | null
   /** true while an ai:composeAssist (generate/rewrite) result is streaming into the composer. */
@@ -663,6 +715,8 @@ interface AppState {
   surfaced: ThreadId[]
   /** width of the inbox list column in px (resizable + persisted) */
   inboxWidth: number
+  /** width of the left sidebar in px (resizable + persisted) */
+  sidebarWidth: number
 
   // ---- compose ----
   /** active compose form, or null when the composer is closed */
@@ -687,6 +741,7 @@ interface AppState {
   closeDetail: () => void
   openThreadAndSurface: (id: ThreadId) => Promise<void>
   setInboxWidth: (w: number) => void
+  setSidebarWidth: (w: number) => void
   setView: (v: View) => void
   setActiveLabel: (l: string | null) => void
   /** Switch the well-known folder scope and reload threads for it. */
@@ -865,8 +920,11 @@ interface AppState {
   setSignature: (accountId: AccountId, signature: string | null) => Promise<void>
   /** BYOK: write (or clear, when key is empty) a cloud provider's API key. Refreshes aiStatus. */
   setAiKey: (provider: 'anthropic' | 'openai', key: string) => Promise<void>
-  /** BYOK: switch the active chat provider (+ model for cloud). Refreshes aiStatus. */
-  setAiProvider: (provider: ChatProvider, model?: string) => Promise<void>
+  /**
+   * Refresh the list of installed Ollama models for the per-role model picker. Backed by
+   * 'ai:listOllamaModels'; populates ollamaModels (empty list when Ollama is unreachable).
+   */
+  fetchOllamaModels: () => Promise<void>
   // ---- AI draft reply (streaming) ----
   /**
    * Open the composer as a reply to the given thread (if not already) and stream an AI-suggested
@@ -888,6 +946,25 @@ interface AppState {
   onAiChunk: (p: { runId: string; delta: string }) => void
   /** ai:draftReply / ai:composeAssist terminal event; clears the matching streaming flag for the run. */
   onAiDone: (p: { runId: string; text: string }) => void
+  // ---- inline auto-draft reply ----
+  /**
+   * Entry point on selectThread: when enabled (settings.autoSuggestReplies), the active folder is the
+   * inbox, the thread hasn't been handled this session, and its latest message is INBOUND, classify
+   * (ai:replyNeeded) and — if a reply is warranted — kick off the streamed auto-draft (ai:autoDraftReply).
+   */
+  maybeAutoReply: (threadId: ThreadId) => Promise<void>
+  /** autoreply:chunk delta for `runId`; appended to the auto-draft card text iff live. */
+  onAutoReplyChunk: (p: { runId: string; delta: string }) => void
+  /** autoreply:done terminal event; flips the auto-draft card to 'ready' with the final text. */
+  onAutoReplyDone: (p: { runId: string; text: string }) => void
+  /** Patch the editable auto-draft card body (no-op when no card is present). */
+  setAutoReplyText: (text: string) => void
+  /** Send the auto-draft as a reply to the open thread (mail:send), then refresh + clear the card. */
+  sendAutoReply: () => Promise<void>
+  /** Hand the auto-draft text off to the full composer (skipping signature re-insertion) + clear the card. */
+  openAutoReplyInComposer: () => void
+  /** Dismiss the auto-draft card (cancelling any live run); the thread stays handled so it won't redraft. */
+  dismissAutoReply: () => void
   // ---- compose ----
   /** Open the composer for a new message (mode='new') or with a reply/forward/draft prefill. */
   openCompose: (mode: DraftMode, prefill?: ComposePrefill) => void
@@ -938,6 +1015,10 @@ export const INBOX_MIN_WIDTH = 320
 export const INBOX_MAX_WIDTH = 720
 const INBOX_WIDTH_KEY = 'ui.inboxWidth'
 
+export const SIDEBAR_MIN_WIDTH = 220
+export const SIDEBAR_MAX_WIDTH = 480
+const SIDEBAR_WIDTH_KEY = 'ui.sidebarWidth'
+
 function loadInboxWidth(): number {
   try {
     const v = Number(localStorage.getItem(INBOX_WIDTH_KEY))
@@ -946,6 +1027,16 @@ function loadInboxWidth(): number {
     /* ignore */
   }
   return 420
+}
+
+function loadSidebarWidth(): number {
+  try {
+    const v = Number(localStorage.getItem(SIDEBAR_WIDTH_KEY))
+    if (Number.isFinite(v) && v >= SIDEBAR_MIN_WIDTH && v <= SIDEBAR_MAX_WIDTH) return v
+  } catch {
+    /* ignore */
+  }
+  return 290
 }
 
 export const useStore = create<AppState>((set, get) => ({
@@ -966,6 +1057,7 @@ export const useStore = create<AppState>((set, get) => ({
   shortcutsOpen: false,
   syncStatuses: [],
   aiStatus: null,
+  ollamaModels: [],
   modelDownload: EMPTY_MODEL_DOWNLOAD,
   devStatus: null,
   devPanelOpen: false,
@@ -996,6 +1088,8 @@ export const useStore = create<AppState>((set, get) => ({
   decompositions: {},
   draftRunId: null,
   draftingReply: false,
+  autoReply: null,
+  handledAutoReply: new Set<ThreadId>(),
   composeAssistRunId: null,
   composeAssisting: false,
   composeAssistKind: null,
@@ -1009,6 +1103,7 @@ export const useStore = create<AppState>((set, get) => ({
   accountError: null,
   surfaced: [],
   inboxWidth: loadInboxWidth(),
+  sidebarWidth: loadSidebarWidth(),
   compose: null,
   composeBusy: false,
   composeError: null,
@@ -1142,6 +1237,16 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  setSidebarWidth(w) {
+    const clamped = Math.max(SIDEBAR_MIN_WIDTH, Math.min(SIDEBAR_MAX_WIDTH, Math.round(w)))
+    set({ sidebarWidth: clamped })
+    try {
+      localStorage.setItem(SIDEBAR_WIDTH_KEY, String(clamped))
+    } catch {
+      /* ignore */
+    }
+  },
+
   setView(view) {
     set({ view })
     if (view === 'catchup' && !get().catchup) void get().loadCatchup()
@@ -1231,6 +1336,8 @@ export const useStore = create<AppState>((set, get) => ({
     // Guard against a race where the user moved on before this resolved.
     if (get().selectedThreadId !== id) return
     set({ detail })
+    // Fire-and-forget: classify + auto-draft a reply for this inbound thread (gated inside).
+    void get().maybeAutoReply(id)
     if (markRead && detail.thread.unreadCount > 0) {
       // Single thread-granular call (not a per-message loop). Optimistically zero the unread
       // count + flip message flags so the row + reading pane settle immediately.
@@ -2223,8 +2330,8 @@ export const useStore = create<AppState>((set, get) => ({
     const prev = get().settings
     // Optimistic local merge so the panel reflects the change immediately; theme applies right away.
     if (prev) {
-      // aiRouting is a per-feature partial — deep-merge it onto the full record (a shallow spread
-      // would drop the unrouted features and yield an incomplete map).
+      // aiRouting is a per-role partial — deep-merge it onto the full record (a shallow spread would
+      // drop the unrouted roles and yield an incomplete map).
       const optimistic: SettingsView = {
         ...prev,
         ...patch,
@@ -2239,12 +2346,7 @@ export const useStore = create<AppState>((set, get) => ({
       set({ settings })
       applyTheme(settings.theme)
       // AI-affecting fields rebuild the chat backend on the main side; pull the refreshed status.
-      if (
-        patch.chatProvider !== undefined ||
-        patch.chatModel !== undefined ||
-        patch.ollamaBaseUrl !== undefined ||
-        patch.ollamaModel !== undefined
-      ) {
+      if (patch.ollamaBaseUrl !== undefined || patch.aiRouting !== undefined) {
         await get().refreshAiStatus()
       }
     } catch (e) {
@@ -2278,12 +2380,15 @@ export const useStore = create<AppState>((set, get) => ({
     set({ aiStatus })
   },
 
-  async setAiProvider(provider, model) {
-    const aiStatus = await invoke('ai:setProvider', {
-      provider,
-      ...(model !== undefined ? { model } : {})
-    })
-    set({ aiStatus })
+  async fetchOllamaModels() {
+    try {
+      const { models } = await invoke('ai:listOllamaModels', {})
+      set({ ollamaModels: models })
+    } catch {
+      // Ollama unreachable / IPC error — surface as an empty list; the picker shows no on-device
+      // options and the user gets a "no models installed" hint from the UI.
+      set({ ollamaModels: [] })
+    }
   },
 
   async draftReply(threadId, instruction) {
@@ -2399,6 +2504,161 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
+  async maybeAutoReply(threadId) {
+    // Supersede any auto-draft left over from a previously-open thread BEFORE evaluating this one —
+    // even if this thread ends up gated out below. Without this, navigating away mid-draft orphans
+    // the in-flight run: the writer-role backend keeps streaming (burning tokens) and a stale card
+    // for the wrong thread could linger. Mirrors the prevDraft/prevAsk supersede pattern.
+    const prev = get().autoReply
+    if (prev && prev.threadId !== threadId) {
+      if (prev.runId) void invoke('ai:cancel', { runId: prev.runId }).catch(() => {})
+      set({ autoReply: null })
+    }
+    // Gate: feature on (default true), inbox folder (not the snoozed view), not already handled.
+    if (get().settings?.autoSuggestReplies === false) return
+    if (get().activeFolder !== 'inbox' || get().snoozedView) return
+    if (get().handledAutoReply.has(threadId)) return
+    const detail = get().detail
+    if (!detail || detail.thread.id !== threadId) return
+    const last = detail.messages[detail.messages.length - 1]
+    if (!last) return
+    // Inbound = the latest message's sender is NOT one of the account's own addresses (email/aliases).
+    const account = get().accounts.find((a) => a.id === last.accountId)
+    const mine = new Set(
+      [account?.email, ...(account?.aliases ?? [])]
+        .filter((e): e is string => !!e)
+        .map((e) => e.toLowerCase())
+    )
+    const fromEmail = (last.from.email ?? '').toLowerCase()
+    if (!fromEmail || mine.has(fromEmail)) return
+    // Mark handled up-front (new Set for immutability) so a reopen mid-flight won't re-enter.
+    set((s) => ({ handledAutoReply: new Set(s.handledAutoReply).add(threadId) }))
+    set({ autoReply: { threadId, status: 'classifying', text: '', runId: null, reason: '' } })
+    try {
+      const r = await invoke('ai:replyNeeded', { threadId })
+      // Bail if the user moved to another thread while we classified.
+      if (get().autoReply?.threadId !== threadId) return
+      if (!r.needsReply) {
+        set({ autoReply: null })
+        return
+      }
+      set((s) =>
+        s.autoReply?.threadId === threadId
+          ? { autoReply: { ...s.autoReply, status: 'drafting', reason: r.reason } }
+          : {}
+      )
+      const { runId } = await invoke('ai:autoDraftReply', { threadId })
+      // Attach the runId only if this card is still the live one for this thread; otherwise the user
+      // navigated away while the start was in flight — cancel the just-started backend run so the
+      // frontier-cloud stream doesn't keep producing tokens we'd only drop.
+      if (get().autoReply?.threadId === threadId) {
+        set((s) => (s.autoReply ? { autoReply: { ...s.autoReply, runId } } : {}))
+      } else {
+        void invoke('ai:cancel', { runId }).catch(() => {})
+      }
+    } catch (e) {
+      // Transient error (backend momentarily unavailable, or the main process was mid-reload): drop the
+      // card AND un-mark the thread as handled so simply reopening it retries, instead of permanently
+      // suppressing the auto-draft for the rest of the session.
+      console.warn('maybeAutoReply failed; will retry on reopen', e)
+      set((s) => {
+        const handled = new Set(s.handledAutoReply)
+        handled.delete(threadId)
+        return s.autoReply?.threadId === threadId
+          ? { handledAutoReply: handled, autoReply: null }
+          : { handledAutoReply: handled }
+      })
+    }
+  },
+
+  onAutoReplyChunk({ runId, delta }) {
+    if (runId !== get().autoReply?.runId) return
+    set((s) => (s.autoReply ? { autoReply: { ...s.autoReply, text: s.autoReply.text + delta } } : {}))
+  },
+
+  onAutoReplyDone({ runId, text }) {
+    if (runId !== get().autoReply?.runId) return
+    // A failed/aborted draft resolves with empty text and nothing streamed — drop the card instead of
+    // flipping to a 'ready' state that shows an empty editor with a live Send (which would send blank).
+    const final = text || get().autoReply?.text || ''
+    if (!final.trim()) {
+      set({ autoReply: null })
+      return
+    }
+    set((s) =>
+      s.autoReply ? { autoReply: { ...s.autoReply, status: 'ready', text: final } } : {}
+    )
+  },
+
+  setAutoReplyText(text) {
+    set((s) => (s.autoReply ? { autoReply: { ...s.autoReply, text } } : {}))
+  },
+
+  async sendAutoReply() {
+    const ar = get().autoReply
+    const d = get().detail
+    if (!ar || !d || ar.status === 'sending' || !ar.text.trim()) return
+    const last = d.messages[d.messages.length - 1]
+    if (!last) return
+    set((s) => (s.autoReply ? { autoReply: { ...s.autoReply, status: 'sending' } } : {}))
+    const subject = d.thread.subject || last.subject || ''
+    const reSubject = subject.trim().toLowerCase().startsWith('re:')
+      ? subject.trim()
+      : `Re: ${subject.trim()}`
+    try {
+      await invoke('mail:send', {
+        accountId: last.accountId,
+        to: [last.from],
+        cc: [],
+        bcc: [],
+        subject: reSubject,
+        bodyText: ar.text,
+        bodyHtml: plainTextToHtml(ar.text),
+        inReplyToMessageId: last.id,
+        attachments: []
+      })
+      set({ autoReply: null })
+      await get().refreshThreads()
+    } catch (e) {
+      // Revert to an editable card so the user can retry/edit.
+      set((s) => (s.autoReply ? { autoReply: { ...s.autoReply, status: 'ready' } } : {}))
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
+  openAutoReplyInComposer() {
+    const ar = get().autoReply
+    const d = get().detail
+    if (!ar || !d) return
+    const last = d.messages[d.messages.length - 1]
+    if (!last) return
+    const subject = d.thread.subject || last.subject || ''
+    const reSubject = subject.trim().toLowerCase().startsWith('re:')
+      ? subject.trim()
+      : `Re: ${subject.trim()}`
+    // Skip the composer's signature insertion only when the draft actually integrated one (i.e. the
+    // account has a signature, which is what gets passed to the drafting LLM). On the templated
+    // fallback (no signature configured / model unavailable) let openCompose append it as usual.
+    const account = get().accounts.find((a) => a.id === last.accountId)
+    get().openCompose('reply', {
+      accountId: last.accountId,
+      threadId: last.threadId,
+      inReplyToMessageId: last.id,
+      to: [last.from],
+      subject: reSubject,
+      bodyText: ar.text,
+      skipSignature: !!account?.signature
+    })
+    set({ autoReply: null })
+  },
+
+  dismissAutoReply() {
+    const ar = get().autoReply
+    if (ar?.runId) void invoke('ai:cancel', { runId: ar.runId }).catch(() => {})
+    // threadId stays in handledAutoReply so reopening the thread will not redraft.
+    set({ autoReply: null })
+  },
+
   openCompose(mode, prefill) {
     // When the user prefers a detached composer, a brand-new compose opens in a SEPARATE window via
     // the main process (compose:openWindow) instead of the in-app overlay. Guard against recursion:
@@ -2427,7 +2687,7 @@ export const useStore = create<AppState>((set, get) => ({
     // above the (quoted) body so reply/forward keep the original below the signature.
     const quoteHtml = prefill?.bodyHtml ?? plainTextToHtml(prefill?.bodyText ?? '')
     let bodyHtml = quoteHtml
-    if (signature) {
+    if (signature && !prefill?.skipSignature) {
       const sigHtml = plainTextToHtml(signature)
       bodyHtml = bodyHtml ? `${sigHtml}<br><br>${bodyHtml}` : `<br><br>${sigHtml}`
     }

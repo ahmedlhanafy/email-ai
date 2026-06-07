@@ -16,7 +16,7 @@ import type {
   WellKnownFolder
 } from '../domain/model'
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
-import type { AICapabilities } from '../domain/ai'
+import type { AICapabilities, OllamaModelInfo } from '../domain/ai'
 import type { SearchResponse } from '../domain/search'
 import type { Citation } from '../domain/ask'
 import type { Digest } from '../domain/digest'
@@ -83,13 +83,13 @@ export interface IpcRequestMap {
     res: AICapabilities
   }
   /**
-   * BYOK: switch the active chat provider (+ model for cloud). Persists chatProvider/chatModel to
-   * config, rebuilds the chat backend in place, re-probes availability, and returns the refreshed
-   * AICapabilities (active provider falls back to Ollama when the cloud key is missing/unhealthy).
+   * List Ollama models currently installed in the configured daemon. Cheap re-probe of /api/tags;
+   * returns an empty list when Ollama isn't reachable. Backs the renderer's per-role model picker so
+   * the user can pick from installed tags without typing them.
    */
-  'ai:setProvider': {
-    req: { provider: import('../domain/ai').ChatProvider; model?: string }
-    res: AICapabilities
+  'ai:listOllamaModels': {
+    req: Record<string, never>
+    res: { models: OllamaModelInfo[] }
   }
 
   // ---- search (Phase 4 / WS7) ----
@@ -134,6 +134,28 @@ export interface IpcRequestMap {
    */
   'ai:draftReply': {
     req: { threadId: ThreadId; instruction?: string }
+    res: { runId: string }
+  }
+  /**
+   * Cheap gate for the inline auto-draft feature: decide whether the latest message in a thread
+   * actually awaits a written reply from the user. Code-gates first (the latest message must be
+   * INBOUND — not from one of the account's own aliases/email), then asks Ollama for a tiny
+   * {needsReply,reason} JSON (feature:'labeling', temperature 0); on no backend / parse failure it
+   * falls back to a question-mark / request-verb heuristic, defaulting to needsReply:false.
+   */
+  'ai:replyNeeded': {
+    req: { threadId: ThreadId }
+    res: { needsReply: boolean; reason: string }
+  }
+  /**
+   * Auto-draft a suggested reply for a thread, inline. Like 'ai:draftReply' but PREFERS a frontier
+   * cloud model and folds the per-account signature into the system prompt (the model ends with that
+   * exact signature block). Returns a `runId` immediately; the body streams as 'autoreply:chunk'
+   * { runId, delta } and terminates with 'autoreply:done' { runId, text }. Cancel via 'ai:cancel'.
+   * Stale runIds must be ignored.
+   */
+  'ai:autoDraftReply': {
+    req: { threadId: ThreadId }
     res: { runId: string }
   }
   /**
@@ -403,13 +425,12 @@ export interface IpcRequestMap {
   /**
    * Partial update of the settings view. The `patch` is zod-validated at the handler boundary, then
    * persisted (atomically) via ConfigStore.update. Side effects by field:
-   *   - chatProvider / chatModel / ollamaBaseUrl / ollamaModel -> c.ai.reconfigure()
-   *     (rebuilds the chat backend in place + re-probes; active provider falls back to Ollama when a
-   *     cloud key is missing). (Mock-vs-real provider selection is NOT a setting — it's the
-   *     PROVIDER_MODE env var, read once at startup.)
+   *   - ollamaBaseUrl / aiRouting -> c.ai.reconfigure() rebuilds the chat backend in place + re-probes;
+   *     each role's reachability is reflected by AICapabilities.roles[role].available.
    *   - quietHours / notificationsEnabled -> read live by HeartbeatService/SnoozeEngine each tick (no
    *     restart needed; no explicit re-arm required).
-   *   - theme -> persisted only; the renderer reads it and applies it (and may track 'system').
+   *   - theme / writerPrompt -> persisted only; the renderer reads theme + applies it, and the writer
+   *     prompt is read live by smart-reply/compose-assist on each call.
    * Returns the refreshed view.
    */
   'settings:set': { req: { patch: SettingsPatch }; res: SettingsView }
@@ -542,6 +563,10 @@ export interface IpcEventMap {
   'ai:chunk': { runId: string; delta: string }
   /** Terminal event for an 'ai:draftReply' run: `text` is the full accumulated reply body. */
   'ai:done': { runId: string; text: string }
+  /** Streaming auto-draft token for an 'ai:autoDraftReply' run. Ignore stale runIds. */
+  'autoreply:chunk': { runId: string; delta: string }
+  /** Terminal event for an 'ai:autoDraftReply' run: `text` is the full accumulated reply body. */
+  'autoreply:done': { runId: string; text: string }
   /** One streamed agent event for the run identified by runId. Ignore stale runIds in the renderer. */
   'agent:event': { runId: string; event: AgentEvent }
   /** A persisted session changed (created/renamed/deleted/moved, a group op, or a run appended an

@@ -38,15 +38,11 @@ export function registerAiHandlers(c: AppContainer): void {
     return c.ai.capabilities()
   })
 
-  // BYOK: switch the active chat provider (+ model for cloud), persist to config, rebuild the chat
-  // backend in place, re-probe, and return the refreshed capabilities.
-  c.registry.handle('ai:setProvider', async ({ provider, model }) => {
-    c.config.update({
-      chatProvider: provider,
-      ...(model !== undefined && model.trim().length > 0 ? { chatModel: model.trim() } : {})
-    })
-    await c.ai.reconfigure(c.config.get(), c.secrets)
-    return c.ai.capabilities()
+  // Renderer's per-role model picker: list installed Ollama tags so the user can pick one without
+  // typing. Re-probes /api/tags each call (cheap); returns an empty list when Ollama is unreachable.
+  c.registry.handle('ai:listOllamaModels', async () => {
+    const models = await c.ai.listOllamaModels()
+    return { models }
   })
 
   c.registry.handle('ask:queryStream', ({ question, accountIds }) => {
@@ -99,6 +95,42 @@ export function registerAiHandlers(c: AppContainer): void {
       } catch (e) {
         if (!ctrl.signal.aborted) c.logger.error('ai:draftReply failed', e)
         c.bus.emit('ai:done', { runId, text: '' })
+      } finally {
+        runs.delete(runId)
+      }
+    })()
+    return { runId }
+  })
+
+  // Inline auto-draft gate: decide whether the thread's latest message awaits a written reply. Cheap,
+  // non-streaming — code-gates on inbound-ness, then a tiny Ollama JSON classify with heuristic fallback.
+  c.registry.handle('ai:replyNeeded', async ({ threadId }) => c.replyNeed.classify(threadId))
+
+  // Inline auto-draft: mirror ai:draftReply but stream on the dedicated 'autoreply:*' channels, prefer a
+  // frontier cloud model, and fold the per-account signature into the system prompt so the model ends
+  // with that exact block (no mechanical concat). The signature is resolved from the latest message's
+  // account via the repos; an unknown account or null signature simply omits the signature instruction.
+  c.registry.handle('ai:autoDraftReply', ({ threadId }) => {
+    const runId = randomUUID()
+    const ctrl = new AbortController()
+    runs.set(runId, ctrl)
+    void (async () => {
+      try {
+        const messages = c.repos.messages.listByThread(threadId)
+        const last = messages[messages.length - 1]
+        const account = last ? c.repos.accounts.get(last.accountId) : null
+        const signature = account?.signature ?? undefined
+        const result = await c.smartReply.draftReplyStream(
+          threadId,
+          (delta) => c.bus.emit('autoreply:chunk', { runId, delta }),
+          undefined,
+          ctrl.signal,
+          { signature: signature || undefined }
+        )
+        c.bus.emit('autoreply:done', { runId, text: result.text })
+      } catch (e) {
+        if (!ctrl.signal.aborted) c.logger.error('ai:autoDraftReply failed', e)
+        c.bus.emit('autoreply:done', { runId, text: '' })
       } finally {
         runs.delete(runId)
       }

@@ -16,6 +16,7 @@ import type { EmbeddingIndexer } from '../search/embedding-indexer'
 import type { Labeler } from '../labeling/labeler'
 import type { QueryService } from '../nlquery/query-service'
 import type { SmartReplyService } from '../replies/smart-reply-service'
+import type { ReplyNeedService } from '../replies/reply-need-service'
 import type { ComposeAssistService } from '../replies/compose-assist-service'
 import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { BriefService } from '../brief/brief-service'
@@ -60,6 +61,8 @@ export interface AppContainer extends CoreContainer {
   labeler: Labeler
   nlQuery: QueryService
   smartReply: SmartReplyService
+  /** Gates the inline auto-draft feature: classifies whether a thread's latest message awaits a reply. */
+  replyNeed: ReplyNeedService
   composeAssist: ComposeAssistService
   catchUp: CatchMeUpService
   brief: BriefService

@@ -88,7 +88,10 @@ async function draftReply(
   const subject = last?.subject || '(no subject)'
   if (!text.trim()) return { observation: 'Could not draft a reply for that thread.', citations: [] }
   ctx.emit({ type: 'draft', threadId, subject, body: text, agentId: ctx.agentId })
-  return { observation: `Drafted a reply (the user will review and send):\n\n${text}`, citations: [] }
+  // Cite the thread we drafted to, so the referenced email surfaces as a card like every other read
+  // tool. Without this, draft_reply was the one email-referencing tool that emitted no citation.
+  const citations = last ? [toCitation(last)] : []
+  return { observation: `Drafted a reply (the user will review and send):\n\n${text}`, citations }
 }
 
 const threadIdSchema = { type: 'string', description: 'The thread id, e.g. from a search result.' }
