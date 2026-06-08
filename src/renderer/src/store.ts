@@ -616,6 +616,16 @@ interface AppState {
    */
   dispatchUiAction: (action: UiAction) => void
   /**
+   * Batch-unsubscribe the given messages via the main process (RFC 8058 one-click is auto-submitted;
+   * link/mailto opt-outs are opened for the user to finish). Summarizes the outcome in a toast.
+   */
+  unsubscribeMessages: (messageIds: MessageId[]) => Promise<void>
+  /**
+   * Answer the agent's pending clarifying question (ask_user): marks the ask step answered, flips the
+   * run back to 'running', and resumes the SAME run via agent:answer (preserving context).
+   */
+  answerAgentAsk: (askId: string, text: string) => void
+  /**
    * Resolve an awaiting proposal step. When approved, executes it renderer-side via the existing
    * triage/compose actions (never auto-sends), then acks the agent with a short resultSummary.
    */
@@ -1656,26 +1666,34 @@ export const useStore = create<AppState>((set, get) => ({
     const g = goal.trim()
     const cur = get().agentRun
     if (!g) return
-    if (cur && (cur.status === 'running' || cur.status === 'awaiting')) return
+    if (cur && (cur.status === 'running' || cur.status === 'awaiting' || cur.status === 'awaiting_input'))
+      return
     // Supersede any prior run server-side so it stops consuming tokens.
     const prevId = get().agentRunId
     if (prevId) void invoke('agent:cancel', { runId: prevId }).catch(() => {})
     const localId = crypto.randomUUID()
-    const seed: AgentRun = {
-      id: localId,
-      goal: g,
-      status: 'running',
-      narration: '',
-      steps: [],
-      drafts: [],
-      summary: null,
-      citations: []
-    }
+    // Follow-up turn: a finished run in an open session continues in the SAME timeline/session (the
+    // backend replays prior history + emits a 'user' event for this turn). A first turn (no run, or no
+    // active session) starts a fresh blank run and lazily creates its session below.
+    const continuing =
+      !!cur && (cur.status === 'done' || cur.status === 'error') && !!get().activeSessionId
+    const seed: AgentRun = continuing
+      ? { ...(cur as AgentRun), id: localId, status: 'running', summary: null }
+      : {
+          id: localId,
+          goal: g,
+          status: 'running',
+          narration: '',
+          steps: [],
+          drafts: [],
+          summary: null,
+          citations: []
+        }
     set({ agentRun: seed, agentRunId: null })
-    // Ensure a persisted session backs this run so main can append the transcript. A blank workspace
-    // (activeSessionId === null) creates a fresh session lazily here, named from the goal.
+    // Ensure a persisted session backs this run so main can append the transcript. A continuation keeps
+    // its existing session; a blank workspace (activeSessionId === null) creates one lazily here.
     let sessionId = get().activeSessionId
-    if (!sessionId) {
+    if (!continuing && !sessionId) {
       try {
         const session = await invoke('sessions:create', { title: deriveTitle(g), goal: g })
         sessionId = session.id
@@ -1767,7 +1785,8 @@ export const useStore = create<AppState>((set, get) => ({
         }
         return
       case 'unsubscribe':
-        get().pushToast({ level: 'info', message: 'Unsubscribe is coming soon' })
+        // Single-item unsubscribe (a checklist bulk action batches via unsubscribeMessages instead).
+        if (action.messageId) void get().unsubscribeMessages([action.messageId])
         return
       case 'tool':
         // No client-side tool dispatch yet; reserved for a future sub-agent.
@@ -1785,6 +1804,46 @@ export const useStore = create<AppState>((set, get) => ({
           }).catch(() => {})
         return
     }
+  },
+
+  async unsubscribeMessages(messageIds) {
+    if (!messageIds.length) return
+    try {
+      const { results } = await invoke('unsubscribe:execute', { messageIds })
+      const done = results.filter((r) => r.ok)
+      const manual = results.filter((r) => !r.ok && r.url)
+      const none = results.filter((r) => !r.ok && !r.url)
+      // Auto-open the link/mailto opt-outs so the user can finish them (capped to avoid a tab storm).
+      for (const r of manual.slice(0, 5)) {
+        if (r.url) void invoke('ui:openExternal', { url: r.url }).catch(() => {})
+      }
+      const parts: string[] = []
+      if (done.length) parts.push(`Unsubscribed from ${done.length}`)
+      if (manual.length) parts.push(`opened ${manual.length} to finish`)
+      if (none.length) parts.push(`${none.length} had no opt-out link`)
+      get().pushToast({
+        level: done.length ? 'success' : 'info',
+        message: parts.length ? parts.join(' · ') : 'Nothing to unsubscribe.'
+      })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
+    }
+  },
+
+  answerAgentAsk(askId, text) {
+    const run = get().agentRun
+    const runId = get().agentRunId
+    const trimmed = text.trim()
+    if (!run || !runId || !trimmed) return
+    // Flip the matching ask step to answered and resume locally; main resumes the suspended run with
+    // the reply as the ask_user tool_result (so the agent keeps the whole conversation in context).
+    const steps = mapSteps(run.steps, (st) =>
+      st.kind === 'ask' && st.askId === askId && st.status === 'awaiting'
+        ? { ...st, status: 'answered' as const, answer: trimmed }
+        : st
+    )
+    set({ agentRun: { ...run, steps, status: 'running' } })
+    void invoke('agent:answer', { runId, askId, text: trimmed }).catch(() => {})
   },
 
   async approveAction(actionId, approved) {

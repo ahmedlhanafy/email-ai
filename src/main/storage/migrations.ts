@@ -430,6 +430,26 @@ const migrations: Migration[] = [
         );
       `)
     }
+  },
+  {
+    version: 11,
+    name: 'message-unsubscribe',
+    up: (db) => {
+      // Parsed List-Unsubscribe metadata (RFC 2369 / 8058) as JSON, NULL when the message advertises no
+      // opt-out. Backfills on next sync; existing rows stay NULL until re-upserted. messages_fts is an
+      // external-content index keyed by rowid, so adding a non-indexed column needs no FTS rebuild.
+      db.exec(`ALTER TABLE messages ADD COLUMN unsubscribe_json TEXT;`)
+    }
+  },
+  {
+    version: 12,
+    name: 'session-model-history',
+    up: (db) => {
+      // The model-facing conversation history (ToolChatMessage[] as JSON) for a session, distinct from
+      // the display `transcript` (AgentEvent[]). Re-seeded into each follow-up run so the Companion is
+      // multi-turn — the agent remembers the prior conversation instead of starting cold every message.
+      db.exec(`ALTER TABLE agent_sessions ADD COLUMN history TEXT NOT NULL DEFAULT '[]';`)
+    }
   }
 ]
 

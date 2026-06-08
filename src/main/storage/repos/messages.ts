@@ -14,7 +14,8 @@ import {
 import {
   type Attachment,
   type EmailAddress,
-  type Message
+  type Message,
+  type UnsubscribeInfo
 } from '@shared/domain/model'
 import type { ContactSuggestion } from '@shared/ipc/contract'
 import { titleCase, wellKnownOf, j, p, type MessageRow } from './shared'
@@ -48,6 +49,8 @@ export interface UpsertMessageInput {
   attachments: Attachment[]
   /** provider-native label/category names (default []) */
   providerLabels?: string[]
+  /** Parsed List-Unsubscribe metadata; omit/undefined when the message advertises no opt-out. */
+  unsubscribe?: UnsubscribeInfo
 }
 
 export class MessagesRepo {
@@ -88,7 +91,8 @@ export class MessagesRepo {
       isRead: input.isRead ? 1 : 0,
       isStarred: input.isStarred ? 1 : 0,
       folder: input.folder,
-      attachments: j(input.attachments)
+      attachments: j(input.attachments),
+      unsubscribe: input.unsubscribe ? j(input.unsubscribe) : null
     }
 
     if (existing) {
@@ -97,7 +101,7 @@ export class MessagesRepo {
           `UPDATE messages SET thread_id=@threadId, internet_message_id=@internetMessageId,
              from_json=@fromJson, to_json=@toJson, cc_json=@ccJson, subject=@subject, snippet=@snippet,
              body_text=@bodyText, body_html=@bodyHtml, date=@date, is_read=@isRead, is_starred=@isStarred,
-             folder=@folder, attachments_json=@attachments
+             folder=@folder, attachments_json=@attachments, unsubscribe_json=@unsubscribe
            WHERE id=@id`
         )
         .run(row)
@@ -106,10 +110,10 @@ export class MessagesRepo {
         .prepare(
           `INSERT INTO messages (id, account_id, thread_id, provider_id, internet_message_id,
              from_json, to_json, cc_json, subject, snippet, body_text, body_html, date,
-             is_read, is_starred, folder, attachments_json, has_embedding)
+             is_read, is_starred, folder, attachments_json, has_embedding, unsubscribe_json)
            VALUES (@id, @accountId, @threadId, @providerId, @internetMessageId,
              @fromJson, @toJson, @ccJson, @subject, @snippet, @bodyText, @bodyHtml, @date,
-             @isRead, @isStarred, @folder, @attachments, 0)`
+             @isRead, @isStarred, @folder, @attachments, 0, @unsubscribe)`
         )
         .run(row)
     }
@@ -158,6 +162,71 @@ export class MessagesRepo {
       .prepare(`SELECT * FROM messages WHERE thread_id = ? ORDER BY date`)
       .all(threadId) as MessageRow[]
     return rows.map((r) => this.hydrate(r))
+  }
+
+  /**
+   * Messages received on/after `sinceMs` that advertise an opt-out (List-Unsubscribe present), newest
+   * first, optionally scoped to `accountIds`. Backs the unsubscriber sub-agent's newsletter scan. Caps
+   * at `limit` rows (default 500) so a wide window can't unbound the result.
+   */
+  listUnsubscribableSince(sinceMs: number, accountIds?: AccountId[], limit = 500): Message[] {
+    const params: unknown[] = [sinceMs]
+    let accountClause = ''
+    if (accountIds && accountIds.length > 0) {
+      accountClause = ` AND account_id IN (${accountIds.map(() => '?').join(',')})`
+      params.push(...accountIds)
+    }
+    params.push(limit)
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM messages
+           WHERE unsubscribe_json IS NOT NULL AND date >= ?${accountClause}
+           ORDER BY date DESC
+           LIMIT ?`
+      )
+      .all(...params) as MessageRow[]
+    return rows.map((r) => this.hydrate(r))
+  }
+
+  /**
+   * Newsletter CANDIDATES received on/after `sinceMs`: messages that either already carry a parsed
+   * List-Unsubscribe header OR whose HTML body merely mentions "unsubscribe", newest first, optionally
+   * scoped to `accountIds`. Unlike `listUnsubscribableSince` (header-only), this also surfaces existing
+   * mail that was synced before the header was captured. The caller resolves the actual opt-out link
+   * from the body and may backfill it via `setUnsubscribe`. Caps at `limit` rows (default 1500).
+   */
+  listNewsletterCandidatesSince(
+    sinceMs: number,
+    accountIds?: AccountId[],
+    limit = 1500
+  ): Message[] {
+    const params: unknown[] = [sinceMs]
+    let accountClause = ''
+    if (accountIds && accountIds.length > 0) {
+      accountClause = ` AND account_id IN (${accountIds.map(() => '?').join(',')})`
+      params.push(...accountIds)
+    }
+    params.push(limit)
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM messages
+           WHERE date >= ? AND (unsubscribe_json IS NOT NULL OR lower(body_html) LIKE '%unsubscribe%')${accountClause}
+           ORDER BY date DESC
+           LIMIT ?`
+      )
+      .all(...params) as MessageRow[]
+    return rows.map((r) => this.hydrate(r))
+  }
+
+  /**
+   * Lazily backfill parsed/derived unsubscribe metadata for a message (e.g. extracted from the HTML
+   * body during a newsletter scan) so the execute path can act on it. This column isn't indexed, so no
+   * FTS/threads recompute is needed.
+   */
+  setUnsubscribe(id: MessageId, info: UnsubscribeInfo): void {
+    this.db
+      .prepare(`UPDATE messages SET unsubscribe_json = @json WHERE id = @id`)
+      .run({ id, json: j(info) })
   }
 
   setFlags(id: MessageId, flags: { isRead?: boolean; isStarred?: boolean }): void {
@@ -399,7 +468,10 @@ export class MessagesRepo {
       folder: r.folder,
       labels: this.labels.listForMessage(asMessageId(r.id)),
       attachments: p<Attachment[]>(r.attachments_json, []),
-      hasEmbedding: !!r.has_embedding
+      hasEmbedding: !!r.has_embedding,
+      ...(r.unsubscribe_json
+        ? { unsubscribe: p<UnsubscribeInfo>(r.unsubscribe_json, { oneClick: false }) }
+        : {})
     }
   }
 }

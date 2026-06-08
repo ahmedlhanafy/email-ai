@@ -1,5 +1,5 @@
 import type { AccountId, MessageId, ProviderMessageId, ProviderThreadId } from '@shared/domain/ids'
-import type { Attachment, EmailAddress, ProviderKind } from '@shared/domain/model'
+import type { Attachment, EmailAddress, ProviderKind, UnsubscribeInfo } from '@shared/domain/model'
 
 /**
  * Opaque, branded delta anchor. Gmail's historyId and Graph's deltaLink both serialize into this.
@@ -45,6 +45,8 @@ export interface NormalizedMessage {
   /** provider-native label names (Gmail labels / Graph categories) */
   labels: string[]
   attachments: Attachment[]
+  /** Parsed List-Unsubscribe metadata (RFC 2369/8058); undefined when the message advertises no opt-out. */
+  unsubscribe?: UnsubscribeInfo
 }
 
 export interface BackfillPage {
@@ -140,6 +142,14 @@ export interface MailProvider {
     providerId: ProviderMessageId,
     attachmentId: string
   ): Promise<{ filename: string; mimeType: string; data: string /* base64 */ }>
+
+  /**
+   * Re-fetch a single message's parsed List-Unsubscribe metadata (RFC 2369/8058) live from the provider.
+   * Used at unsubscribe time to recover the `oneClick` flag (the header isn't stored for older mail), so
+   * a sender that supports RFC 8058 can be opted out with a silent POST instead of opening a web page.
+   * Returns undefined when the message advertises no header-based opt-out.
+   */
+  getUnsubscribe(providerId: ProviderMessageId): Promise<UnsubscribeInfo | undefined>
 
   // ---- write-back ----
   setFlags(providerId: ProviderMessageId, flags: { isRead?: boolean; isStarred?: boolean }): Promise<void>

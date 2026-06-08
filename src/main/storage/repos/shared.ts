@@ -120,6 +120,7 @@ export interface MessageRow {
   folder: string
   attachments_json: string
   has_embedding: number
+  unsubscribe_json: string | null
 }
 export interface LabelRow {
   id: string
@@ -198,6 +199,8 @@ export interface SessionRow {
   created_at: number
   updated_at: number
   transcript: string
+  /** Model-facing conversation history (ToolChatMessage[] as JSON); re-seeded into follow-up runs. */
+  history: string
 }
 export interface SessionGroupRow {
   id: string

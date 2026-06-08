@@ -22,6 +22,7 @@ export function toUpsertInput(accountId: AccountId, m: NormalizedMessage): Upser
     folder: m.folder,
     extraFolders: m.extraFolders,
     providerLabels: m.labels,
-    attachments: m.attachments
+    attachments: m.attachments,
+    ...(m.unsubscribe ? { unsubscribe: m.unsubscribe } : {})
   }
 }

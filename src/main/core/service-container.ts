@@ -22,6 +22,7 @@ import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { BriefService } from '../brief/brief-service'
 import type { DecomposeService } from '../decompose/decompose-service'
 import type { AgentService } from '../agent/agent-service'
+import type { UnsubscribeService } from '../unsubscribe/unsubscribe-service'
 import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 import type { Notifier } from '../heartbeat/notifier'
 import type { SnoozeEngine } from '../heartbeat/snooze-engine'
@@ -69,6 +70,8 @@ export interface AppContainer extends CoreContainer {
   brief: BriefService
   decompose: DecomposeService
   agent: AgentService
+  /** Executes batch unsubscribes (RFC 8058 one-click / mailto / link) behind the 'unsubscribe:execute' IPC. */
+  unsubscribe: UnsubscribeService
   heartbeat: HeartbeatService
   snooze: SnoozeEngine
   /** Dev-only background-process status aggregator (taps the bus, pushes 'dev:status'). Absent in prod. */

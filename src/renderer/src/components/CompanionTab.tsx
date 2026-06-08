@@ -4,6 +4,7 @@ import './companion-redesign.css'
 import { useStore } from '../store'
 import { AiEmptyState } from './AiEmptyState'
 import { Timeline, cleanAgentText } from './CompanionPane'
+import { findStep } from '../agentVm'
 
 /** Quick-start tasks the user can hand the agent in one tap (mirrors CompanionPane). */
 const QUICK_TASKS = [
@@ -26,13 +27,17 @@ export function CompanionTab(): JSX.Element {
   const agentRun = useStore((s) => s.agentRun)
   const aiStatus = useStore((s) => s.aiStatus)
   const runAgent = useStore((s) => s.runAgent)
+  const answerAgentAsk = useStore((s) => s.answerAgentAsk)
   const cancelAgent = useStore((s) => s.cancelAgent)
   const setSettings = useStore((s) => s.setSettings)
 
   const [draft, setDraft] = useState('')
 
   const status = agentRun?.status ?? null
-  const working = status === 'running' || status === 'awaiting'
+  // 'awaiting_input' keeps the run active but re-enables the input so the reply resumes the same run.
+  const awaitingInput = status === 'awaiting_input'
+  const working = status === 'running' || status === 'awaiting' || awaitingInput
+  const inputDisabled = !awaitingInput && working
 
   // Per-role capability (same logic as CompanionPane): the agent role must be available AND able to
   // call tools (Ollama can't, so an Ollama-routed agent role reports unavailable here).
@@ -47,6 +52,13 @@ export function CompanionTab(): JSX.Element {
     const q = draft.trim()
     if (!q) return
     setDraft('')
+    if (awaitingInput) {
+      const ask = findStep(agentRun?.steps ?? [], (st) => st.kind === 'ask' && st.status === 'awaiting')
+      if (ask && ask.kind === 'ask') {
+        answerAgentAsk(ask.askId, q)
+        return
+      }
+    }
     void runAgent(q)
   }
 
@@ -61,10 +73,16 @@ export function CompanionTab(): JSX.Element {
       <input
         type="text"
         className="cr-input"
-        aria-label="Companion task"
-        placeholder={working ? 'Working on it…' : 'Give the Companion a task…'}
+        aria-label={awaitingInput ? 'Your answer' : 'Companion task'}
+        placeholder={
+          awaitingInput
+            ? 'Type your answer…'
+            : working
+              ? 'Working on it…'
+              : 'Give the Companion a task…'
+        }
         autoComplete="off"
-        disabled={noTools || working}
+        disabled={noTools || inputDisabled}
         value={draft}
         onChange={(e) => setDraft(e.target.value)}
         onKeyDown={(e) => {
@@ -74,11 +92,11 @@ export function CompanionTab(): JSX.Element {
       <button
         type="button"
         className="btn-reset cr-send"
-        aria-label={working ? 'Working' : 'Run task'}
+        aria-label={awaitingInput ? 'Send answer' : working ? 'Working' : 'Run task'}
         onClick={submit}
-        disabled={noTools || working}
+        disabled={noTools || inputDisabled}
       >
-        {working ? 'Working' : 'Run'}
+        {awaitingInput ? 'Answer' : working ? 'Working' : 'Run'}
         <span className="cr-send-arrow" aria-hidden="true">
           →
         </span>

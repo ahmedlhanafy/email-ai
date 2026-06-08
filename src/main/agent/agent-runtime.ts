@@ -52,6 +52,8 @@ export interface RunContext {
   agentId?: AgentId
   /** Propose a mutating action and SUSPEND until the renderer reports the outcome; returns tool_result content. */
   proposeAndAwait: (agentId: AgentDefinition['id'], toolName: string, input: Record<string, unknown>) => Promise<string>
+  /** Ask the user a clarifying question and SUSPEND until they answer; returns their reply as tool_result content. */
+  askAndAwait: (agentId: AgentDefinition['id'], question: string, suggestions: string[] | undefined) => Promise<string>
 }
 
 /** Drives one agent definition's tool loop to a terminal final/error/step-limit. */
@@ -69,14 +71,23 @@ export class AgentRuntime {
   /**
    * Run the loop for `goal`, streaming narration/tool_call/observation/proposal/action_result/draft/ui
    * events via ctx.emit, ending with a 'final' (the caller does NOT re-emit it). Returns the summary +
-   * de-duped citations so a delegating parent can fold the child's result into its own tool_result.
+   * de-duped citations so a delegating parent can fold the child's result into its own tool_result, plus
+   * the model-facing `messages` (system message dropped) so a follow-up turn can re-seed this run's
+   * context as its `prior`.
+   *
+   * `prior` is the previous turn's re-seedable history (a multi-turn follow-up); it is spliced BETWEEN
+   * the system message and the new user message so the model continues the conversation with full context.
    */
-  async run(goal: string): Promise<{ summary: string; citations: AgentCitation[] }> {
+  async run(
+    goal: string,
+    prior: ToolChatMessage[] = []
+  ): Promise<{ summary: string; citations: AgentCitation[]; messages: ToolChatMessage[] }> {
     const { ctx } = this
     const maxSteps = this.def.maxSteps ?? MAX_STEPS
 
     const messages: ToolChatMessage[] = [
       { role: 'system', content: this.def.systemPrompt },
+      ...prior,
       {
         role: 'user',
         content: ctx.threadId
@@ -89,7 +100,8 @@ export class AgentRuntime {
     let lastAssistantText = ''
 
     for (let step = 0; step < maxSteps; step++) {
-      if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupeCitations(allCitations) }
+      if (ctx.signal.aborted)
+        return { summary: lastAssistantText, citations: dedupeCitations(allCitations), messages: messages.slice(1) }
 
       let assistantText = ''
       const toolCalls: ToolCall[] = []
@@ -124,12 +136,13 @@ export class AgentRuntime {
         // the reducer and would terminate the WHOLE run. The child's summary already flows back to the
         // parent via this return value (-> runDelegate -> delegation_end + tool_result). Only the root run emits 'final'.
         if (ctx.depth === 0) ctx.emit({ type: 'final', summary: assistantText, citations })
-        return { summary: assistantText, citations }
+        return { summary: assistantText, citations, messages: messages.slice(1) }
       }
 
       const results: ToolResultMsg[] = []
       for (const call of toolCalls) {
-        if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupeCitations(allCitations) }
+        if (ctx.signal.aborted)
+          return { summary: lastAssistantText, citations: dedupeCitations(allCitations), messages: messages.slice(1) }
 
         const tool = ctx.registry.get(call.name)
         if (!tool || !this.def.toolNames.includes(call.name)) {
@@ -173,6 +186,17 @@ export class AgentRuntime {
         } else if (tool.kind === 'mutate') {
           const content = await ctx.proposeAndAwait(this.def.id, tool.name, input)
           results.push({ toolCallId: call.id, content })
+        } else if (tool.kind === 'ask') {
+          // ask_user: emit an 'ask' and SUSPEND the live run until the renderer reports the user's reply
+          // via agent:answer (mirrors propose+confirm). The reply returns as this tool_result, so the
+          // model keeps the entire conversation in context across the question — no new run is started.
+          const question = String(input.question ?? '')
+          const suggestions = Array.isArray(input.suggestions)
+            ? (input.suggestions as unknown[]).map((s) => String(s)).slice(0, 4)
+            : undefined
+          const answer = await ctx.askAndAwait(this.def.id, question, suggestions)
+          ctx.emit({ type: 'observation', callId: call.id, summary: `User answered: ${answer}`, citations: [] })
+          results.push({ toolCallId: call.id, content: answer })
         } else if (tool.kind === 'present') {
           // present: zod has already validated `input` against presentInputSchema (tool.zod); ground
           // every id against the repos (drops fabricated refs / emptied blocks) and emit each survivor.
@@ -210,7 +234,7 @@ export class AgentRuntime {
     // As above, a delegated child never emits 'final' (it would terminate the whole run); the summary
     // is returned to runDelegate instead. Only the root run emits the terminal 'final'.
     if (ctx.depth === 0) ctx.emit({ type: 'final', summary, citations })
-    return { summary, citations }
+    return { summary, citations, messages: messages.slice(1) }
   }
 
   /**
@@ -320,6 +344,10 @@ function humanLabel(call: ToolCall): string {
       return `Drafting a reply to ${String(i.threadId ?? '')}`
     case 'present':
       return 'Presenting results'
+    case 'find_newsletters':
+      return `Scanning for newsletters (last ${String(i.sinceDays ?? '')} days)`
+    case 'ask_user':
+      return 'Asking a question'
     case 'delegate':
       return `Handing off to ${String(i.agentId ?? 'a specialist')}`
     default:

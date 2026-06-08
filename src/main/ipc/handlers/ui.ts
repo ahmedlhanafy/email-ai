@@ -9,9 +9,13 @@ import { writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import type { AppContainer } from '../../core/service-container'
 
-/** http/https only — mailto:/tel:/javascript:/data: and friends are rejected before they reach the OS. */
-function isHttpUrl(url: string): boolean {
-  return /^https?:\/\//i.test(url.trim())
+/**
+ * Allow http(s) links and mailto: (the latter only composes a pre-filled email in the user's mail
+ * client — used by mailto unsubscribe opt-outs). tel:/javascript:/data:/file: and friends are rejected
+ * before they reach the OS.
+ */
+function isOpenableUrl(url: string): boolean {
+  return /^(https?|mailto):/i.test(url.trim())
 }
 
 export function registerUiHandlers(c: AppContainer): void {
@@ -19,7 +23,7 @@ export function registerUiHandlers(c: AppContainer): void {
 
   // Open an external link in the user's default browser. Anything that isn't http(s) is refused.
   c.registry.handle('ui:openExternal', async ({ url }) => {
-    if (!isHttpUrl(url)) return { ok: false }
+    if (!isOpenableUrl(url)) return { ok: false }
     try {
       await shell.openExternal(url.trim())
       return { ok: true }
@@ -56,6 +60,18 @@ export function registerUiHandlers(c: AppContainer): void {
     } catch (err) {
       c.logger.warn('ui:addToCalendar failed', err)
       return { ok: false }
+    }
+  })
+
+  // Execute a batch unsubscribe: only RFC 8058 one-click opt-outs are auto-submitted here; everything
+  // else comes back as a link/mailto the renderer hands to the user. Never throws to the UI.
+  c.registry.handle('unsubscribe:execute', async ({ messageIds }) => {
+    try {
+      const results = await c.unsubscribe.execute(messageIds)
+      return { results }
+    } catch (err) {
+      c.logger.warn('unsubscribe:execute failed', err)
+      return { results: [] }
     }
   })
 }

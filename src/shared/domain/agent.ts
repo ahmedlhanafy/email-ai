@@ -7,7 +7,7 @@ import type { UiBlock } from './ui-dsl'
 export type AgentToolName =
   | 'search_mail' | 'read_thread' | 'list_pending' | 'draft_reply'
   | 'archive_thread' | 'snooze_thread' | 'label_thread' | 'move_thread' | 'trash_thread' | 'send_reply'
-  | 'present' | 'delegate'
+  | 'present' | 'delegate' | 'ask_user' | 'find_newsletters'
 
 /** A real, retrieved message the agent surfaced as evidence. */
 export interface AgentCitation {
@@ -33,12 +33,14 @@ export interface ProposedAction {
 
 /** Streamed agent events, carried over the 'agent:event' channel as { runId, event }. */
 export type AgentEvent =
+  | { type: 'user'; text: string; agentId?: AgentId }
   | { type: 'narration'; delta: string; agentId?: AgentId }
   | { type: 'tool_call'; callId: string; tool: AgentToolName; label: string; agentId?: AgentId }
   | { type: 'observation'; callId: string; summary: string; citations: AgentCitation[]; agentId?: AgentId }
   | { type: 'proposal'; action: ProposedAction; agentId?: AgentId }
   | { type: 'action_result'; actionId: string; ok: boolean; skipped: boolean; summary: string; agentId?: AgentId }
   | { type: 'draft'; threadId: ThreadId; subject: string; body: string; agentId?: AgentId }
+  | { type: 'ask'; askId: string; question: string; suggestions?: string[]; agentId?: AgentId }
   | { type: 'final'; summary: string; citations: AgentCitation[]; agentId?: AgentId }
   | { type: 'error'; message: string; agentId?: AgentId }
   | { type: 'unavailable'; agentId?: AgentId }

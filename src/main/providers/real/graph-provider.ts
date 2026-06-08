@@ -15,7 +15,7 @@ import {
   type AccountId,
   type ProviderMessageId
 } from '@shared/domain/ids'
-import type { Attachment, EmailAddress } from '@shared/domain/model'
+import type { Attachment, EmailAddress, UnsubscribeInfo } from '@shared/domain/model'
 import {
   asCursor,
   type BackfillPage,
@@ -30,6 +30,7 @@ import {
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import { htmlToText } from './html-to-text'
 import { withRetry } from '../retry'
+import { parseUnsubscribe } from '../../extract/parse-unsubscribe'
 
 /**
  * Real Microsoft Graph adapter (Outlook mail). Implemented but INACTIVE until OAuth credentials are
@@ -96,7 +97,10 @@ const MESSAGE_SELECT = [
   'flag',
   'parentFolderId',
   'categories',
-  'hasAttachments'
+  'hasAttachments',
+  // Internet headers carry RFC 2369/8058 List-Unsubscribe (Graph omits them unless explicitly
+  // selected; the delta endpoint may still drop them — see normalize()).
+  'internetMessageHeaders'
 ].join(',')
 
 // ---- precise local shapes for the Graph payloads we read (we never use `any`) ----
@@ -139,6 +143,8 @@ interface GraphMessage {
   parentFolderId?: string
   categories?: string[]
   hasAttachments?: boolean
+  /** raw internet headers (only when $select'd); the delta endpoint may omit these */
+  internetMessageHeaders?: Array<{ name?: string; value?: string }>
   /** present on delta payloads for removed items */
   '@removed'?: { reason?: string }
 }
@@ -687,6 +693,17 @@ export class GraphProvider implements MailProvider {
     }
   }
 
+  async getUnsubscribe(providerId: ProviderMessageId): Promise<UnsubscribeInfo | undefined> {
+    const client = this.getClient()
+    const msg = (await this.run('messages.headers', () =>
+      client.api(`/me/messages/${providerId}`).select('internetMessageHeaders').get()
+    )) as { internetMessageHeaders?: Array<{ name?: string; value?: string }> }
+    const headers = msg.internetMessageHeaders ?? []
+    const header = (name: string): string | undefined =>
+      headers.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value
+    return parseUnsubscribe(header('List-Unsubscribe'), header('List-Unsubscribe-Post'))
+  }
+
   dispose(): void {
     this.stopPolling()
   }
@@ -706,6 +723,12 @@ export class GraphProvider implements MailProvider {
     // HTML bodies carry no plain text, so derive a rough fallback so bodyText is never empty
     // (search/embeddings/snippets depend on it). Prefer bodyPreview when there's nothing else.
     const bodyText = isHtml ? htmlToText(content) || (m.bodyPreview ?? '') : content
+    // RFC 2369/8058 opt-out metadata, parsed from the internet headers. Graph only surfaces these
+    // when internetMessageHeaders is $select'd, and its delta endpoint sometimes omits the array even
+    // then — in that case unsubscribe stays undefined until a full fetch repopulates it.
+    const header = (name: string): string | undefined =>
+      m.internetMessageHeaders?.find((h) => h.name?.toLowerCase() === name.toLowerCase())?.value
+    const unsubscribe = parseUnsubscribe(header('List-Unsubscribe'), header('List-Unsubscribe-Post'))
     return {
       providerId: asProviderMessageId(m.id),
       providerThreadId: asProviderThreadId(m.conversationId ?? m.id),
@@ -722,7 +745,8 @@ export class GraphProvider implements MailProvider {
       isStarred: (m.flag?.flagStatus ?? 'notFlagged') === 'flagged',
       folder: well || m.parentFolderId || 'inbox',
       labels: m.categories ?? [],
-      attachments: await this.attachmentsOf(m)
+      attachments: await this.attachmentsOf(m),
+      ...(unsubscribe ? { unsubscribe } : {})
     }
   }
 

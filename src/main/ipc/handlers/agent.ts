@@ -26,7 +26,7 @@ export function registerAgentHandlers(c: AppContainer): void {
       (runId, signal) =>
         c.agent.run(
           runId,
-          { goal, accountIds, threadId },
+          { goal, accountIds, threadId, ...(sessionId ? { sessionId } : {}) },
           (event) => {
             c.bus.emit('agent:event', { runId, event })
             // When the run is bound to a persisted session, also append the streamed event to that
@@ -58,6 +58,12 @@ export function registerAgentHandlers(c: AppContainer): void {
 
   c.registry.handle('agent:approve', ({ runId, actionId, approved, resultSummary }) => {
     c.agent.resolveApproval(runId, actionId, approved, resultSummary)
+    return { ok: true as const }
+  })
+
+  // Answer a pending clarifying question (ask_user): resumes the SAME suspended run with the reply.
+  c.registry.handle('agent:answer', ({ runId, askId, text }) => {
+    c.agent.resolveAnswer(runId, askId, text)
     return { ok: true as const }
   })
 

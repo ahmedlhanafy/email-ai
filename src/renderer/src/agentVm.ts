@@ -7,6 +7,11 @@ import type { ThreadId } from '@shared/domain/ids'
 /** A single rendered row in the agent's step timeline (a discriminated view of an AgentEvent). */
 export type AgentStepVM =
   | {
+      kind: 'user'
+      id: string
+      text: string
+    }
+  | {
       kind: 'narration'
       id: string
       text: string
@@ -46,6 +51,16 @@ export type AgentStepVM =
       block: UiBlock
     }
   | {
+      kind: 'ask'
+      id: string
+      askId: string
+      question: string
+      suggestions?: string[]
+      status: 'awaiting' | 'answered'
+      /** The user's reply, once given (drives the answered rendering). */
+      answer?: string
+    }
+  | {
       kind: 'delegation'
       id: string
       agentId: AgentId
@@ -59,7 +74,7 @@ export type AgentStepVM =
 export interface AgentRun {
   id: string
   goal: string
-  status: 'running' | 'awaiting' | 'done' | 'error' | 'unavailable'
+  status: 'running' | 'awaiting' | 'awaiting_input' | 'done' | 'error' | 'unavailable'
   /** The agent's running prose, accumulated across narration deltas. */
   narration: string
   steps: AgentStepVM[]
@@ -147,6 +162,11 @@ export function findStep(
  */
 export function foldAgentEvent(run: AgentRun, event: AgentEvent, mkId: () => string): AgentRun {
   switch (event.type) {
+    case 'user': {
+      // A follow-up turn's user message, emitted at the start of continuation runs so it renders
+      // inline above that turn's steps (the first turn's goal renders from run.goal, no 'user' event).
+      return { ...run, steps: appendStep(run.steps, { kind: 'user', id: mkId(), text: event.text }, event.agentId) }
+    }
     case 'narration': {
       // Accumulate prose, and keep a trailing narration step so it renders inline in order. The
       // trailing step lives in whichever list this event routes to (an open delegation, or top).
@@ -254,6 +274,20 @@ export function foldAgentEvent(run: AgentRun, event: AgentEvent, mkId: () => str
         block: event.block
       }
       return { ...run, steps: appendStep(run.steps, step, event.agentId) }
+    }
+    case 'ask': {
+      // The agent paused to ask a clarifying question: render it and flip the run to 'awaiting_input'
+      // so the composer routes the next reply to agent:answer (resuming this run) rather than starting
+      // a fresh one. The reply also flips this step to 'answered' (store.answerAgentAsk).
+      const step: AgentStepVM = {
+        kind: 'ask',
+        id: mkId(),
+        askId: event.askId,
+        question: event.question,
+        ...(event.suggestions ? { suggestions: event.suggestions } : {}),
+        status: 'awaiting'
+      }
+      return { ...run, status: 'awaiting_input', steps: appendStep(run.steps, step, event.agentId) }
     }
     case 'delegation_start': {
       // Open a nested section for the sub-agent. Route under a parent delegation if one is already

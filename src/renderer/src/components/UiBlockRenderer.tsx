@@ -5,6 +5,7 @@ import { useRef, useState } from 'react'
 import { useStore } from '../store'
 import { relTime } from './util'
 import type { AgentId } from '@shared/domain/agent-def'
+import type { MessageId } from '@shared/domain/ids'
 import type { ChecklistItem, SwipeCard, UiAction, UiBlock } from '@shared/domain/ui-dsl'
 
 /**
@@ -96,6 +97,7 @@ function UiEmailCard({ block }: { block: Extract<UiBlock, { type: 'email_card' }
 /** A checklist block: multi-select rows + a bulk action row applied to each selected item. */
 function UiChecklist({ block }: { block: Extract<UiBlock, { type: 'checklist' }> }): JSX.Element {
   const dispatchUiAction = useStore((s) => s.dispatchUiAction)
+  const unsubscribeMessages = useStore((s) => s.unsubscribeMessages)
   // Transient selection — keyed by item id, seeded from defaultSelected. Resets per render/run.
   const [selected, setSelected] = useState<Record<string, boolean>>(() => {
     const init: Record<string, boolean> = {}
@@ -109,17 +111,56 @@ function UiChecklist({ block }: { block: Extract<UiBlock, { type: 'checklist' }>
   const selectedItems = (): ChecklistItem[] => block.items.filter((it) => selected[it.id])
 
   const runBulk = (action: UiAction): void => {
-    for (const it of selectedItems()) {
+    const items = selectedItems()
+    // Unsubscribe runs as ONE batch (single IPC + one summary toast) rather than per-row dispatch.
+    if (action.kind === 'unsubscribe') {
+      const ids = items.map((it) => it.messageId).filter((id): id is MessageId => Boolean(id))
+      if (ids.length) void unsubscribeMessages(ids)
+      return
+    }
+    for (const it of items) {
       if (!it.threadId) continue
       dispatchUiAction({ ...action, threadId: it.threadId, messageId: it.messageId })
     }
   }
 
-  const anySelected = block.items.some((it) => selected[it.id])
+  // Only rows with a threadId are selectable (static rows have a disabled checkbox).
+  const selectable = block.items.filter((it) => it.threadId)
+  const selectedCount = selectable.filter((it) => selected[it.id]).length
+  const allSelected = selectable.length > 0 && selectedCount === selectable.length
+  const anySelected = selectedCount > 0
+
+  const setAll = (value: boolean): void =>
+    setSelected(() => {
+      const next: Record<string, boolean> = {}
+      for (const it of selectable) next[it.id] = value
+      return next
+    })
 
   return (
     <div className="ui-checklist">
-      {block.title ? <div className="ui-checklist-title">{cleanText(block.title)}</div> : null}
+      {block.title || selectable.length > 0 ? (
+        <div className="ui-checklist-head">
+          {block.title ? (
+            <div className="ui-checklist-title">{cleanText(block.title)}</div>
+          ) : (
+            <span />
+          )}
+          {selectable.length > 0 ? (
+            <button
+              type="button"
+              className="btn-reset ui-checklist-selectall"
+              aria-pressed={allSelected}
+              onClick={() => setAll(!allSelected)}
+            >
+              {allSelected ? 'Unselect all' : 'Select all'}
+              <span className="ui-checklist-count">
+                {selectedCount}/{selectable.length}
+              </span>
+            </button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="ui-checklist-rows">
         {block.items.map((it) => (
           <label

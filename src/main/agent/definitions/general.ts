@@ -34,7 +34,9 @@ const SYSTEM_PROMPT =
   'keep it calm — do not spam every link.\n\n' +
   'DELEGATION — when a narrow, self-contained sub-task would be handled better by a specialist, you may ' +
   'hand it off with the delegate tool; the sub-agent returns a concise summary you can build on. Briefly ' +
-  'tell the user when you delegate, in plain prose.'
+  'tell the user when you delegate, in plain prose. In particular, when the user wants to unsubscribe ' +
+  'from newsletters, mailing lists, or marketing email, delegate to the "unsubscriber" specialist with ' +
+  "their request (include any timeframe they gave); it asks how far back to look and surfaces the batch."
 
 /** The general Companion agent: the existing single-agent behavior, expressed as a definition. */
 export const GENERAL: AgentDefinition = {
@@ -56,5 +58,5 @@ export const GENERAL: AgentDefinition = {
     'present',
     'delegate'
   ],
-  canDelegateTo: ['example']
+  canDelegateTo: ['example', 'unsubscriber']
 }

@@ -3,8 +3,8 @@
 import type { MessageId, ThreadId } from './ids'
 
 /**
- * What a UI control does when activated. `unsubscribe` is reserved for a future sub-agent and
- * is a no-op in dispatch for now.
+ * What a UI control does when activated. `unsubscribe` runs a batch opt-out for the referenced
+ * message(s) (RFC 8058 one-click is auto-submitted in main; link/mailto opt-outs are opened to finish).
  *  - `link` opens an external http(s) `url` lifted from the referenced message body (anti-phishing:
  *    the url MUST appear in that message, exactly like a thread/message id must resolve).
  *  - `calendar` opens the .ics calendar invite carried by `messageId` + `args.attachmentId`.

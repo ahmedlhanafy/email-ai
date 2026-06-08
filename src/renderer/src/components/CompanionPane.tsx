@@ -5,6 +5,7 @@ import { relTime } from './util'
 import type { AgentCitation } from '@shared/domain/agent'
 import type { ThreadId } from '@shared/domain/ids'
 import type { AgentStepVM } from '../agentVm'
+import { findStep } from '../agentVm'
 import { UiBlockRenderer } from './UiBlockRenderer'
 
 /**
@@ -296,6 +297,14 @@ function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
 
 function renderStep(step: AgentStepVM): JSX.Element | null {
   switch (step.kind) {
+    case 'user':
+      // A follow-up turn's user message, rendered inline (the first turn's goal renders separately).
+      return (
+        <div className="agent-you agent-you-inline" key={step.id}>
+          <div className="agent-you-eyebrow">You</div>
+          <p className="agent-you-msg">{step.text}</p>
+        </div>
+      )
     case 'narration':
       return step.text.trim() ? (
         <p className="agent-narration" key={step.id}>
@@ -312,9 +321,36 @@ function renderStep(step: AgentStepVM): JSX.Element | null {
       return <UiBlockRenderer block={step.block} agentId={step.agentId} key={step.id} />
     case 'delegation':
       return <DelegationStep step={step} key={step.id} />
+    case 'ask':
+      return <AskStep step={step} key={step.id} />
     default:
       return null
   }
+}
+
+function AskStep({ step }: { step: Extract<AgentStepVM, { kind: 'ask' }> }): JSX.Element {
+  const answerAgentAsk = useStore((s) => s.answerAgentAsk)
+  const awaiting = step.status === 'awaiting'
+  return (
+    <div className={'agent-ask' + (awaiting ? ' awaiting' : '')}>
+      <div className="agent-ask-q">{cleanAgentText(step.question)}</div>
+      {awaiting && step.suggestions && step.suggestions.length ? (
+        <div className="agent-ask-chips">
+          {step.suggestions.map((s, i) => (
+            <button
+              key={i}
+              type="button"
+              className="btn-reset agent-btn"
+              onClick={() => answerAgentAsk(step.askId, s)}
+            >
+              {s}
+            </button>
+          ))}
+        </div>
+      ) : null}
+      {!awaiting && step.answer ? <div className="agent-ask-answer">{step.answer}</div> : null}
+    </div>
+  )
 }
 
 function ProposalStep({
@@ -422,13 +458,19 @@ export function CompanionPane(): JSX.Element {
   const agentRun = useStore((s) => s.agentRun)
   const aiStatus = useStore((s) => s.aiStatus)
   const runAgent = useStore((s) => s.runAgent)
+  const answerAgentAsk = useStore((s) => s.answerAgentAsk)
   const resetAgent = useStore((s) => s.resetAgent)
   const cancelAgent = useStore((s) => s.cancelAgent)
 
   const [draft, setDraft] = useState('')
 
   const status = agentRun?.status ?? null
-  const working = status === 'running' || status === 'awaiting'
+  // 'awaiting_input' is an active run paused on a clarifying question: keep the run "working" (Stop
+  // button, busy state) but, unlike other working states, the input stays ENABLED so the user can
+  // type a free-form answer that resumes the same run.
+  const awaitingInput = status === 'awaiting_input'
+  const working = status === 'running' || status === 'awaiting' || awaitingInput
+  const inputDisabled = !awaitingInput && working
   // Per-role capability: the agent role must be available AND able to call tools (Ollama can't).
   const agentRole = aiStatus?.roles?.agent
   const supportsTools = agentRole ? agentRole.available && agentRole.supportsTools : false
@@ -440,14 +482,25 @@ export function CompanionPane(): JSX.Element {
       ? 'working…'
       : status === 'awaiting'
         ? 'needs you'
-        : status === 'error'
-          ? 'hit a snag'
-          : 'ready'
+        : awaitingInput
+          ? 'needs your answer'
+          : status === 'error'
+            ? 'hit a snag'
+            : 'ready'
 
   const submit = (): void => {
     const q = draft.trim()
     if (!q) return
     setDraft('')
+    // While paused on a question, the reply resumes the SAME run via agent:answer instead of starting
+    // a new one (so the agent keeps the conversation in context).
+    if (awaitingInput) {
+      const ask = findStep(agentRun?.steps ?? [], (st) => st.kind === 'ask' && st.status === 'awaiting')
+      if (ask && ask.kind === 'ask') {
+        answerAgentAsk(ask.askId, q)
+        return
+      }
+    }
     void runAgent(q)
   }
 
@@ -578,10 +631,16 @@ export function CompanionPane(): JSX.Element {
         <div className="input-wrap">
           <input
             type="text"
-            aria-label="Companion task"
-            placeholder={working ? 'Working on it…' : 'Give the Companion a task…'}
+            aria-label={awaitingInput ? 'Your answer' : 'Companion task'}
+            placeholder={
+              awaitingInput
+                ? 'Type your answer…'
+                : working
+                  ? 'Working on it…'
+                  : 'Give the Companion a task…'
+            }
             autoComplete="off"
-            disabled={noTools || working}
+            disabled={noTools || inputDisabled}
             value={draft}
             onChange={(e) => setDraft(e.target.value)}
             onKeyDown={(e) => {
@@ -591,11 +650,11 @@ export function CompanionPane(): JSX.Element {
           <button
             type="button"
             className="btn-reset send"
-            aria-label={working ? 'Working' : 'Run task'}
+            aria-label={awaitingInput ? 'Send answer' : working ? 'Working' : 'Run task'}
             onClick={submit}
-            disabled={noTools || working}
+            disabled={noTools || inputDisabled}
           >
-            {working ? 'Working…' : 'Run ↵'}
+            {awaitingInput ? 'Answer ↵' : working ? 'Working…' : 'Run ↵'}
           </button>
         </div>
         <div className="typing-hint">

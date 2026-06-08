@@ -101,6 +101,23 @@ export class SessionsRepo {
       .run(j(transcript), Date.now(), id)
   }
 
+  /**
+   * The session's model-facing conversation history (ToolChatMessage[] as JSON, system message excluded).
+   * Returned untyped (the agent layer owns the ToolChatMessage shape); [] for an unknown/empty session.
+   */
+  getHistory(id: string): unknown[] {
+    const r = this.db.prepare(`SELECT history FROM agent_sessions WHERE id = ?`).get(id) as
+      | { history: string }
+      | undefined
+    if (!r) return []
+    return p<unknown[]>(r.history, [])
+  }
+
+  /** Replace the session's model-facing history (written after each run; trimming is the caller's job). */
+  setHistory(id: string, messages: unknown[]): void {
+    this.db.prepare(`UPDATE agent_sessions SET history = ? WHERE id = ?`).run(j(messages), id)
+  }
+
   /** Record the goal + title a run started this session with (the run loop stamps this on kickoff). */
   setGoalAndTitle(id: string, goal: string, title: string): void {
     this.db

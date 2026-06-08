@@ -12,8 +12,8 @@ import type { SmartReplyService } from '../../replies/smart-reply-service'
 import type { BriefService } from '../../brief/brief-service'
 import type { AIService } from '../../ai/types'
 
-/** How the runtime dispatches a tool: in-process read, propose-and-suspend mutate, DSL present, or sub-agent delegate. */
-export type ToolKind = 'read' | 'mutate' | 'present' | 'delegate'
+/** How the runtime dispatches a tool: in-process read, propose-and-suspend mutate, DSL present, sub-agent delegate, or ask-the-user-and-suspend. */
+export type ToolKind = 'read' | 'mutate' | 'present' | 'delegate' | 'ask'
 
 /** What a read tool returns: an observation fed back to the model, citations, and optional DSL blocks. */
 export interface ReadToolOutcome {

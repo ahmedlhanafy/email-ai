@@ -8,7 +8,7 @@ import {
   type AccountId,
   type ProviderMessageId
 } from '@shared/domain/ids'
-import type { Attachment, EmailAddress } from '@shared/domain/model'
+import type { Attachment, EmailAddress, UnsubscribeInfo } from '@shared/domain/model'
 import {
   asCursor,
   type BackfillPage,
@@ -23,6 +23,7 @@ import {
 import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import type { Logger } from '../../core/logger'
 import { htmlToText } from './html-to-text'
+import { parseUnsubscribe } from '../../extract/parse-unsubscribe'
 import { buildMimeMessage, generateMessageId } from './mime-builder'
 import { httpStatusOf, withRetry } from '../retry'
 import { ImapIdleListener } from './imap-idle'
@@ -663,6 +664,24 @@ export class GmailProvider implements MailProvider {
     }
   }
 
+  async getUnsubscribe(providerId: ProviderMessageId): Promise<UnsubscribeInfo | undefined> {
+    const gmail = await this.client()
+    // Lightweight: fetch ONLY the two unsubscribe headers (format:'metadata'), not the full payload.
+    const res = await this.run('messages.get', () =>
+      gmail.users.messages.get({
+        userId: USER_ID,
+        id: providerId as string,
+        format: 'metadata',
+        metadataHeaders: ['List-Unsubscribe', 'List-Unsubscribe-Post']
+      })
+    )
+    const headers = res.data.payload?.headers ?? []
+    return parseUnsubscribe(
+      this.header(headers, 'List-Unsubscribe'),
+      this.header(headers, 'List-Unsubscribe-Post')
+    )
+  }
+
   dispose(): void {
     if (this.pollTimer) clearInterval(this.pollTimer)
     this.pollTimer = null
@@ -736,6 +755,10 @@ export class GmailProvider implements MailProvider {
     const { bodyText, bodyHtml } = this.extractBodies(msg.payload)
     const attachments = this.extractAttachments(msg.payload)
 
+    const listUnsub = this.header(headers, 'List-Unsubscribe')
+    const listUnsubPost = this.header(headers, 'List-Unsubscribe-Post')
+    const unsubscribe = parseUnsubscribe(listUnsub, listUnsubPost)
+
     const date = this.resolveDate(msg, headers)
 
     return {
@@ -755,7 +778,8 @@ export class GmailProvider implements MailProvider {
       folder: this.resolveFolder(labelIds),
       extraFolders: this.extraFolders(labelIds),
       labels: this.userLabels(labelIds),
-      attachments
+      attachments,
+      ...(unsubscribe ? { unsubscribe } : {})
     }
   }
 

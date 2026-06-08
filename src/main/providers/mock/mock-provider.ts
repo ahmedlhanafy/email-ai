@@ -1,5 +1,5 @@
 import type { AccountId, ProviderMessageId } from '@shared/domain/ids'
-import type { ProviderFamily, ProviderKind } from '@shared/domain/model'
+import type { ProviderFamily, ProviderKind, UnsubscribeInfo } from '@shared/domain/model'
 import {
   asCursor,
   type BackfillPage,
@@ -254,6 +254,11 @@ export class MockProvider implements MailProvider {
       mimeType: att?.mimeType ?? 'text/plain',
       data: Buffer.from(`mock attachment ${attachmentId}`, 'utf8').toString('base64')
     })
+  }
+
+  getUnsubscribe(_providerId: ProviderMessageId): Promise<UnsubscribeInfo | undefined> {
+    // Mocks carry no internet headers; the body-scan fallback covers any opt-out in mock fixtures.
+    return Promise.resolve(undefined)
   }
 
   private findAttachment(providerId: ProviderMessageId, attachmentId: string) {

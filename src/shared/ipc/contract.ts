@@ -13,7 +13,8 @@ import type {
   DraftMode,
   EmailAddress,
   ProviderFamily,
-  WellKnownFolder
+  WellKnownFolder,
+  UnsubscribeResult
 } from '../domain/model'
 import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities, OllamaModelInfo } from '../domain/ai'
@@ -180,6 +181,12 @@ export interface IpcRequestMap {
   'agent:approve': { req: { runId: string; actionId: string; approved: boolean; resultSummary?: string }; res: { ok: true } }
   /** Abort an in-flight agent run (aborts the backend request + rejects any pending approval). */
   'agent:cancel': { req: { runId: string }; res: { ok: true } }
+  /** Answer a pending clarifying question (ask_user). Resumes the SAME suspended run with the user's
+   *  reply as the tool result — does NOT start a new run, so the agent keeps full conversation context. */
+  'agent:answer': { req: { runId: string; askId: string; text: string }; res: { ok: true } }
+  /** Execute a batch unsubscribe in main (RFC 8058 one-click POST / mailto / link). Per-message results
+   *  come back so the renderer can summarize and open any link/mailto opt-outs the user must finish. */
+  'unsubscribe:execute': { req: { messageIds: MessageId[] }; res: { results: UnsubscribeResult[] } }
 
   // ---- companion sessions (persisted agent conversations + manual groups) ----
   /** Sidebar payload: every session (transcript-less summaries, newest-activity first) + the groups. */

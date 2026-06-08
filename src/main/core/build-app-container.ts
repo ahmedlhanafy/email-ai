@@ -30,8 +30,12 @@ import { READ_TOOLS } from '../agent/tools/read-tools'
 import { MUTATE_TOOLS } from '../agent/tools/mutate-tools'
 import { PRESENT_TOOL } from '../agent/tools/present-tool'
 import { DELEGATE_TOOL, setDelegationRegistry } from '../agent/tools/delegate-tool'
+import { ASK_USER_TOOL } from '../agent/tools/ask-tool'
+import { UNSUBSCRIBE_TOOLS } from '../agent/tools/unsubscribe-tools'
 import { GENERAL } from '../agent/definitions/general'
 import { EXAMPLE } from '../agent/definitions/example'
+import { UNSUBSCRIBER } from '../agent/definitions/unsubscriber'
+import { UnsubscribeService } from '../unsubscribe/unsubscribe-service'
 import { HeartbeatService } from '../heartbeat/heartbeat-service'
 import { Notifier } from '../heartbeat/notifier'
 import { SnoozeEngine } from '../heartbeat/snooze-engine'
@@ -121,10 +125,12 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
   // Agent framework: a tool registry (read + mutate tools) and an agent registry (the general
   // definition), wired into the thin AgentService facade that drives runs via AgentRuntime.
   const toolRegistry = new ToolRegistry()
-  for (const t of [...READ_TOOLS, ...MUTATE_TOOLS, PRESENT_TOOL, DELEGATE_TOOL]) toolRegistry.register(t)
+  for (const t of [...READ_TOOLS, ...MUTATE_TOOLS, ...UNSUBSCRIBE_TOOLS, PRESENT_TOOL, DELEGATE_TOOL, ASK_USER_TOOL])
+    toolRegistry.register(t)
   const agentRegistry = new AgentRegistry()
   agentRegistry.register(GENERAL)
   agentRegistry.register(EXAMPLE)
+  agentRegistry.register(UNSUBSCRIBER)
   // The runtime's delegate dispatch resolves sub-agent definitions through this registry; inject it once
   // at boot (the AgentService-built RunContext carries only the tool registry).
   setDelegationRegistry(agentRegistry)
@@ -134,6 +140,11 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
     { repos, ai, search, smartReply, brief },
     core.logger.child('agent')
   )
+  const unsubscribe = new UnsubscribeService({
+    repos,
+    providers,
+    logger: core.logger.child('unsubscribe')
+  })
   const heartbeat = new HeartbeatService(
     repos,
     ai,
@@ -177,6 +188,7 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
     brief,
     decompose,
     agent,
+    unsubscribe,
     heartbeat,
     snooze,
     devStatus,

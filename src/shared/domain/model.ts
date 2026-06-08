@@ -109,6 +109,39 @@ export interface Attachment {
   size: number
 }
 
+/**
+ * Unsubscribe metadata parsed from the RFC 2369 `List-Unsubscribe` header (and RFC 8058
+ * `List-Unsubscribe-Post`). Present only for bulk/marketing mail that advertises a way to opt out;
+ * absent (undefined) otherwise. Drives the unsubscriber sub-agent.
+ */
+export interface UnsubscribeInfo {
+  /** https unsubscribe endpoint from List-Unsubscribe, if any. */
+  httpUrl?: string
+  /** mailto: unsubscribe address (without the `mailto:` scheme), if any. */
+  mailto?: string
+  /** Subject to use for a mailto unsubscribe (from the mailto query), if specified. */
+  mailtoSubject?: string
+  /** Body to use for a mailto unsubscribe (from the mailto query), if specified. */
+  mailtoBody?: string
+  /** true when List-Unsubscribe-Post advertises RFC 8058 one-click (`List-Unsubscribe=One-Click`). */
+  oneClick: boolean
+}
+
+/** Per-message outcome of an unsubscribe attempt, returned by the `unsubscribe:execute` IPC. */
+export interface UnsubscribeResult {
+  messageId: MessageId
+  /** sender label (name or email) for display */
+  sender: string
+  /** how the unsubscribe was attempted */
+  method: 'one-click' | 'mailto' | 'link' | 'none'
+  /** true when the opt-out was submitted (one-click POST 2xx / mailto sent); false on failure. */
+  ok: boolean
+  /** For 'link' (no automated path), the URL the user should open to finish opting out. */
+  url?: string
+  /** Short human explanation, e.g. "Submitted one-click opt-out" or "No unsubscribe link found". */
+  detail: string
+}
+
 export interface Message {
   id: MessageId
   accountId: AccountId
@@ -131,6 +164,8 @@ export interface Message {
   labels: MessageLabel[]
   attachments: Attachment[]
   hasEmbedding: boolean
+  /** Parsed List-Unsubscribe metadata; undefined when the message advertises no opt-out. */
+  unsubscribe?: UnsubscribeInfo
 }
 
 export interface Thread {
