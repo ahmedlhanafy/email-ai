@@ -1,0 +1,554 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Lumen — Architecture Audit</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Newsreader:ital,opsz,wght@0,6..72,400..600;1,6..72,400..500&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root {
+  --serif: 'Newsreader', Georgia, serif;
+  --sans: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --mono: ui-monospace, 'SF Mono', Menlo, monospace;
+  --ink: #111111; --ink-2: #1a1a1a;
+  --gray-1: #666666; --gray-2: #999999; --gray-3: #c4c4c4;
+  --line: #e8e8e8; --line-soft: #eeeeee;
+  --paper: #ffffff; --sunken: #fafafa; --highlight: #f4f4f2; --backdrop: #e9e9e7;
+  --ok: #1a7f37; --danger: #b3261e; --focus: #2563eb;
+  --sheet-shadow: 0 0 60px rgba(0,0,0,.06);
+}
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) {
+    --ink: #f2f2f0; --ink-2: #e6e6e4;
+    --gray-1: #a2a2a0; --gray-2: #8a8a88; --gray-3: #56565a;
+    --line: #2b2b2e; --line-soft: #242427;
+    --paper: #161618; --sunken: #1d1d1f; --highlight: #232326; --backdrop: #0e0e10;
+    --ok: #4ade80; --danger: #f87171; --focus: #4b82f0;
+    --sheet-shadow: 0 0 0 1px #232326;
+  }
+}
+[data-theme="dark"] {
+  --ink: #f2f2f0; --ink-2: #e6e6e4;
+  --gray-1: #a2a2a0; --gray-2: #8a8a88; --gray-3: #56565a;
+  --line: #2b2b2e; --line-soft: #242427;
+  --paper: #161618; --sunken: #1d1d1f; --highlight: #232326; --backdrop: #0e0e10;
+  --ok: #4ade80; --danger: #f87171; --focus: #4b82f0;
+  --sheet-shadow: 0 0 0 1px #232326;
+}
+
+* { box-sizing: border-box; }
+html { -webkit-font-smoothing: antialiased; text-rendering: optimizeLegibility; }
+body {
+  margin: 0; background: var(--backdrop); color: var(--ink-2);
+  font-family: var(--serif); font-size: 16px; line-height: 1.6;
+}
+.sheet {
+  max-width: 768px; margin: 0 auto; background: var(--paper);
+  box-shadow: var(--sheet-shadow);
+  padding: 72px 76px 96px;
+}
+@media (max-width: 680px) { .sheet { padding: 44px 24px 64px; } }
+
+::selection { background: var(--highlight); }
+a { color: inherit; }
+a:focus-visible, [tabindex]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+
+/* eyebrow / label pattern */
+.eyebrow {
+  font-family: var(--sans); font-size: 10.5px; font-weight: 500;
+  letter-spacing: .18em; text-transform: uppercase; color: var(--gray-2);
+}
+.eyebrow.standalone { display: block; margin: -10px 0 26px; }
+
+/* masthead */
+header.mast { margin-bottom: 56px; }
+.mast .kicker { display: block; margin-bottom: 22px; }
+h1 {
+  font-family: var(--serif); font-weight: 500; font-size: 46px; line-height: 1.05;
+  letter-spacing: -.02em; color: var(--ink); margin: 0 0 18px;
+}
+.provenance {
+  font-family: var(--sans); font-size: 12.5px; line-height: 1.65; color: var(--gray-1);
+  max-width: 50ch; margin: 0;
+}
+.provenance em { font-style: normal; color: var(--ink); font-weight: 500; }
+
+/* sections */
+section { margin: 0 0 52px; }
+h2 {
+  font-family: var(--serif); font-weight: 500; font-size: 13px; letter-spacing: .02em;
+  color: var(--ink); margin: 0 0 22px; display: flex; align-items: center; gap: 16px;
+  text-transform: uppercase; letter-spacing: .16em; font-family: var(--sans);
+}
+h2 > span { flex: none; }
+h2::after { content: ""; flex: 1; height: 1px; background: var(--line); }
+
+p.lede, p.summary {
+  font-family: var(--serif); font-size: 16.5px; line-height: 1.62; color: var(--ink-2);
+  max-width: 64ch; margin: 0 0 16px;
+}
+p.summary { font-size: 17px; }
+
+/* health */
+.health {
+  display: flex; gap: 40px; align-items: baseline; flex-wrap: wrap;
+  border-top: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 30px 0 34px; margin-bottom: 52px;
+}
+.health-grade { flex: none; }
+.health-grade .eyebrow { display: block; margin-bottom: 6px; }
+.grade {
+  font-family: var(--serif); font-weight: 500; font-size: 84px; line-height: .9;
+  letter-spacing: -.03em; color: var(--ink);
+}
+.health-note {
+  flex: 1; min-width: 280px; font-family: var(--serif); font-size: 17px;
+  line-height: 1.55; color: var(--ink-2); margin: 0;
+}
+
+/* status columns */
+.status-cols { display: grid; grid-template-columns: 1fr 1fr; gap: 36px; margin-top: 8px; }
+@media (max-width: 640px) { .status-cols { grid-template-columns: 1fr; } }
+.status-col .eyebrow { display: block; margin-bottom: 14px; padding-bottom: 8px; border-bottom: 1px solid var(--line); }
+.status-col ul { list-style: none; margin: 0; padding: 0; }
+.status-col li {
+  font-family: var(--sans); font-size: 13px; line-height: 1.5; color: var(--gray-1);
+  padding: 0 0 11px 18px; position: relative;
+}
+.status-col li::before {
+  content: ""; position: absolute; left: 0; top: 7px;
+  width: 5px; height: 5px; border-radius: 50%; background: var(--gray-3);
+}
+.status-col.shipped li::before { background: var(--ok); }
+.status-col li strong, .status-col li code { color: var(--ink); }
+
+/* themes */
+h3.theme {
+  font-family: var(--serif); font-weight: 500; font-size: 21px; line-height: 1.25;
+  letter-spacing: -.01em; color: var(--ink); margin: 34px 0 12px;
+}
+ul.findings { list-style: none; margin: 6px 0 0; padding: 0; }
+ul.findings li {
+  font-family: var(--sans); font-size: 13px; line-height: 1.55; color: var(--gray-1);
+  padding: 0 0 9px 18px; position: relative;
+}
+ul.findings li::before {
+  content: ""; position: absolute; left: 0; top: 8px;
+  width: 4px; height: 4px; border-radius: 50%; background: var(--gray-3);
+}
+
+/* code */
+code {
+  font-family: var(--mono); font-size: .855em; color: var(--ink);
+  letter-spacing: -.01em; word-break: break-word;
+}
+li code, .health-note code, p code { color: var(--ink); }
+
+/* plan */
+ol.plan { list-style: none; margin: 0; padding: 0; counter-reset: none; }
+.plan-item { padding: 26px 0; border-top: 1px solid var(--line-soft); }
+.plan-item:first-child { border-top: none; }
+.plan-head { display: flex; gap: 16px; align-items: baseline; }
+.rank {
+  font-family: var(--sans); font-variant-numeric: tabular-nums; font-weight: 600;
+  font-size: 13px; color: var(--gray-2); flex: none; width: 1.4em; text-align: right;
+}
+.plan-head h3 {
+  font-family: var(--serif); font-weight: 500; font-size: 19px; line-height: 1.3;
+  letter-spacing: -.01em; color: var(--ink); margin: 0;
+}
+.tags { display: flex; align-items: center; gap: 16px; margin: 12px 0 14px 2.0em; }
+.sev {
+  font-family: var(--sans); font-size: 10.5px; font-weight: 600; letter-spacing: .14em;
+  text-transform: uppercase; color: var(--gray-1); display: inline-flex; align-items: center; gap: 7px;
+}
+.sev::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--gray-3); }
+.sev-high { color: var(--ink); }
+.sev-high::before { background: var(--ink); }
+.sev-medium { color: var(--gray-1); }
+.sev-medium::before { background: var(--gray-1); }
+.sev-low::before { background: var(--gray-3); }
+.effort { color: var(--gray-2); }
+.action {
+  font-family: var(--serif); font-size: 15.5px; line-height: 1.6; color: var(--ink-2);
+  margin: 0 0 14px 2.0em; max-width: 62ch;
+}
+.files { margin: 0 0 12px 2.0em; }
+.files .eyebrow { display: block; margin-bottom: 8px; }
+.chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.chip {
+  font-family: var(--mono); font-size: 11px; color: var(--gray-1);
+  border: 1px solid var(--line); border-radius: 100px; padding: 3px 10px; white-space: nowrap;
+}
+.risk {
+  font-family: var(--serif); font-size: 14.5px; line-height: 1.55; color: var(--gray-1);
+  margin: 0 0 0 2.0em; max-width: 62ch;
+  border-left: 2px solid var(--line); padding-left: 16px;
+}
+.risk .eyebrow { margin-right: 4px; }
+
+/* quick wins */
+ul.quickwins { list-style: none; margin: 0; padding: 0; }
+ul.quickwins li {
+  font-family: var(--sans); font-size: 13px; line-height: 1.55; color: var(--gray-1);
+  padding: 0 0 12px 20px; position: relative;
+}
+ul.quickwins li::before {
+  content: "+"; position: absolute; left: 0; top: 0; font-family: var(--sans);
+  color: var(--ink); font-weight: 500;
+}
+ul.quickwins li code { color: var(--ink); }
+
+/* rejected */
+ul.rejected { list-style: none; margin: 0; padding: 0; }
+ul.rejected li { padding: 22px 0; border-top: 1px solid var(--line-soft); }
+ul.rejected li:first-child { border-top: none; }
+.claim {
+  font-family: var(--serif); font-weight: 500; font-style: italic; font-size: 17px;
+  line-height: 1.4; color: var(--ink); margin: 0 0 10px;
+}
+.why {
+  font-family: var(--sans); font-size: 12.5px; line-height: 1.65; color: var(--gray-1);
+  margin: 0; max-width: 70ch;
+}
+.why code { color: var(--ink-2); }
+
+footer {
+  margin-top: 64px; padding-top: 22px; border-top: 1px solid var(--line);
+  font-family: var(--sans); font-size: 11px; letter-spacing: .04em; color: var(--gray-2);
+}
+</style>
+</head>
+<body>
+<main class="sheet">
+  <header class="mast">
+    <span class="eyebrow kicker">Lumen · Architecture Review</span>
+    <h1>Architecture Audit</h1>
+    <p class="provenance">Principal-architect review. Generated by a multi-agent audit workflow (18 subsystem mappers → 6 dimension analyzers → per-finding adversarial verification → synthesis). 87 agents, 59 findings confirmed, 2 rejected as false positives.</p>
+  </header>
+  <section class="health">
+    <div class="health-grade">
+      <span class="eyebrow">Overall health</span>
+      <span class="grade">B−</span>
+    </div>
+    <p class="health-note">Strong layering discipline, zero IPC drift, and a respected AI abstraction, dragged down by four large god-objects and pervasive small-scale duplication; no correctness/security defects but meaningful maintainability debt.</p>
+  </section>
+  <section>
+    <h2><span>Remediation status</span></h2>
+    <p class="lede">All work below is typecheck-green; the god-object splits additionally pass a full <code>npm run build</code>.</p>
+    <div class="status-cols">
+      <div class="status-col shipped">
+        <span class="eyebrow">Shipped</span>
+        <ul>
+        <li><strong>Dead code</strong> — removed <code>providerForModel</code>, <code>ToolRegistry.schemasFor/resolve</code>, <code>CloudProvider</code> <code>kind</code>/<code>supportsTools</code> getters, <code>MockProvider._setRead</code>, the dead <code>dedupe</code> copy (now <code>dedupeCitations</code>), dead store <code>View</code>/<code>view</code>/<code>setView</code>, the unreachable <code>sync:trigger</code> channel + handler file, the unproduced <code>'chat'</code> method enum, and stray work-report HTML. (Skipped a bad audit call: <code>requestSignal</code> is cross-module — kept.)</li>
+        <li><strong>Dedup → single source of truth</strong> — prompt-injection sanitizer (<code>ai/prompt-safety.ts</code>), self-address set (<code>domain/model.ts</code>), telemetry report assembly (<code>ai/telemetry.ts</code>), thread-context trimmer (<code>ai/thread-context.ts</code>), gmail HTTP-status (<code>providers/retry.ts</code>), quiet-hours/notification gate (<code>core/config.ts</code>).</li>
+        <li><strong>Streaming primitive</strong> — <code>ipc/streaming-run.ts</code> <code>createStreamingRuns()</code> collapses the 5-channel runId/AbortController/try-finally scaffold across the ai + agent IPC handlers.</li>
+        <li><strong>God-objects</strong> — <code>repositories.ts</code> 2101→63 (per-domain <code>repos/*</code> behind the facade); <code>Overlays.tsx</code> 1368→13 (per-feature <code>settings/*</code> + <code>ShortcutsOverlay</code> + <code>NudgesPage</code>); <code>index.ts</code> 583→402 (DI assembly → <code>core/build-app-container.ts</code>); <code>store.ts</code> 2977→2738 (agent-event reducer → <code>agentVm.ts</code>).</li>
+        </ul>
+      </div>
+      <div class="status-col deferred">
+        <span class="eyebrow">Deferred (needs runtime verification, not just typecheck)</span>
+        <ul>
+        <li>Full Zustand <strong>slice migration</strong> of <code>store.ts</code> (restructures the <code>create()</code> call).</li>
+        <li><code>index.ts</code> <strong>WindowManager</strong> extraction (entangled with module-level window state + boot event routing).</li>
+        <li>Cross-subsystem moves: <code>SearchRepo</code> FTS/vec SQL → <code>main/search</code>; renderer time/prefill helpers → layer-neutral lib (rank 13); EventBus core→ipc back-edge (rank 8); agent delegation global → RunContext (rank 9). See the prioritized list below.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+  <section>
+    <h2><span>Executive summary</span></h2>
+    <p class="summary">Lumen is a well-layered Electron email client with genuinely healthy fundamentals: the IPC contract has zero drift (all 81 request channels handled exactly once, generic-by-construction), the AIService provider abstraction is never bypassed, config/secrets flow through one injected path, and logging/DI are uniform. The architectural debt is concentrated and predictable: four oversized god-objects (renderer store.ts at 2988 lines, storage repositories.ts at 2101, Overlays.tsx at 1368, main/index.ts at 583) carry most of the structural risk, and a long tail of small duplications (telemetry assembly, instruction sanitizers, self-address sets, quiet-hours, streaming scaffolds, relative-time formatters) plus a handful of verified dead exports. Most in-flight work (dev LLM telemetry, contextual-actions UI-DSL) is complete and correctly grounded end-to-end; the remaining smells are maintainability/cohesion issues rather than correctness or security defects. No high-severity correctness or security findings surfaced. The codebase is shippable today; the priority is decomposing the god-objects and consolidating duplicated helpers before they accrete further.</p>
+  </section>
+  <section>
+    <h2><span>Themes</span></h2>
+    <h3 class="theme">God-objects: four oversized modules concentrate the structural risk</h3>
+    <p class="lede">The bulk of the architectural debt lives in four files that each tangle many unrelated responsibilities: the renderer Zustand store (2988 lines, ~12 domains + 5 duplicated streaming lifecycles + the agentVm reducer that belongs beside its types), storage repositories.ts (2101 lines, 13 repo classes plus search-engine FTS/vec SQL that belongs in main/search), Overlays.tsx (1368 lines mixing 6 settings sections + a keyboard overlay + a nudges page), and main/index.ts (583 lines mixing DI assembly, window lifecycle, and inline boot orchestration). These are the highest-leverage refactor targets.</p>
+    <ul class="findings">
+      <li>store.ts: 2988-line Zustand god store tangling ~12 unrelated domains in one AppState</li>
+      <li>repositories.ts: 2101-line module holding 13 repository classes plus search-engine SQL that belongs in main/search</li>
+      <li>Overlays.tsx: 1368-line file bundling 6 settings sections + keyboard-shortcuts overlay + a nudges page (3 unrelated features)</li>
+      <li>index.ts: 583-line composition root mixing DI assembly, window lifecycle, and inline boot orchestration</li>
+    </ul>
+    <h3 class="theme">Duplicated helpers begging for a shared home</h3>
+    <p class="lede">The same small routines are re-implemented across modules instead of being centralized: TelemetryReport assembly (cloud vs ollama backends), the security-relevant sanitizeInstruction + INSTRUCTION_CAP, buildContext thread-trimming, the self-address set, inQuietHours + notification gate (3 heartbeat files), the streaming runId/AbortController scaffold (5 IPC channels), backoff math + config-by-id lookup, HTTP-status extraction (3 provider copies), dev throttle/coalesce machinery, relative-time formatters, and AI label taxonomy constants. Several carry drift risk (the prompt-injection sanitizer especially); most are trivial-to-small extractions.</p>
+    <ul class="findings">
+      <li>TelemetryReport assembly duplicated across Ollama and Cloud backends</li>
+      <li>emitTelemetry report-assembly duplicated near-verbatim across both chat backends</li>
+      <li>Security-relevant sanitizeInstruction() + INSTRUCTION_CAP copy-pasted across two reply services</li>
+      <li>buildContext() reply/thread trimmer duplicated verbatim in smart-reply and decompose</li>
+      <li>Self-address set (account email + aliases, lowercased) reimplemented per service</li>
+      <li>inQuietHours() + notification gate duplicated verbatim across 3 heartbeat files</li>
+      <li>runId + AbortController + runs-Map + emit-chunk/done streaming scaffold copy-pasted across 5 IPC channels</li>
+      <li>accountConfigs().find(by id) lookup and exponential-backoff math duplicated across sync engines</li>
+      <li>HTTP status extraction implemented three times across providers (one exported helper left unused)</li>
+      <li>Throttle/coalesce emit machinery duplicated verbatim across the two dev services</li>
+      <li>Relative-time formatting fragmented into 5 overlapping implementations in the renderer</li>
+      <li>ago() relative-time helper copy-pasted verbatim into new DevLlmPanel</li>
+      <li>AI label taxonomy (Action needed / FYI buckets) hardcoded separately in brief and catchup</li>
+      <li>'Re:' subject derivation + reply-prefill inlined 3x in the renderer store instead of reusing the existing helper</li>
+      <li>BrowserWindow construction and focus-and-restore boilerplate duplicated in main/index</li>
+      <li>Citation de-dup logic duplicated byte-for-byte in agent runtime and util (util copy is dead)</li>
+      <li>'Reference context:' system-message folding repeated in 3 places across two AI files</li>
+      <li>defaultLabelSince now-minus-N-months math duplicated across the main/renderer process boundary</li>
+    </ul>
+    <h3 class="theme">Layering back-edges and hidden globals</h3>
+    <p class="lede">A few dependencies flow the wrong direction or hide in module-level state: the core EventBus depends upward on main/ipc and hardcodes renderer forwarding; the renderer store and a hook import runtime values from the components/view layer (a cycle already dodged by inlining); the agent delegate-tool resolves targets via a process-wide mutable singleton instead of RunContext; an agent tool and the brief service reach sideways into main/extract directly; shared/domain/ids.ts carries a runtime ulid dependency and id-minting it shouldn't own; and the ai-worker reaches into main internals by deep relative paths with a duplicated protocol.</p>
+    <ul class="findings">
+      <li>Core primitive (EventBus) depends upward on the IPC subsystem and hardcodes renderer forwarding</li>
+      <li>Renderer state layer (store) imports runtime values from the view layer (components)</li>
+      <li>Renderer hook reaches sideways/up into a specific component's exports</li>
+      <li>Delegate tool resolves targets via a process-wide mutable singleton instead of RunContext</li>
+      <li>Agent tool directly imports a sibling main feature subsystem (extract)</li>
+      <li>action-extractor lives at new top-level src/main/extract/ rather than under ai-features, with sibling-import coupling into agent tools</li>
+      <li>Shared (meant to be a dependency-free leaf) carries a runtime package dependency</li>
+      <li>src/workers entry imports main internals via deep relative paths (runtime value)</li>
+      <li>AI subsystem orchestrates an electron utilityProcess and hardcodes the build emit path</li>
+    </ul>
+    <h3 class="theme">Dead code and over-exposed exports</h3>
+    <p class="lede">A verified set of zero-caller exports, unused enum values, dead UI, and orphan artifacts can be removed with near-zero risk: providerForModel, ToolRegistry.schemasFor/.resolve, dedupeCitations, CloudProvider get kind()/supportsTools(), retry.httpStatusOf (+backoffDelay export), MockProvider._setRead, APP_USER_MODEL_ID export, the CompanionPane component body, store View/view/setView, the sync:trigger channel, requestSignal's export, the 'chat' method enum value, and two untracked work-report HTML files at repo root.</p>
+    <ul class="findings">
+      <li>providerForModel() in shared/domain/ai.ts has zero references</li>
+      <li>ToolRegistry.schemasFor() and .resolve() have no external callers</li>
+      <li>dedupeCitations() in agent/tools/util.ts is never called</li>
+      <li>CloudProvider get kind() and get supportsTools() are never read</li>
+      <li>retry.httpStatusOf exported but no module outside retry.ts imports it</li>
+      <li>MockProvider._setRead test helper has no callers</li>
+      <li>APP_USER_MODEL_ID exported but only used in same file</li>
+      <li>CompanionPane component is exported but never rendered</li>
+      <li>store View type, view field and setView action have no external consumers</li>
+      <li>sync:trigger IPC channel registered but never invoked from renderer</li>
+      <li>requestSignal exported from ai/types.ts but consumed only within main/ai</li>
+      <li>'chat' value in LlmCallRecord.method union is never produced (dead enum value)</li>
+      <li>Untracked orphan file contextual-actions-report.html at repo root</li>
+      <li>Stray work-report HTML artifact left untracked in repo root</li>
+    </ul>
+    <h3 class="theme">IPC contract hygiene: healthy baseline with small wire/DTO leaks</h3>
+    <p class="lede">The IPC layer is in excellent shape (zero channel drift, generic-by-construction registration), but a few cosmetic issues remain: compose:ready is wired via raw ipcMain.handle and hand-fakes the IpcResult envelope (the only channel bypassing the registry); four compose:* window handlers register in index.ts instead of the compose handler module; a handful of events (app:ready, reminders:changed) are emitted with no consumer; high-frequency progress events are broadcast to every window though consumed only in-process; and dev/telemetry DTOs live in the contract file rather than a domain module.</p>
+    <ul class="findings">
+      <li>'compose:ready' is registered via raw ipcMain.handle and hand-fakes the IpcResult envelope</li>
+      <li>Four compose:* channels are registered inside index.ts instead of the compose.ts handler module (non-uniform registration)</li>
+      <li>'app:ready' and 'reminders:changed' events are emitted but have no listener or consumer</li>
+      <li>'embedding:progress' and 'sync:progress' are broadcast to all renderer windows but consumed only in-process</li>
+      <li>Dev-inspector/telemetry DTOs (DevProcess, LlmCallRecord, etc.) live in the IPC contract file rather than a domain module</li>
+      <li>Provider OAuth secret-key scheme is hand-built in 3 independent places instead of one owned helper</li>
+    </ul>
+  </section>
+  <section>
+    <h2><span>Prioritized remediation plan</span></h2>
+    <ol class="plan">
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">1</span>
+          <h3>Decompose the renderer store.ts god-object into Zustand slices + extract the streaming primitive and agentVm reducer</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-high">high</span>
+          <span class="eyebrow effort">large effort</span>
+        </div>
+        <p class="action">Split the single 2988-line AppState into slices (mail/triage, search, compose+drafts, labels, agent+sessions, ask, autoReply, settings, dev). Extract one generic streamingRun primitive (runId + stale-guard + supersede-via-ai:cancel + chunk/done) to collapse the 5 duplicated stream lifecycles (agentRunId/askRunId/draftRunId/composeAssistRunId/autoReply). Move the agentVm reducer (foldAgentEvent, appendStep, mapSteps, findStep, mergeCitations, openDelegation, ~240 lines at store.ts:224-461) into agentVm.ts beside its types. Move the module-level pendingAgentEvents singleton into the agent slice. Delete dead View/view/setView (keep setCompanionFull — it has live callers at 1993/2006).</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/renderer/src/store.ts</span><span class="chip">src/renderer/src/agentVm.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> High blast radius: ~317 import sites consume useStore. Mitigate by keeping the public useStore surface stable while refactoring internals slice-by-slice; land incrementally (one slice per PR) with typecheck gating each step.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">2</span>
+          <h3>Split storage repositories.ts per-domain and relocate SearchRepo SQL into main/search</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">large effort</span>
+        </div>
+        <p class="action">Split the 2101-line file into per-domain modules (accounts/threads/messages/labels/sync-state/reminders/nudges/sessions/drafts/outbox/pending-writes) behind the existing Repositories facade. Move SearchRepo's FTS5/bm25/vec0/RRF SQL (lines ~1157-1385, incl. sanitizeFtsQuery and ftsMatchCount whose comment admits it must mirror ftsSearch's WHERE/JOIN) into main/search co-located with SearchService/EmbeddingIndexer, leaving storage with only the messages table + has_embedding accessor.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/storage/repositories.ts</span><span class="chip">src/main/search/search-service.ts</span><span class="chip">src/main/search/embedding-indexer.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Medium: SearchRepo is coupled back into MessagesRepo (messages.get holds a SearchRepo dep, calls deleteVec at ~808, and SearchRepo mutates has_embedding), so the search extraction is messier than a wholesale move. Keep the facade signatures unchanged; move files first, then untangle the messages&lt;-&gt;search coupling in a follow-up.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">3</span>
+          <h3>Extract a startStreamingRun() helper to collapse the 5-channel IPC streaming scaffold</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">medium effort</span>
+        </div>
+        <p class="action">Add a startStreamingRun(c, {channel, produce}) helper owning the randomUUID runId + AbortController + runs-Map + void-async-producer + emit-chunk/done + finally-delete lifecycle. Refactor ask:queryStream, ai:draftReply, ai:autoDraftReply, ai:composeAssist (ai.ts) and agent:run (agent.ts) to supply only their producer + done-payload; keep agent.ts's session-persistence side effect as an injected callback, not inline.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/ipc/handlers/ai.ts</span><span class="chip">src/main/ipc/handlers/agent.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Medium: abort/cleanup lifecycle is easy to get subtly wrong; cover with the existing selftest AI suite and verify cancel/supersede behavior after the change.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">4</span>
+          <h3>Decompose main/index.ts into container-builder, WindowManager, and boot-sequence modules</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">large effort</span>
+        </div>
+        <p class="action">Extract container/build-app-container.ts (the buildAppContainer object-graph wiring, lines 64-191), a WindowManager class owning mainWindow/composeWindows/tray state with a shared buildWindow(opts) factory + focusAndShow(win) helper (collapsing createWindow/createComposeWindow duplication and the 5 focus-and-restore repeats), and boot/startup-sequence.ts owning the sync-&gt;backfill orchestration. Move the hardcoded scheduler intervals (outbox-drain 30s, echo-sweep 5min, prune 60min) into the owning services. Route compose:ready through the registry (see rank 8). Register NewMailNotifier in AppContainer for uniform lifecycle.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/index.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Medium: this is the boot path; a wiring-order mistake breaks startup. Refactor behind unchanged behavior, verify with --selftest and a manual launch.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">5</span>
+          <h3>Consolidate the security-relevant instruction sanitizer and the per-service self-address set</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Move sanitizeInstruction + INSTRUCTION_CAP=280 (identical injection-strip regexes in smart-reply-service.ts and compose-assist-service.ts) into one shared sanitizer module so the prompt-injection guard has a single source of truth. Separately, add a shared selfAddressSet(accounts)/selfAddressSetFor(accountId) helper to replace buildSelfSet (brief), myAddresses (reply-need), and fromSelf (new-mail-notifier).</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/replies/smart-reply-service.ts</span><span class="chip">src/main/replies/compose-assist-service.ts</span><span class="chip">src/main/brief/brief-service.ts</span><span class="chip">src/main/replies/reply-need-service.ts</span><span class="chip">src/main/heartbeat/new-mail-notifier.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: pure helper extraction. The sanitizer is security-relevant, so add a unit test asserting each strip rule survives the move.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">6</span>
+          <h3>Extract a shared telemetry report-assembly helper used by both chat backends</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Add buildTelemetryReport(...)/awaitUsage(...) to telemetry.ts (which already owns serializeRequestMessages + TelemetryReport) that awaits usage/finishReason, builds the LlmCallRecord-minus-id, and guards with try/catch; pass provider/model/method and cache-token extras as params. Have both emitTelemetry copies (ollama-client.ts:145, cloud-provider.ts:398) call it. While there, drop the unproduced 'chat' value from the method union and de-dup the 'Reference context:' folding string into one shared const.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/ai/ollama-client.ts</span><span class="chip">src/main/ai/cloud-provider.ts</span><span class="chip">src/main/ai/telemetry.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: dev-only telemetry path, sink-gated; no production behavior change.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">7</span>
+          <h3>Split Overlays.tsx per concern and share defaultLabelSince across the process boundary</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">medium effort</span>
+        </div>
+        <p class="action">Split into settings/AccountsSection.tsx, AppearanceSection.tsx, NotificationsSection.tsx, GeneralSection.tsx, AiSettingsSection.tsx (with OllamaUrlField/ApiKeyField/AiRoleRow/WriterPromptField sub-widgets), AiLabelsSection.tsx, plus settings/index.ts re-exporting SETTINGS_TABS; move ShortcutsOverlay and NudgesPage to their own files. Replace the private defaultLabelSince() at Overlays.tsx:330 (hardcoded -3 months) by shipping the resolved label-window start in the settings IPC payload or a @shared constant, so config.ts's DEFAULT_LABEL_WINDOW_MONTHS is the single source.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/renderer/src/components/Overlays.tsx</span><span class="chip">src/main/core/config.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: presentational split with mechanical import updates; defaultLabelSince consolidation removes a silent main/renderer desync risk.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">8</span>
+          <h3>Make EventBus pure in-process and route renderer forwarding through an injected sink</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Remove the core-&gt;ipc edge: make EventBus pure pub/sub and have the renderer-forwarding be an injected sink/listener registered by the IPC layer at boot (e.g. bus.on(...) -&gt; registry.emit). While reworking the forwarding, add an emitLocal vs emitBroadcast distinction (or a per-channel rendererForward allowlist) so in-process-only progress chatter (embedding:progress, sync:progress) is not serialized to every BrowserWindow, and so emitted-but-unconsumed events (app:ready, reminders:changed) are either wired to a consumer or removed.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/core/event-bus.ts</span><span class="chip">src/main/ipc/registry.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low-medium: changing emit semantics touches every event path; the dependency is currently type-only + DI, single construction site (index.ts:227). Verify renderer still receives sync:changeset/sync:status and dev:status.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">9</span>
+          <h3>Thread the agent delegation lookup through RunContext and remove the boot-order global</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">medium effort</span>
+        </div>
+        <p class="action">Add an agent-lookup field to RunContext/ToolRunContext and inject the AgentRegistry per-run like every other dependency; delete the module-level mutable delegationRegistry and setDelegationRegistry (called once at index.ts:136), and have resolveDelegate read from context. While in the runtime, collapse the duplicated dispatch: delete the private dedupe() and import dedupeCitations from util, and consider deleting ToolRegistry.schemasFor/.resolve or inverting buildSchemas to delegate to schemasFor.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/agent/tools/delegate-tool.ts</span><span class="chip">src/main/agent/agent-runtime.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: set-once-at-boot global with no per-run mutation; removing it eliminates a boot-ordering footgun. resolveDelegate currently returns undefined if the global is unset, so verify delegation still resolves after the move.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">10</span>
+          <h3>Route compose:ready through the registry and co-locate the compose:* window handlers</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-medium">medium</span>
+          <span class="eyebrow effort">medium effort</span>
+        </div>
+        <p class="action">Add a registry.handleWithSender overload (or a handle variant exposing IpcMainInvokeEvent) so compose:ready keeps sender identity while getting the typed payload, the IpcResult wrap, and the dedupe guard — removing the only contract channel that bypasses the registry (index.ts:470). Pass the window factory into the container/WindowManager and move compose:openWindow/popOut/popIn/ready into registerComposeHandlers so all compose IPC registers through registerAll uniformly.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/index.ts</span><span class="chip">src/main/ipc/handlers/compose.ts</span><span class="chip">src/main/ipc/registry.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low-medium: depends on the WindowManager extraction (rank 4); compose:ready is a live channel (ComposeWindowRoot invokes it), so verify the compose pop-out/pop-in flow after the change.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">11</span>
+          <h3>Consolidate provider HTTP-status extraction, backoff math, config-by-id lookup, and token-key derivation</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-low">low</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Have gmail and graph import httpStatusOf from retry.ts (delete the two local copies; normalize graph's null-vs-undefined). Add ProviderRegistry.configById(id) to replace the ~9 accountConfigs().find(a=&gt;a.id===...) sites. Add a tokenSecretKey(scheme, accountId) helper (or expose it on MailProvider) so accounts.ts cascade-delete asks the provider for its key instead of hardcoding gmail:/graph: schemes. Note: do NOT swap outbox-engine's deterministic, DB-persisted backoff for retry.ts's jittered backoffDelay — that would change behavior; only share the core Math.min(cap, base*2**(n-1)) where jitter semantics already match.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/providers/retry.ts</span><span class="chip">src/main/providers/real/gmail-provider.ts</span><span class="chip">src/main/providers/real/graph-provider.ts</span><span class="chip">src/main/providers/provider-registry.ts</span><span class="chip">src/main/sync/outbox-engine.ts</span><span class="chip">src/main/ipc/handlers/accounts.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: mechanical de-dup; the only nuance is preserving outbox's deterministic backoff and graph's strict-equality 410 check.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">12</span>
+          <h3>Add a shared NotificationGate and thread-context helper for the heartbeat and reply/decompose services</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-low">low</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Extract inQuietHours()/canNotify() into one NotificationGate (on Notifier or a small helper over ConfigStore) consumed by the three heartbeat classes. Extract buildThreadContext(messages, opts?) (PER_MESSAGE_CHARS=1200/RECENT_MESSAGES=6/CONTEXT_BUDGET=6000, with an includeSubject option for decompose) shared by smart-reply and decompose.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/main/heartbeat/heartbeat-service.ts</span><span class="chip">src/main/heartbeat/snooze-engine.ts</span><span class="chip">src/main/heartbeat/new-mail-notifier.ts</span><span class="chip">src/main/replies/smart-reply-service.ts</span><span class="chip">src/main/decompose/decompose-service.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: pure logic extraction with matching constants; decompose adds a Subject: line so the helper needs the includeSubject flag.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">13</span>
+          <h3>Centralize renderer reply-prefill/relative-time helpers to break the store-&gt;components back-edge</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-low">low</span>
+          <span class="eyebrow effort">medium effort</span>
+        </div>
+        <p class="action">Move the pure helpers the store/hook need (fmtWhen, htmlToPlainText, plainTextToHtml, sanitizeComposeHtml, replyPrefill/replyAllPrefill/forwardPrefill, SNOOZE_PRESETS, SEARCH_INPUT_ID) into a layer-neutral lib/ (or @shared) module both store and components import downward, breaking the state-&gt;view cycle the store already dodges by inlining 'Re:' subject derivation 3x. Consolidate relTime/ago/fmtWhen into one time module and delete the two verbatim ago() copies in DevStatusPanel/DevLlmPanel.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/renderer/src/store.ts</span><span class="chip">src/renderer/src/components/util.ts</span><span class="chip">src/renderer/src/components/snooze.ts</span><span class="chip">src/renderer/src/components/richText.ts</span><span class="chip">src/renderer/src/hooks/useKeyboardShortcuts.ts</span><span class="chip">src/renderer/src/components/TitleBar.tsx</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: the cycle is latent (already worked around), so this is cleanup; mechanical move plus import updates.</p>
+      </li>
+      <li class="plan-item">
+        <div class="plan-head">
+          <span class="rank">14</span>
+          <h3>Relocate id-minting out of shared, share AI label taxonomy, and move dev/compose DTOs to domain modules</h3>
+        </div>
+        <div class="tags">
+          <span class="sev sev-low">low</span>
+          <span class="eyebrow effort">small effort</span>
+        </div>
+        <p class="action">Move the ulid-backed new*Id() functions from shared/domain/ids.ts into main/storage (keep the branded types + as* casts in shared) so shared stays runtime-free. Source the GROUP_ORDER/FYI_CATEGORIES/AI_CATEGORIES lists from one shared taxonomy derived from @shared/domain AI_LABELS. Move the dev-inspector/telemetry DTOs (DevProcess, LlmCallRecord, LlmCallSnapshot, DevStatusSnapshot) to shared/domain/dev.ts and the compose/contact DTOs to their domain modules, leaving contract.ts to the channel maps only.</p>
+        <div class="files"><span class="eyebrow">Files</span><span class="chips"><span class="chip">src/shared/domain/ids.ts</span><span class="chip">src/shared/ipc/contract.ts</span><span class="chip">src/main/catchup/catchup-service.ts</span><span class="chip">src/main/brief/brief-service.ts</span></span></div>
+        <p class="risk"><span class="eyebrow">Risk</span> Low: type relocations + a few importer updates; verify selftest suites that mint ids still pass.</p>
+      </li>
+    </ol>
+  </section>
+  <section>
+    <h2><span>Quick wins</span></h2>
+    <p class="eyebrow standalone">Safe, near-zero risk</p>
+    <ul class="quickwins">
+      <li>Delete providerForModel() from src/shared/domain/ai.ts — zero references repo-wide.</li>
+      <li>Delete the private dedupe() in src/main/agent/agent-runtime.ts (lines ~310-319) and import dedupeCitations from src/main/agent/tools/util.ts (collapses the byte-for-byte duplicate and gives the dead export a consumer).</li>
+      <li>Delete the unused get kind() and get supportsTools() accessors from src/main/ai/cloud-provider.ts (lines 57/62) — never read; ai-service.ts computes supportsTools independently.</li>
+      <li>Delete MockProvider._setRead in src/main/providers/mock/mock-provider.ts (line 271) — zero callers (contrast _injectArrival which is used by sync.suite).</li>
+      <li>Drop the export keyword on APP_USER_MODEL_ID (src/main/platform/lifecycle.ts:9) and on requestSignal (src/main/ai/types.ts) — both consumed only within their own module.</li>
+      <li>Delete the sync:trigger handler (src/main/ipc/handlers/sync.ts:4) and its contract.ts:77 entry — auto-sync makes it unreachable, zero renderer callers.</li>
+      <li>Delete the dead store View type, view field, and setView action in src/renderer/src/store.ts (47/583/753/1262) — superseded by Tab, zero external consumers. (Keep setCompanionFull — it has live callers at 1993/2006.)</li>
+      <li>Remove ToolRegistry.schemasFor and ToolRegistry.resolve from src/main/agent/tools/registry.ts — zero callers; the runtime forked them in buildSchemas.</li>
+      <li>Have gmail-provider.ts and graph-provider.ts import httpStatusOf from retry.ts and delete their local copies; drop the unused export keyword on retry.backoffDelay.</li>
+      <li>Drop the unproduced 'chat' value from the LlmCallRecord.method union in src/shared/ipc/contract.ts — both backends always report chatStream/chatWithToolsStream.</li>
+      <li>Delete the two untracked work-report artifacts at repo root (contextual-actions-report.html and sync-engine-report.html) or move them under docs/ before any git add -A.</li>
+    </ul>
+  </section>
+  <section>
+    <h2><span>Rejected by verification</span></h2>
+    <p class="eyebrow standalone">Findings the adversarial pass refuted — kept for the record</p>
+    <ul class="rejected">
+      <li><p class="claim">Three streaming request channels share/split the chunk/done event channels inconsistently (ai:chunk vs autoreply:chunk)</p><p class="why">The literal facts reproduce, but the finding's load-bearing claim ("autoreply gets a bespoke channel pair for no structural reason / runId already separates runs") is FALSE. Contract verified: ai:draftReply (contract.ts:135) and ai:composeAssist (217) both doc-stream over ai:chunk/ai:done (events at 624/626); ai:autoDraftReply (159-160) uses autoreply:chunk/autoreply:done (628/630); ask:queryStream (118) uses ask:chunk/ask:done (615/622). Main side emits these exactly (src/main/ipc/handlers/ai.ts:56-157). BUT the renderer proves the split is structural, not arbitrary: onAiChunk (store.ts:2511-2521) appends deltas into the compose-overlay body (s.compose.bodyText, gated on draftRunId/composeAssistRunId), while onAutoReplyChunk (store.ts:2598-2601) appends into a DIFFERENT, concurrently-mountable UI surface — the inline auto-draft card (s.autoReply.text, gated on autoReply.runId). App.tsx:64 explicitly documents the rationale: "Inline auto-draft reply stream (separate runId space from the composer's ai:chunk/ai:done)." Sharing one channel would wake every handler on every chunk to redo runId discrimination across independent runId spaces; the dedicated channel is a deliberate routing boundary. draftReply and composeAssist legitimately SHARE ai:chunk precisely because they write to the SAME surface (the compose body) and are mutually exclusive. There is no bug, no broken behavior, and the contract is internally consistent and coherently used main&lt;-&gt;renderer. This is a cosmetic naming-convention preference ("feature-prefixed vs ai:") mischaracterized as an architectural defect; the recommendation is purely stylistic. Refuted.</p></li>
+      <li><p class="claim">IPC error handling is centralized and uniform; feature services share one AI-fallback idiom</p><p class="why">Two of the three sub-claims hold; the load-bearing third is false. CONFIRMED: (1) IpcRegistry.handle (registry.ts:23-30) wraps every handler in try/catch, logs via this.log.error, returns the typed {ok:false,error} envelope — accurate. (2) All six AI services guard NoChatBackendError and fall back (brief-service.ts:134, catchup-service.ts:175, decompose-service.ts:71, smart-reply-service.ts:80, compose-assist-service.ts:72, reply-need-service.ts:119) — line refs and the shared-pattern claim check out, though "identical idiom" is overstated: there are two variants, <code>if (e instanceof NoChatBackendError) warn else warn</code> (brief/catchup/decompose) and <code>if (!(e instanceof NoChatBackendError)) warn</code> (smart-reply/compose-assist/reply-need). REFUTED (fatal): the claim that "swallowed/empty catches are limited to 5 genuinely best-effort spots ... all with explanatory comments" is wrong by a wide margin. grep finds 46 bindingless <code>catch {</code> blocks repo-wide (34 in src/main alone), plus ~22 empty <code>.catch(() =&gt; {})</code> Promise handlers in renderer (store.ts) and main (settings.ts:92,98). Many swallow silently with NO comment: cloud-provider.ts:86 (<code>return false</code>), ollama-client.ts:95 (<code>return null</code>), storage/repositories.ts:127 (<code>return fallback</code>), agent/tools/ui-validate.ts:105/114/137/148 (<code>return false</code>). Also the "148 catch blocks" figure is unverifiable: src/main has 63 <code>catch (</code> blocks and the repo has 103. The finding's evidence base is materially inaccurate, so it cannot stand as stated.</p></li>
+    </ul>
+  </section>
+  <footer>Generated from ARCHITECTURE-AUDIT.md · merged to master</footer>
+</main>
+</body>
+</html>
