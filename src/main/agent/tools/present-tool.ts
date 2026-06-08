@@ -40,8 +40,13 @@ const blockDescription =
   '{type:"section",title,children:[...]}; {type:"markdown",text}; {type:"stat",label,value}; ' +
   '{type:"email_card",threadId,messageId?,subject,from,date,snippet?,actions?}; ' +
   '{type:"checklist",title?,items:[{id,primary,secondary?,meta?,threadId?}],bulkActions:[...]}; ' +
+  '{type:"swipeable_cards",title?,cards:[{id,threadId,messageId?,subject,from,date,snippet?,actions?}]}; ' +
   '{type:"button_row",actions:[...]}. ' +
-  'An action is {kind:"open"|"archive"|"snooze"|"reply"|"tool",label,threadId?,messageId?,untilMs?,body?}. ' +
+  'An action is {kind:"open"|"archive"|"snooze"|"reply"|"tool"|"link"(with url)|"calendar",label,threadId?,messageId?,untilMs?,body?,url?}. ' +
+  'A "link" action opens an external url that MUST be copied verbatim from a read_thread Actions line; "calendar" opens an .ics invite. ' +
+  'Use swipeable_cards for a queue of SEPARATE emails that each need an individual act-or-dismiss decision ' +
+  '(the user acts on or skips each in turn); use checklist ONLY for BATCH actions on a logically-grouped ' +
+  'set (e.g. unsubscribing from many newsletters at once). ' +
   'Every threadId/messageId MUST come from a tool result you actually read — fabricated ids are dropped.'
 
 /**
@@ -52,15 +57,18 @@ export const PRESENT_TOOL: Tool = {
   name: 'present',
   kind: 'present',
   description:
-    'Render a rich, interactive list or overview (checklist / email cards / button row) for the user, ' +
-    'with Open/Archive/Snooze/Reply actions. Use for overviews, lists, or "what needs me" — not for ' +
-    'simple questions, which stay prose. Reference only real mail you have read.',
+    'Render a rich, interactive list or overview (swipeable cards / checklist / email cards / button ' +
+    'row) for the user, with Open/Archive/Snooze/Reply actions. Use for overviews, lists, or "what ' +
+    'needs me" — not for simple questions, which stay prose. Use swipeable_cards for a queue of separate ' +
+    'emails that each need an individual act-or-dismiss decision; reserve checklist for BATCH actions on ' +
+    'a logically-grouped set (e.g. unsubscribing from many newsletters). Reference only real mail you ' +
+    'have read.',
   inputSchema: {
     type: 'object',
     properties: {
       type: {
         type: 'string',
-        enum: ['section', 'markdown', 'stat', 'email_card', 'checklist', 'button_row'],
+        enum: ['section', 'markdown', 'stat', 'email_card', 'checklist', 'swipeable_cards', 'button_row'],
         description: 'The block type, when presenting a single block. ' + blockDescription
       },
       blocks: {

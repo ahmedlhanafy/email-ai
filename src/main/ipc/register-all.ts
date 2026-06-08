@@ -4,7 +4,6 @@ import { registerMailHandlers } from './handlers/mail'
 import { registerTriageHandlers } from './handlers/triage'
 import { registerComposeHandlers } from './handlers/compose'
 import { registerAccountsHandlers } from './handlers/accounts'
-import { registerSyncHandlers } from './handlers/sync'
 import { registerAiHandlers } from './handlers/ai'
 import { registerAgentHandlers } from './handlers/agent'
 import { registerSessionHandlers } from './handlers/sessions'
@@ -13,6 +12,7 @@ import { registerFeatureHandlers } from './handlers/features'
 import { registerSettingsHandlers } from './handlers/settings'
 import { registerMenuHandlers } from './handlers/menu'
 import { registerDevHandlers } from './handlers/dev'
+import { registerUiHandlers } from './handlers/ui'
 
 /**
  * The single place IPC handlers are wired. Each module contributes a registerXxxHandlers(container)
@@ -24,7 +24,6 @@ export function registerAll(c: AppContainer): void {
   registerTriageHandlers(c)
   registerComposeHandlers(c)
   registerAccountsHandlers(c)
-  registerSyncHandlers(c)
   registerAiHandlers(c)
   registerAgentHandlers(c)
   registerSessionHandlers(c)
@@ -33,4 +32,5 @@ export function registerAll(c: AppContainer): void {
   registerSettingsHandlers(c)
   registerMenuHandlers(c)
   registerDevHandlers(c)
+  registerUiHandlers(c)
 }

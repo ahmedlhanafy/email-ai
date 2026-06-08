@@ -18,7 +18,9 @@ import type {
   ContactSuggestion,
   ComposeAssistKind,
   ComposeHandoff,
-  DevStatusSnapshot
+  DevStatusSnapshot,
+  LlmCallRecord,
+  LlmCallSnapshot
 } from '@shared/ipc/contract'
 import type { ThreadId, MessageId, LabelId, AccountId } from '@shared/domain/ids'
 import type { SyncStatus, ChangeSet } from '@shared/domain/events'
@@ -41,8 +43,6 @@ import {
   plainTextToHtml,
   sanitizeComposeHtml
 } from './components/richText'
-
-export type View = 'mail' | 'ask' | 'catchup' | 'nudges' | 'settings'
 
 /**
  * The single top-bar 3-way mode switcher. 'list' = the inbox+detail panes; 'focus' = the full-width AI
@@ -578,7 +578,6 @@ export function parseAddrList(raw: string): EmailAddress[] {
 
 interface AppState {
   ready: boolean
-  view: View
   accounts: Account[]
   labels: Label[]
   /** The user-editable AI classification taxonomy (labels with kind='category'). */
@@ -620,6 +619,12 @@ interface AppState {
   devStatus: DevStatusSnapshot | null
   /** DEV-ONLY: whether the title-bar dev background-process dropdown is open. */
   devPanelOpen: boolean
+  /**
+   * DEV-ONLY: ring buffer of recent LLM calls (newest-first, capped at 50), seeded from
+   * 'dev:getLlmCalls' and updated via the 'dev:llmCall' event. Drives the LLM-calls section of the
+   * title-bar Background-processes dev menu. Empty in a packaged build (the event never fires).
+   */
+  llmCalls: LlmCallRecord[]
   /** Renderer-safe settings view (settings:get), or null until first load. */
   settings: SettingsView | null
   /** True while a settings:get/set round-trip is in flight (drives the panel's busy state). */
@@ -742,7 +747,6 @@ interface AppState {
   openThreadAndSurface: (id: ThreadId) => Promise<void>
   setInboxWidth: (w: number) => void
   setSidebarWidth: (w: number) => void
-  setView: (v: View) => void
   setActiveLabel: (l: string | null) => void
   /** Switch the well-known folder scope and reload threads for it. */
   setFolder: (f: WellKnownFolder | null) => Promise<void>
@@ -1007,6 +1011,8 @@ interface AppState {
   onDevStatus: (s: DevStatusSnapshot) => void
   /** DEV-ONLY: open/close the title-bar dev background-process dropdown. */
   setDevPanel: (open: boolean) => void
+  /** DEV-ONLY: adopt an LLM-call snapshot (seed result or 'dev:llmCall' event). No-op in prod. */
+  onLlmCalls: (s: LlmCallSnapshot) => void
   /** Manually trigger an update check (Settings button); results surface via toast. */
   checkForUpdates: () => Promise<void>
 }
@@ -1041,7 +1047,6 @@ function loadSidebarWidth(): number {
 
 export const useStore = create<AppState>((set, get) => ({
   ready: false,
-  view: 'mail',
   accounts: [],
   labels: [],
   aiLabels: [],
@@ -1061,6 +1066,7 @@ export const useStore = create<AppState>((set, get) => ({
   modelDownload: EMPTY_MODEL_DOWNLOAD,
   devStatus: null,
   devPanelOpen: false,
+  llmCalls: [],
   settings: null,
   settingsBusy: false,
   nudges: [],
@@ -1135,6 +1141,7 @@ export const useStore = create<AppState>((set, get) => ({
     // updates thereafter arrive via the 'dev:status' event (subscribed in App.tsx).
     if (import.meta.env.DEV) {
       invoke('dev:getStatus', {}).then(get().onDevStatus).catch(() => {})
+      invoke('dev:getLlmCalls', {}).then(get().onLlmCalls).catch(() => {})
     }
   },
 
@@ -1245,12 +1252,6 @@ export const useStore = create<AppState>((set, get) => ({
     } catch {
       /* ignore */
     }
-  },
-
-  setView(view) {
-    set({ view })
-    if (view === 'catchup' && !get().catchup) void get().loadCatchup()
-    if (view === 'nudges') void get().loadNudges()
   },
 
   setActiveLabel(activeLabel) {
@@ -2000,6 +2001,18 @@ export const useStore = create<AppState>((set, get) => ({
         return
       case 'tool':
         // No client-side tool dispatch yet; reserved for a future sub-agent.
+        return
+      case 'link':
+        // Grounded CTA: open the real url from the message body in the system browser.
+        if (action.url) void invoke('ui:openExternal', { url: action.url }).catch(() => {})
+        return
+      case 'calendar':
+        // Open the .ics attachment as a calendar invite.
+        if (action.messageId && action.args && action.args.attachmentId)
+          void invoke('ui:addToCalendar', {
+            messageId: action.messageId,
+            attachmentId: String(action.args.attachmentId)
+          }).catch(() => {})
         return
     }
   },
@@ -2939,6 +2952,11 @@ export const useStore = create<AppState>((set, get) => ({
 
   onDevStatus(s) {
     set({ devStatus: s })
+  },
+
+  onLlmCalls(s) {
+    // The telemetry service already caps + orders newest-first; adopt the snapshot as-is.
+    set({ llmCalls: s.calls })
   },
 
   setDevPanel(open) {

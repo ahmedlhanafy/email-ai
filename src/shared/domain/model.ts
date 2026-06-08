@@ -35,6 +35,28 @@ export interface Account {
   createdAt: number
 }
 
+/**
+ * Lowercased set of every address that counts as "me" across the given accounts (primary + aliases).
+ * Single source of truth for self-address detection (brief authorship, reply-need, new-mail dedupe).
+ */
+export function selfAddressSet(accounts: readonly Account[]): Set<string> {
+  const set = new Set<string>()
+  for (const a of accounts) {
+    const add = (s: string): void => {
+      const v = s.toLowerCase().trim()
+      if (v) set.add(v)
+    }
+    add(a.email)
+    for (const alias of a.aliases) add(alias)
+  }
+  return set
+}
+
+/** Whether `email` is one of `account`'s own addresses (primary or alias). */
+export function isSelfAddress(email: string, account: Account): boolean {
+  return selfAddressSet([account]).has(email.toLowerCase().trim())
+}
+
 export type LabelKind = 'system' | 'user' | 'folder' | 'category'
 export type LabelSource = 'provider' | 'ai' | 'manual'
 

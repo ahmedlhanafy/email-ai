@@ -1,9 +1,9 @@
 import type { BrowserWindow } from 'electron'
 import type { ChangeSet } from '@shared/domain/events'
-import type { Account, EmailAddress, Message } from '@shared/domain/model'
+import { isSelfAddress, type EmailAddress, type Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
 import type { SyncManager } from '../sync/sync-manager'
-import type { ConfigStore, AppConfig } from '../core/config'
+import { canNotify, type ConfigStore } from '../core/config'
 import type { Logger } from '../core/logger'
 import type { Notifier } from './notifier'
 
@@ -47,9 +47,7 @@ export class NewMailNotifier {
 
   private onChangeSet(cs: ChangeSet): void {
     try {
-      const cfg = this.config.get()
-      if (!cfg.notificationsEnabled) return
-      if (this.inQuietHours(cfg)) return
+      if (!canNotify(this.config.get())) return
 
       // User is actively looking at the app — the badge still updates; don't pop OS toasts on top.
       const win = this.getWindow()
@@ -71,7 +69,7 @@ export class NewMailNotifier {
           if (Date.now() - m.date > RECENT_WINDOW_MS) continue
           if (!this.inInbox(m, inboxLabelIds)) continue
           const acct = this.repos.accounts.get(m.accountId)
-          if (acct && this.fromSelf(m.from.email, acct)) continue
+          if (acct && isSelfAddress(m.from.email, acct)) continue
           candidates.push(m)
         } catch (e) {
           // A thrown getter on one item must not abort the batch.
@@ -103,15 +101,6 @@ export class NewMailNotifier {
     }
   }
 
-  /** Mirror of HeartbeatService.inQuietHours: minutes-since-midnight, inclusive start / exclusive end. */
-  private inQuietHours(cfg: AppConfig): boolean {
-    const { start, end, enabled } = cfg.quietHours
-    if (!enabled) return false
-    const now = new Date()
-    const m = now.getHours() * 60 + now.getMinutes()
-    return start > end ? m >= start || m < end : m >= start && m < end
-  }
-
   /**
    * A message is "in inbox" if its primary folder is inbox OR it carries a label whose canonical
    * identity is well-known 'inbox'. Inbox membership is authoritative via labels, not just folder —
@@ -135,12 +124,6 @@ export class NewMailNotifier {
     return ids
   }
 
-  /** "From self": the sender matches the account's primary address or any of its aliases. */
-  private fromSelf(email: string, acct: Account): boolean {
-    const e = email.toLowerCase()
-    if (acct.email.toLowerCase() === e) return true
-    return acct.aliases.some((a) => a.toLowerCase() === e)
-  }
 }
 
 /** Display name for a sender, falling back to the bare address. */

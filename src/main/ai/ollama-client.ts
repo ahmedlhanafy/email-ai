@@ -1,4 +1,5 @@
 import { requestSignal, type ChatBackend, type ChatChunk, type ChatMessage, type ChatOptions } from './types'
+import { buildTelemetryReport, resolveUsage } from './telemetry'
 import type { Logger } from '../core/logger'
 import type { OllamaModelInfo } from '@shared/domain/ai'
 import { OLLAMA_FALLBACK_MODEL } from '../core/config'
@@ -108,8 +109,11 @@ export class OllamaClient implements ChatBackend {
    * installed tag (fallback to a sensible 3B default if nothing is installed yet).
    */
   async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
+    const startedAt = Date.now()
+    const model = opts?.modelOverride ?? this.defaultModel()
+    let text = ''
     const result = streamText({
-      model: this.languageModel(opts?.modelOverride ?? this.defaultModel()),
+      model: this.languageModel(model),
       messages: this.toModelMessages(withContext(messages, opts)),
       abortSignal: requestSignal(opts),
       temperature: opts?.temperature ?? 0,
@@ -117,10 +121,55 @@ export class OllamaClient implements ChatBackend {
       ...this.formatOption(opts)
     })
 
-    for await (const delta of result.textStream) {
-      if (delta) yield { delta, done: false }
+    try {
+      for await (const delta of result.textStream) {
+        if (delta) {
+          text += delta
+          yield { delta, done: false }
+        }
+      }
+      await this.emitTelemetry(opts, startedAt, model, messages, text, result, null)
+      yield { delta: '', done: true }
+    } catch (err) {
+      await this.emitTelemetry(opts, startedAt, model, messages, text, result, err)
+      throw err
     }
-    yield { delta: '', done: true }
+  }
+
+  /**
+   * Dev-only: emit a sanitized telemetry record after an on-device call. No-op unless a sink was
+   * injected. provider is always 'ollama'; cache tokens are always null (no prompt cache); token
+   * counts are best-effort (the provider may not report usage). Never includes secrets — Ollama is
+   * keyless anyway, and the record is built from messages (role + content) + usage + text.
+   */
+  private async emitTelemetry(
+    opts: ChatOptions | undefined,
+    startedAt: number,
+    model: string,
+    requestMessages: ChatMessage[],
+    responseText: string,
+    result: {
+      usage?: PromiseLike<{ inputTokens?: number; outputTokens?: number } | undefined>
+      finishReason?: PromiseLike<string | undefined>
+    },
+    error: unknown
+  ): Promise<void> {
+    const sink = opts?.telemetry
+    if (!sink) return
+    const usage = await resolveUsage(result)
+    sink(
+      buildTelemetryReport({
+        startedAt,
+        provider: 'ollama',
+        model,
+        feature: opts?.feature ?? 'other',
+        method: 'chatStream',
+        requestMessages,
+        responseText,
+        usage,
+        error
+      })
+    )
   }
 
   private languageModel(modelId: string): ReturnType<OllamaProvider> {

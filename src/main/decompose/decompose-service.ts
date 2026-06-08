@@ -1,18 +1,11 @@
 import { z } from 'zod'
 import type { ThreadId } from '@shared/domain/ids'
-import type { Message } from '@shared/domain/model'
 import type { EmailBreakdown, DecomposeResult } from '@shared/domain/decompose'
 import type { Repositories } from '../storage/repositories'
 import type { AIService, ChatMessage } from '../ai/types'
 import { NoChatBackendError } from '../ai/types'
+import { buildThreadContext } from '../ai/thread-context'
 import type { Logger } from '../core/logger'
-
-/** Per-message body budget when assembling thread context (chars). Keeps the prompt within ctx. */
-const PER_MESSAGE_CHARS = 1200
-/** How many of the most-recent messages to include as decomposition context. */
-const RECENT_MESSAGES = 6
-/** Total context budget across all included messages (chars). */
-const CONTEXT_BUDGET = 6000
 
 /** Tolerant shape: arrays may be missing (default []); strings default to empty. */
 const breakdownSchema = z.object({
@@ -56,7 +49,7 @@ export class DecomposeService {
     }
 
     const subject = messages[messages.length - 1].subject || '(no subject)'
-    const context = this.buildContext(messages)
+    const context = buildThreadContext(messages, { includeSubject: true })
 
     let out: string
     try {
@@ -64,7 +57,8 @@ export class DecomposeService {
         json: true,
         temperature: 0,
         maxTokens: 700,
-        role: 'agent'
+        role: 'agent',
+        feature: 'decompose'
       })
     } catch (e) {
       if (e instanceof NoChatBackendError) this.log.warn('no chat backend; suppressing decompose')
@@ -95,27 +89,6 @@ export class DecomposeService {
       suggestedReply: d.suggestedReply?.trim() ?? ''
     }
     return { aiAvailable: true, breakdown }
-  }
-
-  /** Subject + most-recent message bodies, oldest-first, trimmed to the context budget. */
-  private buildContext(messages: Message[]): string {
-    const recent = messages.slice(-RECENT_MESSAGES)
-    const parts: string[] = []
-    let used = 0
-    // Walk newest-first so when we hit the budget we keep the most relevant (latest) turns, then
-    // re-order oldest-first for natural reading order in the prompt.
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const m = recent[i]
-      const from = m.from.name ?? m.from.email
-      const date = new Date(m.date).toISOString()
-      const subject = m.subject || '(no subject)'
-      const body = (m.bodyText || m.snippet || '').replace(/\s+/g, ' ').trim().slice(0, PER_MESSAGE_CHARS)
-      const block = `Subject: ${subject}\nFrom: ${from}\nDate: ${date}\n${body}`
-      if (used + block.length > CONTEXT_BUDGET && parts.length > 0) break
-      used += block.length
-      parts.unshift(block)
-    }
-    return parts.join('\n\n---\n\n')
   }
 
   private buildPrompt(subject: string, context: string): ChatMessage[] {

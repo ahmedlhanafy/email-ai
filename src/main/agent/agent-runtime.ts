@@ -21,7 +21,7 @@ import type { ToolRegistry } from './tools/registry'
 import type { ToolRunContext } from './tools/types'
 import { runPresent } from './tools/present-tool'
 import { presentInputSchema } from './tools/ui-validate'
-import { isoDate } from './tools/util'
+import { dedupeCitations, isoDate } from './tools/util'
 import { makeDelegateTool, resolveDelegate } from './tools/delegate-tool'
 
 /** Default max tool-loop turns before we force a final summary (bounds runaway agent loops). */
@@ -89,14 +89,15 @@ export class AgentRuntime {
     let lastAssistantText = ''
 
     for (let step = 0; step < maxSteps; step++) {
-      if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupe(allCitations) }
+      if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupeCitations(allCitations) }
 
       let assistantText = ''
       const toolCalls: ToolCall[] = []
       for await (const chunk of ctx.ai.chatWithToolsStream(messages, this.schemas, {
         signal: ctx.signal,
         maxTokens: 1024,
-        role: 'agent'
+        role: 'agent',
+        feature: 'companion'
       })) {
         if (chunk.type === 'text') {
           assistantText += chunk.delta
@@ -118,7 +119,7 @@ export class AgentRuntime {
 
       // No tool calls => the assistant has finished its turn: emit the final summary and stop.
       if (toolCalls.length === 0) {
-        const citations = dedupe(allCitations)
+        const citations = dedupeCitations(allCitations)
         // A delegated child (depth>0) must NOT emit a top-level 'final': that event ignores agentId in
         // the reducer and would terminate the WHOLE run. The child's summary already flows back to the
         // parent via this return value (-> runDelegate -> delegation_end + tool_result). Only the root run emits 'final'.
@@ -128,7 +129,7 @@ export class AgentRuntime {
 
       const results: ToolResultMsg[] = []
       for (const call of toolCalls) {
-        if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupe(allCitations) }
+        if (ctx.signal.aborted) return { summary: lastAssistantText, citations: dedupeCitations(allCitations) }
 
         const tool = ctx.registry.get(call.name)
         if (!tool || !this.def.toolNames.includes(call.name)) {
@@ -204,7 +205,7 @@ export class AgentRuntime {
     }
 
     // Fell out of the loop without a no-tool-call turn: summarize with whatever we have.
-    const citations = dedupe(allCitations)
+    const citations = dedupeCitations(allCitations)
     const summary = lastAssistantText || 'Reached the step limit.'
     // As above, a delegated child never emits 'final' (it would terminate the whole run); the summary
     // is returned to runDelegate instead. Only the root run emits the terminal 'final'.
@@ -301,18 +302,6 @@ function buildSchemas(def: AgentDefinition, registry: ToolRegistry): ChatTool[] 
     const t = registry.get(name)
     if (!t) throw new Error(`Unknown tool '${name}' referenced by agent '${def.id}'.`)
     out.push({ name: t.name, description: t.description, inputSchema: t.inputSchema })
-  }
-  return out
-}
-
-/** De-dupe citations by messageId, preserving first-seen order. */
-function dedupe(citations: AgentCitation[]): AgentCitation[] {
-  const seen = new Set<string>()
-  const out: AgentCitation[] = []
-  for (const c of citations) {
-    if (seen.has(c.messageId)) continue
-    seen.add(c.messageId)
-    out.push(c)
   }
   return out
 }

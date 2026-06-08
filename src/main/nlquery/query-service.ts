@@ -91,7 +91,7 @@ export class QueryService {
       const messages = this.buildSynthPrompt(question, hits)
       const context = this.buildContext(hits)
       let answer = ''
-      for await (const chunk of this.ai.chatStream(messages, { temperature: 0, maxTokens: 400, cacheableContext: context, role: 'agent', ...(signal ? { signal } : {}) })) {
+      for await (const chunk of this.ai.chatStream(messages, { temperature: 0, maxTokens: 400, cacheableContext: context, role: 'agent', feature: 'nlquery', ...(signal ? { signal } : {}) })) {
         if (chunk.delta) {
           answer += chunk.delta
           onDelta(chunk.delta)
@@ -131,7 +131,7 @@ export class QueryService {
     citations: Citation[]
   ): Promise<AskResult | null> {
     const messages = this.buildSynthPrompt(question, hits)
-    const raw = await this.ai.chat(messages, { temperature: 0, maxTokens: 400, cacheableContext: this.buildContext(hits), role: 'agent' })
+    const raw = await this.ai.chat(messages, { temperature: 0, maxTokens: 400, cacheableContext: this.buildContext(hits), role: 'agent', feature: 'nlquery' })
     const answer = raw.trim()
     if (!answer) return null
 

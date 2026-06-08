@@ -268,10 +268,6 @@ export class MockProvider implements MailProvider {
     return m
   }
 
-  _setRead(providerId: ProviderMessageId, isRead: boolean): void {
-    this.mailbox.setRead(providerId, isRead)
-  }
-
   dispose(): void {
     if (this.timer) clearInterval(this.timer)
     this.timer = null

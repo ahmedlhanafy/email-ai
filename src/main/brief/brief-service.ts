@@ -1,11 +1,13 @@
 import { z } from 'zod'
 import type { AccountId } from '@shared/domain/ids'
 import type { Brief, BriefItem, BriefResult, BriefSlot } from '@shared/domain/brief'
-import type { Message } from '@shared/domain/model'
+import { selfAddressSet, type Message } from '@shared/domain/model'
+import type { UiAction } from '@shared/domain/ui-dsl'
 import type { Repositories } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import { NoChatBackendError } from '../ai/types'
 import type { Logger } from '../core/logger'
+import { extractActions } from '../extract/action-extractor'
 
 /** AI categories that route a thread to the low-priority FYI bucket rather than "owes a reply". */
 const FYI_CATEGORIES = new Set(['Newsletter', 'Social', 'FYI', 'Receipt'])
@@ -50,6 +52,8 @@ interface Candidate {
   deadlinePhrase: string | null
   waitingSince: number
   score: number
+  /** Top grounded CTA extracted from the anchor message (if any) — a real, body-sourced 'link'/'calendar' action. */
+  primaryAction?: { action: UiAction; category: string; defaultLabel: string }
 }
 
 const briefItemSchema = z.object({
@@ -58,7 +62,9 @@ const briefItemSchema = z.object({
   summary: z.string().optional(),
   actionVerb: z.string().optional(),
   reasons: z.array(z.string()).optional(),
-  deadline: z.string().nullable().optional()
+  deadline: z.string().nullable().optional(),
+  // Optional re-label of an EXISTING extracted CTA (the model may not invent one); ignored without a cta hint.
+  actionLabel: z.string().optional()
 })
 
 const llmBriefSchema = z.object({
@@ -69,6 +75,7 @@ const llmBriefSchema = z.object({
   heroDeadline: z.string().nullable().optional(),
   heroActionVerb: z.string().optional(),
   heroReasons: z.array(z.string()).optional(),
+  heroActionLabel: z.string().optional(),
   pending: z.array(briefItemSchema),
   awaiting: z.array(briefItemSchema),
   fyi: z.array(z.object({ id: z.number(), title: z.string().optional() }))
@@ -138,7 +145,7 @@ export class BriefService {
   /** Stage 1: retrieve inbox threads, extract signals, slot, score, and keep the top K. */
   private buildCandidates(accountIds: AccountId[] | undefined, now: number): Candidate[] {
     const threads = this.repos.threads.list({ accountIds, folder: 'inbox', limit: 150 })
-    const selfSet = this.buildSelfSet()
+    const selfSet = selfAddressSet(this.repos.accounts.list())
 
     const scored: Candidate[] = []
     for (const t of threads) {
@@ -240,22 +247,14 @@ export class BriefService {
 
     scored.sort((a, b) => b.score - a.score)
     const kept = scored.slice(0, TOP_K)
-    kept.forEach((c, i) => (c.id = i))
+    kept.forEach((c, i) => {
+      c.id = i
+      // Lift the single top grounded CTA off the anchor message (url already body-sourced => grounded).
+      const msg = this.repos.messages.get(c.messageId)
+      const top = msg ? extractActions(msg)[0] : undefined
+      if (top) c.primaryAction = { action: top.action, category: top.category, defaultLabel: top.action.label }
+    })
     return kept
-  }
-
-  /** Lowercased set of every address that counts as "me" across all accounts (email + aliases). */
-  private buildSelfSet(): Set<string> {
-    const set = new Set<string>()
-    for (const a of this.repos.accounts.list()) {
-      const add = (s: string): void => {
-        const v = s.toLowerCase().trim()
-        if (v) set.add(v)
-      }
-      add(a.email)
-      for (const alias of a.aliases) add(alias)
-    }
-    return set
   }
 
   /** A short window of text around a regex match, for a readable deadline phrase. */
@@ -308,7 +307,11 @@ export class BriefService {
       tags: c.tags,
       ageHours: Math.round(c.ageMs / HOUR_MS),
       deadline: c.deadlinePhrase ?? null,
-      unread: c.unread
+      unread: c.unread,
+      // Optional grounded-CTA hint: the model may RElabel it (actionLabel) but must not invent one.
+      ...(c.primaryAction
+        ? { cta: { category: c.primaryAction.category, defaultLabel: c.primaryAction.defaultLabel } }
+        : {})
     }))
 
     // True, deterministic counts so the editorial lede can't invent volume/figures (the one part of
@@ -326,11 +329,11 @@ export class BriefService {
           content:
             'You write a concise, calm, concrete "morning brief" over the user\'s inbox. You are given ' +
             'a list of inbox candidates, each with a numeric id and signals (sender, subject, snippet, ' +
-            'slot, category, tags, ageHours, deadline, unread).\n\n' +
+            'slot, category, tags, ageHours, deadline, unread, and an optional cta hint).\n\n' +
             'Respond ONLY with JSON, no markdown, no preamble, exactly this shape:\n' +
             '{"lede":"<2-3 sentence editorial lede>","hero":<id|null>,"heroTitle":"...","heroSummary":"...",' +
-            '"heroDeadline":"...|null","heroActionVerb":"...","heroReasons":["..."],' +
-            '"pending":[{"id":<id>,"title":"...","summary":"...","actionVerb":"...","reasons":["..."],"deadline":"...|null"}],' +
+            '"heroDeadline":"...|null","heroActionVerb":"...","heroReasons":["..."],"heroActionLabel":"...",' +
+            '"pending":[{"id":<id>,"title":"...","summary":"...","actionVerb":"...","reasons":["..."],"deadline":"...|null","actionLabel":"..."}],' +
             '"awaiting":[{"id":<id>,"title":"...","summary":"...","reasons":["..."]}],' +
             '"fyi":[{"id":<id>,"title":"..."}]}\n\n' +
             'RULES:\n' +
@@ -339,7 +342,8 @@ export class BriefService {
             "- Put each item where its candidate's slot says. The hero may be PROMOTED from a 'pending' candidate; set hero to null when nothing is urgent.\n" +
             '- The lede opens with the volume, then names who is waiting on the user / what is urgent — editorial and specific, e.g. "Ten messages overnight. Two people are waiting on you, including Priya\'s roadmap sign-off due Thursday. Nothing else is on fire."\n' +
             '- Titles are short and action-oriented. Summaries are one concrete line. Never use bare counts like "multiple items".\n' +
-            '- The ONLY numbers you may state in the lede are the true counts given below. Do not invent or estimate any other figure (no "overnight", no made-up totals).'
+            '- The ONLY numbers you may state in the lede are the true counts given below. Do not invent or estimate any other figure (no "overnight", no made-up totals).\n' +
+            '- actionLabel (and heroActionLabel): ONLY when a candidate has a cta hint, you MAY set a short, specific, human button label that RElabels that existing action — e.g. "Check in to UA118", "Apply to the PM role", "Pay the $42 invoice". Keep it under ~24 chars, imperative. NEVER invent a url or a cta; if a candidate has no cta hint, OMIT actionLabel entirely.'
         },
         {
           role: 'user',
@@ -349,7 +353,7 @@ export class BriefService {
             `Inbox candidates (${context.length}):\n\n${JSON.stringify(context)}`
         }
       ],
-      { json: true, temperature: 0, maxTokens: 700, role: 'agent' }
+      { json: true, temperature: 0, maxTokens: 820, role: 'agent', feature: 'brief' }
     )
 
     let raw: unknown
@@ -390,6 +394,7 @@ export class BriefService {
         deadline?: string | null
         actionVerb?: string
         reasons?: string[]
+        actionLabel?: string
       }
     ): BriefItem | null => {
       const c = byId.get(id)
@@ -401,6 +406,11 @@ export class BriefService {
       // is exempt (it's an intentional promotion of a pending/action candidate).
       if (slot !== 'hero' && c.slot !== slot) return null
       used.add(id)
+      // Grounded CTA: attach the real extracted action (url stays body-sourced), relabeled by the LLM
+      // when it returned a non-empty actionLabel for this item, else the deterministic default label.
+      const actions: UiAction[] | undefined = c.primaryAction
+        ? [{ ...c.primaryAction.action, label: llmItem?.actionLabel?.trim() || c.primaryAction.defaultLabel }]
+        : undefined
       return {
         threadId: c.threadId,
         messageId: c.messageId,
@@ -412,7 +422,8 @@ export class BriefService {
         deadline: llmItem?.deadline ?? c.deadlinePhrase,
         actionVerb: llmItem?.actionVerb?.trim() || verbFor(slot),
         waitingSince: c.waitingSince,
-        score: c.score
+        score: c.score,
+        actions
       }
     }
 
@@ -425,7 +436,8 @@ export class BriefService {
         summary: llm.heroSummary,
         deadline: llm.heroDeadline ?? null,
         actionVerb: llm.heroActionVerb,
-        reasons: llm.heroReasons
+        reasons: llm.heroReasons,
+        actionLabel: llm.heroActionLabel
       })
     }
 

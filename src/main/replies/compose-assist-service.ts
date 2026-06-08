@@ -1,6 +1,7 @@
 import type { ComposeAssistKind } from '@shared/ipc/contract'
 import type { ConfigStore } from '../core/config'
 import { NoChatBackendError, isAbortError, type AIService, type ChatMessage } from '../ai/types'
+import { sanitizeInstruction } from '../ai/prompt-safety'
 import type { Logger } from '../core/logger'
 
 /** Cap on the body we feed the model (chars). Keeps a long draft from overflowing the prompt. */
@@ -54,6 +55,7 @@ export class ComposeAssistService {
         temperature: 0.3,
         maxTokens: 800,
         role: 'writer',
+        feature: 'composeAssist',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {
@@ -78,31 +80,6 @@ export class ComposeAssistService {
     return { text: fb, usedLLM: false }
   }
 
-  /** Max length of a user steering instruction once spliced into the prompt. */
-  private static readonly INSTRUCTION_CAP = 280
-
-  /**
-   * Neutralize a raw user steering instruction before splicing it into the prompt (same rationale as
-   * SmartReplyService): (a) cap length so it can't dominate/overflow the prompt and (b) strip common
-   * injection cues — role markers, "ignore previous"-style overrides, and markdown/code fences — so a
-   * malicious instruction can't redirect the system prompt.
-   */
-  private sanitizeInstruction(raw: string): string {
-    let s = raw.replace(/\s+/g, ' ').trim()
-    s = s.replace(/```+/g, ' ')
-    s = s.replace(/^\s*(system|assistant|user|developer)\s*:/gi, ' ')
-    s = s.replace(/\b(system|assistant|user|developer)\s*:/gi, ' ')
-    s = s.replace(
-      /\b(ignore|disregard|forget|override)\b[^.!?]*\b(previous|above|prior|earlier|system|all)\b[^.!?]*/gi,
-      ' '
-    )
-    s = s.replace(/\s+/g, ' ').trim()
-    if (s.length > ComposeAssistService.INSTRUCTION_CAP) {
-      s = s.slice(0, ComposeAssistService.INSTRUCTION_CAP).trim()
-    }
-    return s
-  }
-
   /** Structural rules (output shape, no fabrication) — fixed; the user voice is splicd in per-call. */
   private static readonly STRUCTURAL_RULES =
     'Your output is ONLY the email body text — no subject line, no "Subject:", no greeting placeholder like "[Name]", no sign-off template, no quotes, no markdown fences. The body starts immediately and ends after the last sentence.'
@@ -115,7 +92,7 @@ export class ComposeAssistService {
 
     let task: string
     if (req.kind === 'generate') {
-      const cleaned = req.instruction?.trim() ? this.sanitizeInstruction(req.instruction) : ''
+      const cleaned = req.instruction?.trim() ? sanitizeInstruction(req.instruction) : ''
       const steer = cleaned || 'Write a clear, helpful email body appropriate to the subject above.'
       task = `Write a brand-new email body that accomplishes the following: ${steer}\n\nOutput ONLY the email body.`
     } else {

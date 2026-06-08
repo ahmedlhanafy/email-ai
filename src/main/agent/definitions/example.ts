@@ -16,9 +16,12 @@ const SYSTEM_PROMPT =
   'code. NEVER print thread ids, message ids, or bracketed codes like [01H...] — those exist only for ' +
   'your tool calls. Do not use markdown, backticks, or asterisks. Keep it short — a few sentences.\n\n' +
   'RICH OUTPUT — when your sub-task is to triage or list several items, you SHOULD use the present tool ' +
-  'to render an interactive checklist (with open/archive/snooze/reply actions) rather than describing ' +
-  'each item in prose. Every thread id you put in a block must come from a tool result you actually ' +
-  'read — never invent ids; fabricated references are dropped. Stay focused on the handed sub-task only.'
+  'to render interactive blocks (with open/archive/snooze/reply actions) rather than describing each ' +
+  'item in prose. Use swipeable_cards when surfacing several SEPARATE emails that each need an ' +
+  'individual decision (the user acts on or dismisses each in turn); reserve checklist for BATCH actions ' +
+  'over a logically-grouped set (e.g. unsubscribing from a batch of newsletters). Every thread id you ' +
+  'put in a block must come from a tool result you actually read — never invent ids; fabricated ' +
+  'references are dropped. Stay focused on the handed sub-task only.'
 
 /**
  * EXAMPLE: a tiny built-in specialist used to validate orchestration. Registered alongside GENERAL; the

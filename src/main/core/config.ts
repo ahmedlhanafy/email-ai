@@ -58,6 +58,23 @@ export interface AppConfig {
   writerPrompt: string | null
 }
 
+/**
+ * Whether the current local time falls within the configured quiet-hours window. Minutes-since-
+ * midnight, inclusive start / exclusive end; a window that wraps past midnight (start > end) is
+ * handled. Disabled quiet-hours is never "in" the window. Single source of truth for all notifiers.
+ */
+export function inQuietHours(quietHours: QuietHours, now = new Date()): boolean {
+  const { start, end, enabled } = quietHours
+  if (!enabled) return false
+  const m = now.getHours() * 60 + now.getMinutes()
+  return start > end ? m >= start || m < end : m >= start && m < end
+}
+
+/** Whether OS notifications may be surfaced right now: globally enabled AND not inside quiet hours. */
+export function canNotify(cfg: AppConfig, now = new Date()): boolean {
+  return cfg.notificationsEnabled && !inQuietHours(cfg.quietHours, now)
+}
+
 /** Built-in default model for each cloud provider, used when an AiRoute's model is null. */
 export const CLOUD_DEFAULT_MODEL: Record<'anthropic' | 'openai', string> = {
   anthropic: 'claude-sonnet-4-6',

@@ -3,14 +3,9 @@ import type { Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
 import type { ConfigStore } from '../core/config'
 import { NoChatBackendError, isAbortError, type AIService, type ChatMessage } from '../ai/types'
+import { sanitizeInstruction } from '../ai/prompt-safety'
+import { buildThreadContext } from '../ai/thread-context'
 import type { Logger } from '../core/logger'
-
-/** Per-message body budget when assembling thread context (chars). Keeps the prompt within ctx. */
-const PER_MESSAGE_CHARS = 1200
-/** How many of the most-recent messages to include as reply context. */
-const RECENT_MESSAGES = 6
-/** Total context budget across all included messages (chars). */
-const CONTEXT_BUDGET = 6000
 
 export interface DraftReplyStreamResult {
   /** The full accumulated reply body (also streamed delta-by-delta via onDelta). */
@@ -49,7 +44,7 @@ export class SmartReplyService {
     }
 
     const subject = messages[messages.length - 1].subject || '(no subject)'
-    const context = this.buildContext(messages)
+    const context = buildThreadContext(messages)
     const signature = opts?.signature?.trim() ? opts.signature.trim() : undefined
 
     try {
@@ -62,6 +57,7 @@ export class SmartReplyService {
         maxTokens: 600,
         cacheableContext: context,
         role: 'writer',
+        feature: 'smartReply',
         ...(signal ? { signal } : {})
       })) {
         if (chunk.delta) {
@@ -87,55 +83,8 @@ export class SmartReplyService {
   }
 
   /** Subject + most-recent message bodies, oldest-first, trimmed to the context budget. */
-  private buildContext(messages: Message[]): string {
-    const recent = messages.slice(-RECENT_MESSAGES)
-    const parts: string[] = []
-    let used = 0
-    // Walk newest-first so when we hit the budget we keep the most relevant (latest) turns, then
-    // re-order oldest-first for natural reading order in the prompt.
-    for (let i = recent.length - 1; i >= 0; i--) {
-      const m = recent[i]
-      const from = m.from.name ?? m.from.email
-      const date = new Date(m.date).toISOString()
-      const body = (m.bodyText || m.snippet || '').replace(/\s+/g, ' ').trim().slice(0, PER_MESSAGE_CHARS)
-      const block = `From: ${from}\nDate: ${date}\n${body}`
-      if (used + block.length > CONTEXT_BUDGET && parts.length > 0) break
-      used += block.length
-      parts.unshift(block)
-    }
-    return parts.join('\n\n---\n\n')
-  }
-
-  /** Max length of a user steering instruction once spliced into the prompt. */
-  private static readonly INSTRUCTION_CAP = 280
-
-  /**
-   * Neutralize a raw user steering instruction before splicing it into the prompt. Ollama (and to a
-   * lesser extent cloud backends) have no built-in guardrails against prompt injection, so we (a) cap
-   * length to keep the instruction from dominating/overflowing the prompt and (b) strip common
-   * injection cues — role markers, "ignore previous"-style overrides, and markdown/code fences — so a
-   * malicious thread/instruction can't redirect the drafting system prompt.
-   */
-  private sanitizeInstruction(raw: string): string {
-    let s = raw.replace(/\s+/g, ' ').trim()
-    // Strip markdown/code fences and obvious role markers that could re-open the prompt structure.
-    s = s.replace(/```+/g, ' ')
-    s = s.replace(/^\s*(system|assistant|user|developer)\s*:/gi, ' ')
-    s = s.replace(/\b(system|assistant|user|developer)\s*:/gi, ' ')
-    // Neutralize override phrases ("ignore previous/above instructions", "disregard the system prompt").
-    s = s.replace(
-      /\b(ignore|disregard|forget|override)\b[^.!?]*\b(previous|above|prior|earlier|system|all)\b[^.!?]*/gi,
-      ' '
-    )
-    s = s.replace(/\s+/g, ' ').trim()
-    if (s.length > SmartReplyService.INSTRUCTION_CAP) {
-      s = s.slice(0, SmartReplyService.INSTRUCTION_CAP).trim()
-    }
-    return s
-  }
-
   private buildPrompt(subject: string, instruction?: string, signature?: string): ChatMessage[] {
-    const cleaned = instruction?.trim() ? this.sanitizeInstruction(instruction) : ''
+    const cleaned = instruction?.trim() ? sanitizeInstruction(instruction) : ''
     const steer = cleaned
       ? `The user's instruction for this reply: ${cleaned}`
       : 'Write a clear, helpful reply that moves the conversation forward.'

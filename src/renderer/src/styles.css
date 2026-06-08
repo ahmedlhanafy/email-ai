@@ -714,6 +714,64 @@
     height:100%; background:var(--focus); border-radius:4px; transition:width .3s ease;
   }
 
+  /* ============ Dev LLM inspector (dev-only) — embedded in the Background-processes menu ============ */
+  /* Sits below the process list inside .dev-status-panel, separated by a hairline. */
+  .dev-llm-section{ margin-top:8px; border-top:1px solid var(--line); padding-top:4px; }
+  .dev-llm-head{
+    font-size:11px; font-weight:600; letter-spacing:.04em; text-transform:uppercase;
+    color:var(--gray-2); padding:4px 6px 8px;
+  }
+  .dev-llm-empty{ font-size:12.5px; color:var(--gray-2); padding:6px; }
+  .dev-llm-list{ display:flex; flex-direction:column; }
+  /* One group per feature ("type"), separated by a hairline; the head names the type + call count. */
+  .dev-llm-group + .dev-llm-group{ border-top:1px solid var(--line-soft); }
+  .dev-llm-group-head{
+    display:flex; align-items:center; gap:7px; width:100%; padding:8px 6px 4px;
+    text-align:left; cursor:pointer; border-radius:6px;
+  }
+  .dev-llm-group-head:hover{ background:var(--sunken); }
+  .dev-llm-caret{
+    font-size:9px; line-height:1; color:var(--gray-2); width:9px; flex:0 0 auto;
+  }
+  .dev-llm-group-name{
+    font-size:11px; font-weight:600; color:var(--ink);
+    text-transform:uppercase; letter-spacing:.05em;
+  }
+  .dev-llm-group-count{
+    margin-left:auto; font-size:10.5px; color:var(--gray-2); font-variant-numeric:tabular-nums;
+  }
+  .dev-llm-row{ padding:6px 6px 8px; border-top:1px solid var(--line-soft); }
+  .dev-llm-group-head + .dev-llm-row{ border-top:0; }
+  .dev-llm-row-head{
+    display:flex; align-items:center; gap:8px; width:100%; cursor:pointer; text-align:left;
+  }
+  .dev-llm-model{
+    font-size:12px; color:var(--ink); font-weight:500;
+    overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+  }
+  .dev-llm-row.err .dev-llm-model{ color:var(--danger); }
+  .dev-llm-ago{
+    margin-left:auto; font-size:10.5px; color:var(--gray-3);
+    white-space:nowrap; flex:0 0 auto; font-variant-numeric:tabular-nums;
+  }
+  .dev-llm-meta{
+    display:flex; flex-wrap:wrap; gap:4px 12px; margin:4px 0 0 0;
+    font-size:10.5px; color:var(--gray-2); font-variant-numeric:tabular-nums;
+  }
+  .dev-llm-method{ color:var(--gray-3); }
+  .dev-llm-error{ margin-top:4px; font-size:11px; color:var(--danger); }
+  .dev-llm-raw{ margin-top:6px; }
+  .dev-llm-raw-label{
+    font-size:10px; letter-spacing:.06em; text-transform:uppercase;
+    color:var(--gray-3); margin-top:6px;
+  }
+  .dev-llm-pre{
+    margin:4px 0 0; padding:6px 8px; max-height:220px; overflow:auto;
+    font-family:ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+    font-size:11px; line-height:1.45; white-space:pre-wrap; word-break:break-word;
+    background:var(--sunken); border:1px solid var(--line-soft); border-radius:6px; color:var(--ink);
+  }
+
   /* ============ Sidebar drawer ============ */
   .scrim{
     position:absolute; inset:0; background:var(--scrim);
@@ -1916,6 +1974,74 @@
 }
 .companion-tab .ui-checklist-bulk{
   margin-top:12px; padding-top:12px; border-top:1px solid var(--line);
+}
+
+/* swipeable cards — a Tinder-style stack; drag the top card aside or act, then the next rises */
+.companion-tab .ui-swipe{ max-width:420px; margin:10px auto 0; }
+.companion-tab .ui-swipe-head{
+  display:flex; align-items:baseline; justify-content:space-between; gap:10px; margin-bottom:16px;
+}
+.companion-tab .ui-swipe-title{
+  font-family:var(--sans); font-size:10px; letter-spacing:.16em; text-transform:uppercase;
+  color:var(--gray-2);
+}
+.companion-tab .ui-swipe-progress{
+  font-family:var(--sans); font-size:11px; color:var(--gray-2); white-space:nowrap; flex:0 0 auto;
+}
+/* the stack: the live card sits in flow; the next cards are pinned behind it, fanned out */
+.companion-tab .ui-swipe-stack{ position:relative; }
+/* upcoming cards: same card, but pinned behind, fanned, recessed, and non-interactive.
+   Compound .ui-swipe-card.ui-swipe-behind so these beat the base .ui-swipe-card rule regardless of
+   source order — otherwise its position:relative leaks back in and the cards stack vertically. */
+.companion-tab .ui-swipe-card.ui-swipe-behind{
+  position:absolute; left:0; right:0; top:0; bottom:0;
+  transform-origin:50% 100%;  /* pivot at the base so the tops fan out behind the top card */
+  pointer-events:none; cursor:default; transition:none;
+  box-shadow:0 8px 18px rgba(0,0,0,.05);
+}
+.companion-tab .ui-swipe-card.ui-swipe-behind.d1{ transform:translateY(-4px) rotate(3.5deg); background:var(--highlight); z-index:1; }
+.companion-tab .ui-swipe-card.ui-swipe-behind.d2{ transform:translateY(-8px) rotate(-4.5deg); background:var(--line-soft); opacity:.9; z-index:0; }
+.companion-tab .ui-swipe-card{
+  position:relative; z-index:2; overflow:hidden;
+  border:1px solid var(--line); border-radius:14px; background:var(--paper);
+  padding:15px 17px 13px; box-shadow:0 16px 40px rgba(0,0,0,.12), 0 2px 6px rgba(0,0,0,.05);
+  cursor:grab; touch-action:pan-y; user-select:none;
+  transition:transform .22s cubic-bezier(.4,0,.2,1), opacity .22s ease;
+}
+.companion-tab .ui-swipe-card.dragging{ cursor:grabbing; }
+.companion-tab .ui-swipe-card.gone-left{ transform:translateX(-145%) rotate(-17deg) !important; opacity:0; }
+.companion-tab .ui-swipe-card.gone-right{ transform:translateX(145%) rotate(17deg) !important; opacity:0; }
+.companion-tab .ui-swipe-card .agent-email-snippet{ margin-bottom:2px; }
+/* the "Skip" stamp that fades in as you drag the card toward either edge */
+.companion-tab .ui-swipe-stamp{
+  position:absolute; top:13px; pointer-events:none;
+  font-family:var(--sans); font-size:11px; font-weight:600; letter-spacing:.12em;
+  text-transform:uppercase; color:var(--gray-1);
+  border:1.5px solid var(--gray-2); border-radius:6px; padding:3px 8px;
+}
+.companion-tab .ui-swipe-stamp.left{ left:14px; transform:rotate(-12deg); }
+.companion-tab .ui-swipe-stamp.right{ right:14px; transform:rotate(12deg); }
+.companion-tab .ui-swipe-foot{
+  display:flex; align-items:baseline; justify-content:flex-end; gap:8px; margin-top:11px;
+}
+.companion-tab .ui-swipe-hint{
+  font-family:var(--serif); font-style:italic; font-size:11.5px; color:var(--gray-2);
+}
+.companion-tab .ui-swipe-skip{
+  font-family:var(--sans); font-size:11px; letter-spacing:.04em; color:var(--gray-1);
+  padding:4px 2px; cursor:pointer;
+}
+.companion-tab .ui-swipe-skip:hover{ color:var(--ink); }
+.companion-tab .ui-swipe-done{
+  border:1px solid var(--line); border-radius:14px; background:var(--paper);
+  font-family:var(--serif); font-style:italic; font-size:13px; color:var(--gray-2);
+  text-align:center; padding:22px 0;
+}
+/* Motion is opt-out: a swipe still resolves (opacity fades, card advances), just without the slide. */
+@media (prefers-reduced-motion: reduce){
+  .companion-tab .ui-swipe-card{ transition:opacity .15s ease; }
+  .companion-tab .ui-swipe-card.gone-left,
+  .companion-tab .ui-swipe-card.gone-right{ transform:none !important; }
 }
 
 /* Inline decomposition */

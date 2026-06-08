@@ -1,5 +1,6 @@
 import { useEffect, useRef } from 'react'
 import { useStore } from '../store'
+import { LlmCallsSection } from './DevLlmPanel'
 import type { DevProcess } from '@shared/ipc/contract'
 
 /** Human-readable "Ns ago" for the last-update timestamp. */
@@ -58,6 +59,7 @@ export function DevStatusPanel({ onClose }: { onClose: () => void }): JSX.Elemen
           ))}
         </div>
       )}
+      <LlmCallsSection />
     </div>
   )
 }

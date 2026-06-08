@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import type { ThreadId } from '@shared/domain/ids'
-import type { Message } from '@shared/domain/model'
+import { selfAddressSet, type Message } from '@shared/domain/model'
 import type { Repositories } from '../storage/repositories'
 import { NoChatBackendError, type AIService, type ChatMessage } from '../ai/types'
 import { stripQuotedAndSignature } from '../ai/text-clean'
@@ -62,7 +62,8 @@ export class ReplyNeedService {
 
     // Code gate: the latest message must be INBOUND. If it's from one of the account's own addresses
     // (primary email or a send-as alias), the user already replied — nothing to draft.
-    const mine = this.myAddresses(last)
+    const account = this.repos.accounts.get(last.accountId)
+    const mine = account ? selfAddressSet([account]) : new Set<string>()
     const fromEmail = last.from.email.toLowerCase()
     if (mine.has(fromEmail)) return { needsReply: false, reason: 'latest message is mine' }
 
@@ -100,7 +101,7 @@ export class ReplyNeedService {
         ] satisfies ChatMessage[],
         // Tiny deterministic on-device JSON gate, routed through the 'small' role (Ollama by default).
         // Kept cheap by design; the verdict is combined with the heuristic below to offset a weak model.
-        { json: true, temperature: 0, maxTokens: 64, role: 'small' }
+        { json: true, temperature: 0, maxTokens: 64, role: 'small', feature: 'replyNeed' }
       )
       const parsed = replyNeedSchema.safeParse(JSON.parse(out))
       if (parsed.success) {
@@ -120,16 +121,6 @@ export class ReplyNeedService {
     }
 
     return h
-  }
-
-  /** Lowercased set of every address that counts as "me" for the message's account (email + aliases). */
-  private myAddresses(last: Message): Set<string> {
-    const account = this.repos.accounts.get(last.accountId)
-    const out = new Set<string>()
-    if (!account) return out
-    out.add(account.email.toLowerCase())
-    for (const a of account.aliases) out.add(a.toLowerCase())
-    return out
   }
 
   /** Offline fallback: needs a reply if the body asks a question or matches a request cue (subject/body). */

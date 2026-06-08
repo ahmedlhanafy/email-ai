@@ -7,6 +7,7 @@ import type { ThreadId } from '@shared/domain/ids'
 import type { AgentCitation } from '@shared/domain/agent'
 import type { BriefItem } from '@shared/domain/brief'
 import type { ReadToolOutcome, Tool, ToolRunContext } from './types'
+import { extractActions } from '../../extract/action-extractor'
 import {
   READ_MSG_CHARS,
   READ_RECENT,
@@ -51,7 +52,13 @@ function readThread(ctx: ToolRunContext, threadId: ThreadId): ReadToolOutcome {
   const blocks = recent.map((m) => {
     const from = m.from.name || m.from.email
     const body = (m.bodyText || m.snippet || '').replace(/\s+/g, ' ').trim().slice(0, READ_MSG_CHARS)
-    return `From: ${from} (${isoDate(m.date)})\n${body}`
+    // Surface the REAL extracted next-step links for this message so the agent can reference exact urls
+    // when building grounded link/calendar actions. Keep urls intact — the agent needs them verbatim.
+    const actions = extractActions(m)
+      .slice(0, 3)
+      .map((e) => `${e.action.label}${e.action.url ? ` <${e.action.url}>` : ''}`)
+    const actionsLine = actions.length ? `\nActions: ${actions.join(', ')}` : ''
+    return `From: ${from} (${isoDate(m.date)})\n${body}${actionsLine}`
   })
   const subject = recent[recent.length - 1].subject || '(no subject)'
   return {

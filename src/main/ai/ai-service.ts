@@ -39,6 +39,11 @@ export interface OnDeviceAIOptions {
   embedBackend?: 'auto' | 'hash'
   /** Sink for first-run model-download progress (host bridges it onto the 'ai:modelProgress' event). */
   onModelProgress?: (e: ModelProgressEvent) => void
+  /**
+   * Dev-only telemetry sink; forwarded to the chat backends per call so they can report sanitized
+   * LLM-call records. Undefined in prod ⇒ no capture, no overhead.
+   */
+  telemetry?: import('./telemetry').TelemetrySink
 }
 
 /** SecretStore keys for cloud BYOK chat keys. Write-only from the renderer; never read back out. */
@@ -101,6 +106,8 @@ export class OnDeviceAI implements AIService {
   private secrets: SecretStore | undefined
   /** Sink for first-run model-download progress; emitted on download/ready/fallback. */
   private onModelProgress: OnDeviceAIOptions['onModelProgress']
+  /** Dev-only telemetry sink threaded into every routed call via withModel(); undefined in prod. */
+  private telemetry: OnDeviceAIOptions['telemetry']
 
   constructor(
     cfg: AppConfig,
@@ -112,6 +119,7 @@ export class OnDeviceAI implements AIService {
     this.cfg = cfg
     this.secrets = secrets
     this.onModelProgress = opts?.onModelProgress
+    this.telemetry = opts?.telemetry
     this.hash = new HashEmbedder(cfg.embeddingDim)
     this.transformers =
       opts?.embedBackend === 'hash'
@@ -286,9 +294,12 @@ export class OnDeviceAI implements AIService {
     return { backend, model }
   }
 
-  /** Apply the resolved route model as modelOverride WITHOUT mutating the caller's opts object. */
-  private withModel(opts: ChatOptions | undefined, model: string): ChatOptions | undefined {
-    return { ...(opts ?? {}), modelOverride: model }
+  /**
+   * Apply the resolved route model as modelOverride + the dev telemetry sink WITHOUT mutating the
+   * caller's opts object. The caller's `feature` tag is preserved by the spread; the backend reads it.
+   */
+  private withModel(opts: ChatOptions | undefined, model: string): ChatOptions {
+    return { ...(opts ?? {}), modelOverride: model, telemetry: this.telemetry }
   }
 
   capabilities(): AICapabilities {

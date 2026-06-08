@@ -40,6 +40,7 @@ import { NewMailNotifier } from './heartbeat/new-mail-notifier'
 import { Notifier } from './heartbeat/notifier'
 import { SnoozeEngine } from './heartbeat/snooze-engine'
 import { DevStatusService } from './dev/dev-status-service'
+import { LlmTelemetryService } from './dev/llm-telemetry-service'
 import type { ThreadId } from '@shared/domain/ids'
 import type { IpcRequestMap, ComposeHandoff } from '@shared/ipc/contract'
 import { installApplicationMenu, menuActionsFromBus } from './platform/menu'
@@ -76,12 +77,20 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
   const sync = new SyncManager(repos, providers, core.bus, core.logger.child('sync'))
   const outbox = new OutboxEngine(repos, providers, sync, core.bus, core.logger.child('outbox'))
 
+  // Dev-only: collect sanitized LLM-call telemetry. Constructed BEFORE the AI service so its `record`
+  // sink can be injected; undefined in packaged builds ⇒ the AI service captures nothing in prod.
+  const llmTelemetry = !app.isPackaged
+    ? new LlmTelemetryService(core.bus, core.logger.child('llmtelemetry'))
+    : undefined
+
   const ai = new OnDeviceAI(
     core.config.get(),
     core.paths,
     core.logger.child('ai'),
     {
       embedBackend: 'auto',
+      // Dev-only LLM inspector sink (undefined in prod): backends report sanitized records here.
+      telemetry: llmTelemetry?.record,
       // First-run model download (hundreds of MB) progress → 'ai:modelProgress' so the renderer can
       // show a non-blocking banner instead of looking hung. Byte fields are best-effort/optional.
       onModelProgress: (e) =>
@@ -176,7 +185,8 @@ function buildAppContainer(core: CoreContainer, storage: StorageHandle): AppCont
     agent,
     heartbeat,
     snooze,
-    devStatus
+    devStatus,
+    llmTelemetry
   }
 }
 
@@ -501,6 +511,7 @@ if (!gotLock) {
     app.on('before-quit', () => container.ai.dispose?.())
     // Dev-only: clear the status aggregator's timers + bus subscriptions on quit.
     app.on('before-quit', () => container.devStatus?.dispose())
+    app.on('before-quit', () => container.llmTelemetry?.dispose())
     // Process-level crash capture -> log + 'ui:toast' error (never silent).
     wireErrorCapture(core.bus, core.logger.child('crash'))
     // A dead renderer reloads/recreates instead of leaving a blank window.

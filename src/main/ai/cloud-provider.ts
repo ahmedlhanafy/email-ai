@@ -4,11 +4,11 @@ import {
   type ChatChunk,
   type ChatMessage,
   type ChatOptions,
-  type ChatProvider,
   type ChatTool,
   type ToolChatMessage,
   type ToolStreamChunk
 } from './types'
+import { buildTelemetryReport, resolveUsage } from './telemetry'
 import type { Logger } from '../core/logger'
 import { createAnthropic, type AnthropicProvider } from '@ai-sdk/anthropic'
 import { createOpenAI, type OpenAIProvider } from '@ai-sdk/openai'
@@ -53,15 +53,6 @@ export class CloudProvider implements ChatBackend {
     private log: Logger
   ) {}
 
-  get kind(): ChatProvider {
-    return this.provider
-  }
-
-  /** Both providers support native tool-calling; we don't use it yet but report it for capabilities. */
-  get supportsTools(): boolean {
-    return true
-  }
-
   /**
    * A cheap reachability/auth probe. We avoid spending tokens: a HEAD-like request isn't offered, so
    * we just confirm a key is present and the host resolves with a tiny request guarded by a short
@@ -94,8 +85,10 @@ export class CloudProvider implements ChatBackend {
   }
 
   async *chatStream(messages: ChatMessage[], opts?: ChatOptions): AsyncIterable<ChatChunk> {
+    const startedAt = Date.now()
     const modelId = opts?.modelOverride ?? this.model
     const model = this.languageModel(modelId)
+    let text = ''
 
     const result = streamText({
       model,
@@ -104,16 +97,23 @@ export class CloudProvider implements ChatBackend {
       ...this.tuning(modelId, opts, false)
     })
 
-    for await (const delta of result.textStream) {
-      if (delta) yield { delta, done: false }
+    try {
+      for await (const delta of result.textStream) {
+        if (delta) {
+          text += delta
+          yield { delta, done: false }
+        }
+      }
+      // Surface Anthropic prompt-cache effectiveness once the stream completes: a non-zero cache_read
+      // means the cacheable context block (placed first) was reused; cache_creation is the one-time
+      // cost of writing it. Mirrors the debug log the old raw-fetch path emitted on message_start.
+      if (this.provider === 'anthropic') await this.logAnthropicUsage(result.providerMetadata)
+      await this.emitTelemetry(opts, 'chatStream', startedAt, messages, text, result, null)
+      yield { delta: '', done: true }
+    } catch (err) {
+      await this.emitTelemetry(opts, 'chatStream', startedAt, messages, text, result, err)
+      throw err
     }
-
-    // Surface Anthropic prompt-cache effectiveness once the stream completes: a non-zero cache_read
-    // means the cacheable context block (placed first) was reused; cache_creation is the one-time
-    // cost of writing it. Mirrors the debug log the old raw-fetch path emitted on message_start.
-    if (this.provider === 'anthropic') await this.logAnthropicUsage(result.providerMetadata)
-
-    yield { delta: '', done: true }
   }
 
   /**
@@ -130,6 +130,7 @@ export class CloudProvider implements ChatBackend {
     tools: ChatTool[],
     opts?: ChatOptions
   ): AsyncIterable<ToolStreamChunk> {
+    const startedAt = Date.now()
     const modelId = opts?.modelOverride ?? this.model
     const model = this.languageModel(modelId)
 
@@ -145,9 +146,13 @@ export class CloudProvider implements ChatBackend {
     })
 
     let sawToolCall = false
+    let text = ''
     for await (const part of result.fullStream) {
       if (part.type === 'text-delta') {
-        if (part.text) yield { type: 'text', delta: part.text }
+        if (part.text) {
+          text += part.text
+          yield { type: 'text', delta: part.text }
+        }
       } else if (part.type === 'tool-call') {
         // part.input is already a parsed object (the SDK assembles the streamed JSON for us); the id
         // field is toolCallId and the name field is toolName.
@@ -165,12 +170,16 @@ export class CloudProvider implements ChatBackend {
         const stopReason =
           part.finishReason === 'tool-calls' || sawToolCall ? 'tool_use' : 'end'
         if (this.provider === 'anthropic') await this.logAnthropicUsage(result.providerMetadata)
+        await this.emitTelemetry(opts, 'chatWithToolsStream', startedAt, messages, text, result, null)
         yield { type: 'done', stopReason }
         return
       } else if (part.type === 'error') {
-        throw part.error instanceof Error ? part.error : new Error(this.streamErrorText(part.error))
+        const e = part.error instanceof Error ? part.error : new Error(this.streamErrorText(part.error))
+        await this.emitTelemetry(opts, 'chatWithToolsStream', startedAt, messages, text, result, e)
+        throw e
       }
     }
+    await this.emitTelemetry(opts, 'chatWithToolsStream', startedAt, messages, text, result, null)
     yield { type: 'done', stopReason: sawToolCall ? 'tool_use' : 'end' }
   }
 
@@ -368,6 +377,43 @@ export class CloudProvider implements ChatBackend {
       maxOutputTokens: opts?.maxTokens ?? 1024,
       temperature: opts?.temperature ?? 0
     }
+  }
+
+  /**
+   * Dev-only: build + emit a sanitized telemetry record after a completed/failed stream. No-op unless
+   * a sink was injected (prod has none). NEVER includes the API key: the record is built from the
+   * request messages (role + content via serializeRequestMessages), token usage, finish reason, cache
+   * tokens, and the accumulated response text — never from the transport object or ChatOptions.
+   */
+  private async emitTelemetry(
+    opts: ChatOptions | undefined,
+    method: 'chatStream' | 'chatWithToolsStream',
+    startedAt: number,
+    requestMessages: ChatMessage[] | ToolChatMessage[],
+    responseText: string,
+    result: {
+      usage?: PromiseLike<{ inputTokens?: number; outputTokens?: number } | undefined>
+      finishReason?: PromiseLike<string | undefined>
+      providerMetadata?: PromiseLike<ProviderMetadata | undefined>
+    },
+    error: unknown
+  ): Promise<void> {
+    const sink = opts?.telemetry
+    if (!sink) return
+    const usage = await resolveUsage(result)
+    sink(
+      buildTelemetryReport({
+        startedAt,
+        provider: this.provider,
+        model: opts?.modelOverride ?? this.model,
+        feature: opts?.feature ?? 'other',
+        method,
+        requestMessages,
+        responseText,
+        usage,
+        error
+      })
+    )
   }
 
   /** Log Anthropic cache effectiveness from the result's providerMetadata once the stream finishes. */

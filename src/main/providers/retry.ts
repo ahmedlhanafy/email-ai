@@ -128,7 +128,7 @@ export interface RetryOptions {
 const defaultSleep = (ms: number): Promise<void> => new Promise((r) => setTimeout(r, ms))
 
 /** Full-jitter exponential backoff: random in [0, base * 2^(n-1)] capped at capMs. */
-export function backoffDelay(attempt: number, baseMs: number, capMs: number): number {
+function backoffDelay(attempt: number, baseMs: number, capMs: number): number {
   const expo = Math.min(capMs, baseMs * 2 ** (attempt - 1))
   return Math.floor(Math.random() * expo)
 }

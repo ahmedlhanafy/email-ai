@@ -36,6 +36,7 @@ export function BriefPane(): JSX.Element {
   const draftReply = useStore((s) => s.draftReply)
   const snoozeThread = useStore((s) => s.snoozeThread)
   const setSettings = useStore((s) => s.setSettings)
+  const dispatchUiAction = useStore((s) => s.dispatchUiAction)
 
   useEffect(() => {
     const s = useStore.getState()
@@ -129,9 +130,26 @@ export function BriefPane(): JSX.Element {
               <span>{waitingPhrase(hero.waitingSince)}</span>
             </div>
             <div className="brief-hero-actions">
-              <button type="button" className="brief-btn brief-btn-primary" onClick={() => replyTo(hero)}>
-                {hero.actionVerb} →
-              </button>
+              {hero.actions?.[0] ? (
+                // Grounded contextual CTA (e.g. Check in / Pay / RSVP) takes the primary ink button;
+                // reply demotes to a ghost beside Open thread + Snooze.
+                <>
+                  <button
+                    type="button"
+                    className="brief-btn brief-btn-primary"
+                    onClick={() => dispatchUiAction(hero.actions![0])}
+                  >
+                    {hero.actions[0].label} →
+                  </button>
+                  <button type="button" className="brief-btn brief-btn-ghost" onClick={() => replyTo(hero)}>
+                    {hero.actionVerb}
+                  </button>
+                </>
+              ) : (
+                <button type="button" className="brief-btn brief-btn-primary" onClick={() => replyTo(hero)}>
+                  {hero.actionVerb} →
+                </button>
+              )}
               <button type="button" className="brief-btn brief-btn-ghost" onClick={() => surface(hero)}>
                 Open thread
               </button>
@@ -170,9 +188,20 @@ export function BriefPane(): JSX.Element {
                   </div>
                 </div>
                 <div className="brief-pending-action">
-                  <button type="button" className="brief-link-action" onClick={() => replyTo(item)}>
-                    {item.actionVerb} →
-                  </button>
+                  {item.actions?.[0] ? (
+                    // Grounded CTA lifted from the anchor message replaces the generic reply verb.
+                    <button
+                      type="button"
+                      className="brief-link-action"
+                      onClick={() => dispatchUiAction(item.actions![0])}
+                    >
+                      {item.actions[0].label} →
+                    </button>
+                  ) : (
+                    <button type="button" className="brief-link-action" onClick={() => replyTo(item)}>
+                      {item.actionVerb} →
+                    </button>
+                  )}
                 </div>
               </div>
             ))}

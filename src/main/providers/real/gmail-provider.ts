@@ -24,7 +24,7 @@ import type { MailAccountConfig, ProviderDeps } from '../provider-registry'
 import type { Logger } from '../../core/logger'
 import { htmlToText } from './html-to-text'
 import { buildMimeMessage, generateMessageId } from './mime-builder'
-import { withRetry } from '../retry'
+import { httpStatusOf, withRetry } from '../retry'
 import { ImapIdleListener } from './imap-idle'
 
 /**
@@ -110,18 +110,6 @@ interface GmailCursor {
 }
 
 /** Minimal shape we care about from an error thrown by gaxios. */
-interface HttpishError {
-  code?: number | string
-  status?: number
-  response?: { status?: number }
-}
-
-function httpStatusOf(err: unknown): number | undefined {
-  const e = err as HttpishError
-  const code = typeof e?.code === 'string' ? Number(e.code) : e?.code
-  return e?.response?.status ?? e?.status ?? (typeof code === 'number' ? code : undefined)
-}
-
 export class GmailProvider implements MailProvider {
   readonly kind = 'google' as const
   readonly accountId: AccountId

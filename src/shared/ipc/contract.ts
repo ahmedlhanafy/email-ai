@@ -67,8 +67,11 @@ export interface IpcRequestMap {
     res: { filename: string; mimeType: string; data: string /* base64 */ }
   }
 
-  // ---- sync (Phase 2) ----
-  'sync:trigger': { req: Record<string, never>; res: { ok: true } }
+  // ---- grounded UI actions (open a body link / add an .ics invite to the calendar) ----
+  /** Open an external http(s) url (rejected otherwise) in the OS browser. */
+  'ui:openExternal': { req: { url: string }; res: { ok: boolean } }
+  /** Resolve a message's .ics attachment, write it to a temp file, and hand it to the OS calendar. */
+  'ui:addToCalendar': { req: { messageId: MessageId; attachmentId: string }; res: { ok: boolean } }
 
   // ---- ai (Phase 3) ----
   'ai:status': { req: Record<string, never>; res: AICapabilities }
@@ -471,6 +474,8 @@ export interface IpcRequestMap {
   // ---- dev status menu (dev-only) ----
   /** Pull the current background-process snapshot for the dev status menu. Empty snapshot in prod. */
   'dev:getStatus': { req: Record<string, never>; res: DevStatusSnapshot }
+  /** Pull the current LLM-call ring buffer for the dev inspector. Empty in prod. */
+  'dev:getLlmCalls': { req: Record<string, never>; res: LlmCallSnapshot }
 }
 
 /** One background/async process surfaced in the dev status menu. */
@@ -485,6 +490,59 @@ export interface DevProcess {
   count?: number
   /** epoch millis of last update (current wall-clock time) */
   updatedAt: number
+}
+
+// ---- dev LLM inspector (dev-only) ----
+
+/** Which app feature triggered an LLM call (tags a record in the dev inspector). */
+export type LlmFeature =
+  | 'brief'
+  | 'companion'
+  | 'labeling'
+  | 'nlquery'
+  | 'smartReply'
+  | 'composeAssist'
+  | 'replyNeed'
+  | 'catchup'
+  | 'decompose'
+  | 'selftest'
+  | 'other'
+
+/**
+ * One captured LLM call for the dev-only inspector. NEVER carries API keys/secrets: the backends
+ * build it from request messages (role + content only), token usage, finish reason, and the
+ * accumulated response text — never from the provider auth or the raw ChatOptions object.
+ */
+export interface LlmCallRecord {
+  /** Monotonic id assigned by the telemetry service (stable React key). */
+  id: string
+  /** Unix ms when the call STARTED. */
+  startedAt: number
+  /** Wall-clock duration of the call in ms (start → stream end / error). */
+  durationMs: number
+  provider: 'anthropic' | 'openai' | 'ollama'
+  model: string
+  feature: LlmFeature
+  /** Which AIService method produced it. */
+  method: 'chatStream' | 'chatWithToolsStream'
+  tokensIn: number | null
+  tokensOut: number | null
+  /** Anthropic prompt-cache accounting; null for non-Anthropic / unavailable. */
+  cacheReadTokens: number | null
+  cacheCreationTokens: number | null
+  /** AI SDK finishReason ('stop' | 'length' | 'tool-calls' | …); null if unavailable. */
+  finishReason: string | null
+  /** Raw request messages, role + content only (NO options object, NO keys). JSON-stringified. */
+  requestMessages: string
+  /** Raw accumulated response text. */
+  responseText: string
+  /** Error message if the call threw/streamed an error; null on success. */
+  error: string | null
+}
+
+/** The dev inspector's ring buffer of recent LLM calls (newest-first, capped). */
+export interface LlmCallSnapshot {
+  calls: LlmCallRecord[]
 }
 
 /** Full snapshot pushed to the renderer dev menu. */
@@ -643,6 +701,13 @@ export interface IpcEventMap {
    * most ~4×/sec. Emitted only in unpackaged/dev builds; the renderer's dev status menu reads it.
    */
   'dev:status': DevStatusSnapshot
+  /**
+   * Dev-only: a throttled (≤4×/sec) snapshot of the most recent LLM calls (newest-first, capped) with
+   * provider/model/feature, tokens in/out, duration, finish reason, cache tokens, raw request +
+   * response, and any error. NEVER contains API keys. Emitted only in unpackaged/dev builds; the
+   * renderer's LLM inspector reads it.
+   */
+  'dev:llmCall': LlmCallSnapshot
 }
 
 export type IpcChannel = keyof IpcRequestMap

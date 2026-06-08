@@ -43,6 +43,7 @@ export function App(): JSX.Element {
   const onAutoReplyDone = useStore((s) => s.onAutoReplyDone)
   const onModelProgress = useStore((s) => s.onModelProgress)
   const onDevStatus = useStore((s) => s.onDevStatus)
+  const onLlmCalls = useStore((s) => s.onLlmCalls)
   const hydrateCompose = useStore((s) => s.hydrateCompose)
 
   useEffect(() => {
@@ -69,6 +70,10 @@ export function App(): JSX.Element {
   // build, but the handler is dev-gated too for cleanliness.
   useIpcEvent('dev:status', (p) => {
     if (import.meta.env.DEV) onDevStatus(p)
+  })
+  // DEV-ONLY LLM inspector snapshot → Companion/Brief dev menu. Never fires in a packaged build.
+  useIpcEvent('dev:llmCall', (p) => {
+    if (import.meta.env.DEV) onLlmCalls(p)
   })
   // Always refresh drafts (not only in the Drafts folder): the reading pane surfaces a thread's
   // pending reply draft, so the global list must stay current everywhere.

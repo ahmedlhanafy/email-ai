@@ -1,4 +1,5 @@
 import type { MessageId, ThreadId } from './ids'
+import type { UiAction } from './ui-dsl'
 
 /** Which section of the brief an item belongs to. */
 export type BriefSlot = 'hero' | 'pending' | 'awaiting' | 'fyi'
@@ -24,6 +25,8 @@ export interface BriefItem {
   waitingSince: number
   /** deterministic Stage-1 priority score (stable ordering / debug) */
   score: number
+  /** grounded contextual actions (primarily a single primary 'link' CTA) extracted from the anchor message */
+  actions?: UiAction[]
 }
 
 export interface Brief {

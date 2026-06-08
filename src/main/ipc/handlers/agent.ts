@@ -1,9 +1,9 @@
-import { randomUUID } from 'crypto'
 import type { AppContainer } from '../../core/service-container'
+import { createStreamingRuns } from '../streaming-run'
 
 /**
- * Agent IPC: the Companion email-agent run loop (same runId + AbortController streaming pattern as
- * the AI handlers).
+ * Agent IPC: the Companion email-agent run loop (shares the runId + AbortController streaming lifecycle
+ * from createStreamingRuns — see streaming-run.ts).
  *
  *  - 'agent:run'     -> returns { runId } synchronously; the agent's narration, tool calls,
  *                       observations, proposals, action results, drafts, and the terminal
@@ -18,16 +18,13 @@ import type { AppContainer } from '../../core/service-container'
  * the outcome via 'agent:approve'. This keeps a single source of triage truth.
  */
 export function registerAgentHandlers(c: AppContainer): void {
-  // Active runs by runId -> their AbortController. Cleared in the producer's finally.
-  const runs = new Map<string, AbortController>()
+  const runs = createStreamingRuns(c.logger)
 
-  c.registry.handle('agent:run', ({ goal, accountIds, threadId, sessionId }) => {
-    const runId = randomUUID()
-    const ctrl = new AbortController()
-    runs.set(runId, ctrl)
-    void (async () => {
-      try {
-        await c.agent.run(
+  c.registry.handle('agent:run', ({ goal, accountIds, threadId, sessionId }) =>
+    runs.start(
+      'agent:run',
+      (runId, signal) =>
+        c.agent.run(
           runId,
           { goal, accountIds, threadId },
           (event) => {
@@ -44,24 +41,20 @@ export function registerAgentHandlers(c: AppContainer): void {
               }
             }
           },
-          ctrl.signal
-        )
-      } catch (e) {
-        // run() is internally resilient (it never throws on unavailability/cancel and emits its own
-        // terminal event), but guard so a producer fault still settles the run cleanly.
-        if (!ctrl.signal.aborted) {
-          c.logger.error('agent:run failed', e)
+          signal
+        ),
+      // run() is internally resilient (never throws on unavailability/cancel and emits its own terminal
+      // event); a non-aborted producer fault still needs a terminal event so the run settles cleanly.
+      (runId, aborted) => {
+        if (!aborted) {
           c.bus.emit('agent:event', {
             runId,
             event: { type: 'error', message: 'The agent run failed unexpectedly.' }
           })
         }
-      } finally {
-        runs.delete(runId)
       }
-    })()
-    return { runId }
-  })
+    )
+  )
 
   c.registry.handle('agent:approve', ({ runId, actionId, approved, resultSummary }) => {
     c.agent.resolveApproval(runId, actionId, approved, resultSummary)
@@ -71,7 +64,7 @@ export function registerAgentHandlers(c: AppContainer): void {
   // Cancel an in-flight run: abort the backend request and decline any approvals it's suspended on.
   // Idempotent + safe for unknown/stale runIds (no-op).
   c.registry.handle('agent:cancel', ({ runId }) => {
-    runs.get(runId)?.abort()
+    runs.cancel(runId)
     c.agent.cancelRun(runId)
     return { ok: true as const }
   })

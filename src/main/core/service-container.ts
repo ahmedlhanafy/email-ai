@@ -26,6 +26,7 @@ import type { HeartbeatService } from '../heartbeat/heartbeat-service'
 import type { Notifier } from '../heartbeat/notifier'
 import type { SnoozeEngine } from '../heartbeat/snooze-engine'
 import type { DevStatusService } from '../dev/dev-status-service'
+import type { LlmTelemetryService } from '../dev/llm-telemetry-service'
 
 /**
  * Always-present boot dependencies, constructed before any storage/service init.
@@ -72,4 +73,6 @@ export interface AppContainer extends CoreContainer {
   snooze: SnoozeEngine
   /** Dev-only background-process status aggregator (taps the bus, pushes 'dev:status'). Absent in prod. */
   devStatus?: DevStatusService
+  /** Dev-only LLM call inspector (collects sanitized AI-backend telemetry, pushes 'dev:llmCall'). Absent in prod. */
+  llmTelemetry?: LlmTelemetryService
 }

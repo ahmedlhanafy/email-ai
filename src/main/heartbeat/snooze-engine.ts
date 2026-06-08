@@ -3,7 +3,7 @@ import type { ChangeSet, ChangeSetItem } from '@shared/domain/events'
 import type { Repositories } from '../storage/repositories'
 import type { EventBus } from '../core/event-bus'
 import type { Scheduler } from '../core/scheduler'
-import type { ConfigStore } from '../core/config'
+import { canNotify, type ConfigStore } from '../core/config'
 import type { Logger } from '../core/logger'
 import type { Notifier } from './notifier'
 
@@ -35,14 +35,6 @@ export class SnoozeEngine {
     this.scheduler.cancel('snooze-sweep')
   }
 
-  private inQuietHours(): boolean {
-    const { start, end, enabled } = this.config.get().quietHours
-    if (!enabled) return false
-    const now = new Date()
-    // Minutes-since-midnight, mirroring HeartbeatService.
-    const m = now.getHours() * 60 + now.getMinutes()
-    return start > end ? m >= start || m < end : m >= start && m < end
-  }
 
   /** Snooze a thread until `untilMs`; it drops from non-snoozed listings. Emits a changeset. */
   snooze(threadId: ThreadId, untilMs: number): void {
@@ -84,7 +76,7 @@ export class SnoozeEngine {
         })
         if (n) {
           this.bus.emit('nudge:new', n)
-          if (this.config.get().notificationsEnabled && !this.inQuietHours()) {
+          if (canNotify(this.config.get())) {
             this.notifier.show('Back in your inbox', subject, { threadId })
           }
         }

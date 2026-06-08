@@ -56,13 +56,13 @@ export async function aiSuite(c: CoreContainer): Promise<Suite> {
     if (!available) {
       let threwExpected = false
       try {
-        await ai.chat([{ role: 'user', content: 'hi' }])
+        await ai.chat([{ role: 'user', content: 'hi' }], { feature: 'selftest' })
       } catch (e) {
         threwExpected = e instanceof Error && e.name === 'NoChatBackendError'
       }
       assert(threwExpected, 'expected NoChatBackendError when Ollama is down')
     } else {
-      const out = await ai.chat([{ role: 'user', content: 'Reply with the single word OK.' }])
+      const out = await ai.chat([{ role: 'user', content: 'Reply with the single word OK.' }], { feature: 'selftest' })
       assert(typeof out === 'string' && out.length > 0, 'chat returns text when available')
     }
   })

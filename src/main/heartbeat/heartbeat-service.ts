@@ -3,7 +3,7 @@ import type { Repositories, CreateReminderInput } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import type { EventBus } from '../core/event-bus'
 import type { Scheduler } from '../core/scheduler'
-import type { ConfigStore } from '../core/config'
+import { canNotify, type ConfigStore } from '../core/config'
 import type { Logger } from '../core/logger'
 import type { Notifier } from './notifier'
 
@@ -34,14 +34,6 @@ export class HeartbeatService {
     this.scheduler.cancel('heartbeat')
   }
 
-  private inQuietHours(): boolean {
-    const { start, end, enabled } = this.config.get().quietHours
-    if (!enabled) return false
-    const now = new Date()
-    // Minutes-since-midnight so the user can pick e.g. 22:30, not just whole hours.
-    const m = now.getHours() * 60 + now.getMinutes()
-    return start > end ? m >= start || m < end : m >= start && m < end
-  }
 
   runDetectorsOnce(): void {
     let raised = 0
@@ -90,8 +82,7 @@ export class HeartbeatService {
     // Always create the in-app nudge above; only the OS notification respects the notifications
     // toggle + quiet hours. The notification is raised even when no window is open (that's exactly
     // when it matters) and routes its click through to focus/recreate the window + navigate.
-    const cfg = this.config.get()
-    if (cfg.notificationsEnabled && !this.inQuietHours()) {
+    if (canNotify(this.config.get())) {
       this.notifier.show(title, detail, { threadId })
     }
     return true

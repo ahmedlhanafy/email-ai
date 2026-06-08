@@ -97,6 +97,14 @@ export interface ChatOptions {
   signal?: AbortSignal
   /** Route this call to a specific role's configured backend (config.aiRouting[role]). Defaults to 'agent'. */
   role?: import('@shared/domain/ai').AiModelRole
+  /** Dev-only inspector tag identifying the app feature that triggered this call. Defaults to 'other'. */
+  feature?: import('@shared/ipc/contract').LlmFeature
+  /**
+   * Dev-only telemetry sink. Injected by OnDeviceAI per-call; backends invoke it AFTER the stream
+   * completes (or errors) with a sanitized record. Undefined in prod ⇒ no capture, no overhead.
+   * NEVER pass the apiKey or the raw ChatOptions through here.
+   */
+  telemetry?: import('./telemetry').TelemetrySink
 }
 
 /**

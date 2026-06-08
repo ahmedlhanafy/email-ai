@@ -57,12 +57,6 @@ export const CLOUD_MODELS: Record<'anthropic' | 'openai', ModelOption[]> = {
 }
 
 /** Infer the cloud provider for a known model id (returns null for unknown/custom ids). */
-export function providerForModel(id: string): 'anthropic' | 'openai' | null {
-  if (ANTHROPIC_MODELS.some((m) => m.id === id)) return 'anthropic'
-  if (OPENAI_MODELS.some((m) => m.id === id)) return 'openai'
-  return null
-}
-
 export interface AICapabilities {
   embedModel: string
   embedDim: number
