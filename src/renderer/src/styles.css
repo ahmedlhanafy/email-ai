@@ -1789,7 +1789,28 @@
 }
 .brief-tag{ display:inline-flex; align-items:center; gap:6px; }
 .brief-tag-dot{ width:5px; height:5px; border-radius:50%; background:var(--ink); }
-.brief-pending-action{ align-self:center; }
+.brief-pending-action{ align-self:center; display:flex; align-items:center; gap:6px; }
+/* Hover-revealed, words-first dismiss control: quiet until you reach for the row. */
+.brief-dismiss{
+  font-family:var(--sans);
+  font-size:11.5px;
+  font-weight:600;
+  color:var(--gray-2);
+  background:transparent;
+  border:none;
+  cursor:pointer;
+  padding:6px 8px;
+  opacity:0;
+  transition:opacity .15s ease, color .15s ease;
+  white-space:nowrap;
+}
+.brief-pending-item:hover .brief-dismiss,
+.brief-quiet-row:hover .brief-dismiss{ opacity:1; }
+.brief-dismiss:hover{ color:var(--ink); }
+.brief-dismiss:focus-visible{ opacity:1; }
+/* Flex row so the title button keeps the width and dismiss sits at the end. */
+.brief-quiet-row{ display:flex; align-items:baseline; }
+.brief-quiet-row .brief-quiet-item{ flex:1; }
 .brief-link-action{
   font-family:var(--sans);
   font-size:12px;

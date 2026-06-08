@@ -412,6 +412,24 @@ const migrations: Migration[] = [
         CREATE INDEX idx_agent_sessions_updated ON agent_sessions(updated_at);
       `)
     }
+  },
+  {
+    version: 10,
+    name: 'brief-dismissals',
+    up: (db) => {
+      // Brief item dismissals, keyed by thread and ANCHORED to the brief item's message_id (the
+      // thread's last message id at dismiss time). While the anchor matches the thread's current last
+      // message the thread stays suppressed; when a newer message arrives the last id changes, the
+      // dismissal goes stale, and BriefService resurfaces the thread (mirrors the nudges
+      // "new triggering event re-raises" rule).
+      db.exec(`
+        CREATE TABLE brief_dismissals (
+          thread_id    TEXT PRIMARY KEY,
+          message_id   TEXT NOT NULL,
+          dismissed_at INTEGER NOT NULL
+        );
+      `)
+    }
   }
 ]
 

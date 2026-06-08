@@ -37,6 +37,7 @@ export function BriefPane(): JSX.Element {
   const snoozeThread = useStore((s) => s.snoozeThread)
   const setSettings = useStore((s) => s.setSettings)
   const dispatchUiAction = useStore((s) => s.dispatchUiAction)
+  const dismissBriefItem = useStore((s) => s.dismissBriefItem)
 
   useEffect(() => {
     const s = useStore.getState()
@@ -58,6 +59,8 @@ export function BriefPane(): JSX.Element {
   const snooze = (item: BriefItem): void => {
     void snoozeThread(item.threadId, Date.now() + SNOOZE_MS)
   }
+  // Suppress this item from the brief; it resurfaces only when a newer message arrives on the thread.
+  const dismiss = (item: BriefItem): void => void dismissBriefItem(item)
 
   // (a) first load — full-shape scaffold so the page never lands empty.
   if (briefLoading && !brief) {
@@ -156,6 +159,14 @@ export function BriefPane(): JSX.Element {
               <button type="button" className="brief-btn brief-btn-ghost" onClick={() => snooze(hero)}>
                 Snooze 3h
               </button>
+              <button
+                type="button"
+                className="brief-btn brief-btn-ghost"
+                aria-label="Dismiss from brief"
+                onClick={() => dismiss(hero)}
+              >
+                Dismiss
+              </button>
             </div>
           </div>
         ) : null}
@@ -202,6 +213,15 @@ export function BriefPane(): JSX.Element {
                       {item.actionVerb} →
                     </button>
                   )}
+                  <button
+                    type="button"
+                    className="brief-dismiss"
+                    aria-label="Dismiss from brief"
+                    title="Dismiss"
+                    onClick={() => dismiss(item)}
+                  >
+                    Dismiss
+                  </button>
                 </div>
               </div>
             ))}
@@ -218,15 +238,22 @@ export function BriefPane(): JSX.Element {
               </span>
             </div>
             {awaiting.map((item) => (
-              <button
-                type="button"
-                className="brief-quiet-item"
-                key={item.threadId}
-                onClick={() => surface(item)}
-              >
-                <span className="brief-qt">{item.title}</span>
-                <span className="brief-qm">{waitingPhrase(item.waitingSince)}</span>
-              </button>
+              // Wrapper avoids an (invalid) nested button: the row title is one button, dismiss is a sibling.
+              <div className="brief-quiet-row" key={item.threadId}>
+                <button type="button" className="brief-quiet-item" onClick={() => surface(item)}>
+                  <span className="brief-qt">{item.title}</span>
+                  <span className="brief-qm">{waitingPhrase(item.waitingSince)}</span>
+                </button>
+                <button
+                  type="button"
+                  className="brief-dismiss"
+                  aria-label="Dismiss from brief"
+                  title="Dismiss"
+                  onClick={() => dismiss(item)}
+                >
+                  Dismiss
+                </button>
+              </div>
             ))}
           </section>
         ) : null}
@@ -239,15 +266,22 @@ export function BriefPane(): JSX.Element {
               <span className="brief-count-note">low priority</span>
             </div>
             {fyi.map((item) => (
-              <button
-                type="button"
-                className="brief-quiet-item"
-                key={item.threadId}
-                onClick={() => surface(item)}
-              >
-                <span className="brief-qt">{item.title}</span>
-                <span className="brief-qm">{item.fromName}</span>
-              </button>
+              // Wrapper avoids an (invalid) nested button: the row title is one button, dismiss is a sibling.
+              <div className="brief-quiet-row" key={item.threadId}>
+                <button type="button" className="brief-quiet-item" onClick={() => surface(item)}>
+                  <span className="brief-qt">{item.title}</span>
+                  <span className="brief-qm">{item.fromName}</span>
+                </button>
+                <button
+                  type="button"
+                  className="brief-dismiss"
+                  aria-label="Dismiss from brief"
+                  title="Dismiss"
+                  onClick={() => dismiss(item)}
+                >
+                  Dismiss
+                </button>
+              </div>
             ))}
           </section>
         ) : null}

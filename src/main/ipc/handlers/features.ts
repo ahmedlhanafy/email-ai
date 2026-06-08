@@ -9,6 +9,15 @@ export function registerFeatureHandlers(c: AppContainer): void {
 
   // ---- briefing mode ----
   c.registry.handle('brief:get', ({ accountIds }) => c.brief.getBrief({ accountIds }))
+  // Persist a dismissal keyed by thread + anchor message; the brief suppresses it until a newer message arrives.
+  c.registry.handle('brief:dismiss', ({ threadId, messageId }) => {
+    c.brief.dismiss(threadId, messageId)
+    return { ok: true as const }
+  })
+  c.registry.handle('brief:undismiss', ({ threadId }) => {
+    c.brief.undismiss(threadId)
+    return { ok: true as const }
+  })
 
   // ---- email decomposition (Companion cards) ----
   c.registry.handle('email:decompose', ({ threadId }) => c.decompose.decompose(threadId))

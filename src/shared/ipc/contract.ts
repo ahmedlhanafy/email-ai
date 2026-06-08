@@ -238,6 +238,11 @@ export interface IpcRequestMap {
    *  pending on the user, threads awaiting others, and FYIs. aiAvailable:false when no chat backend
    *  is reachable (renderer shows an empty "connect AI" state — there is no extractive fallback). */
   'brief:get': { req: { accountIds?: AccountId[] }; res: BriefResult }
+  /** Dismiss a brief item: suppress its thread from the brief until a newer message arrives.
+   *  Anchored to messageId (the thread's last message id) so a fresh reply re-raises it. */
+  'brief:dismiss': { req: { threadId: ThreadId; messageId: MessageId }; res: { ok: true } }
+  /** Undo a dismissal so the thread can surface in the brief again. */
+  'brief:undismiss': { req: { threadId: ThreadId }; res: { ok: true } }
 
   // ---- reminders + nudges (Phase 6) ----
   'reminders:list': { req: Record<string, never>; res: Reminder[] }

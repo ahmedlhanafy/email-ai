@@ -28,7 +28,7 @@ import type { AICapabilities, OllamaModelInfo } from '@shared/domain/ai'
 import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
 import type { Digest } from '@shared/domain/digest'
-import type { Brief } from '@shared/domain/brief'
+import type { Brief, BriefItem } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
 import type { AgentEvent } from '@shared/domain/agent'
@@ -114,12 +114,17 @@ const EMPTY_SEARCH: SearchViewState = {
   runId: 0
 }
 
-/** A transient toast in the on-screen stack. `undoToken` (when set) wires an Undo affordance. */
+/**
+ * A transient toast in the on-screen stack. An Undo affordance is shown when either `undoToken`
+ * (server-side, replayed via mail:undo) or `onUndo` (a client-side restore callback) is set.
+ */
 export interface Toast {
   id: string
   level: 'info' | 'success' | 'error'
   message: string
   undoToken?: string
+  /** client-side Undo: run this to reverse the action (e.g. resurface a dismissed brief item). */
+  onUndo?: () => void | Promise<void>
 }
 
 export interface ChatTurn {
@@ -664,6 +669,10 @@ interface AppState {
   setBriefMode: (on: boolean) => void
   /** Fetch (or regenerate) the AI Brief. Sets briefAiAvailable=false when no model is connected. */
   loadBrief: () => Promise<void>
+  /** Dismiss an item from the brief: removed optimistically, then suppressed until a newer message arrives on the thread. */
+  dismissBriefItem: (item: BriefItem) => Promise<void>
+  /** Undo a prior dismissal so the thread can resurface in the brief. */
+  undismissBriefItem: (item: BriefItem) => Promise<void>
   loadNudges: () => Promise<void>
   refreshNudges: () => Promise<void>
   dismissNudge: (id: string) => Promise<void>
@@ -1378,7 +1387,7 @@ export const useStore = create<AppState>((set, get) => ({
 
   // ---- toasts ----
   pushToast(t) {
-    const toast: Toast = { id: t.id ?? crypto.randomUUID(), level: t.level, message: t.message, ...(t.undoToken ? { undoToken: t.undoToken } : {}) }
+    const toast: Toast = { id: t.id ?? crypto.randomUUID(), level: t.level, message: t.message, ...(t.undoToken ? { undoToken: t.undoToken } : {}), ...(t.onUndo ? { onUndo: t.onUndo } : {}) }
     set((s) => ({ toasts: [...s.toasts, toast] }))
   },
 
@@ -2032,6 +2041,53 @@ export const useStore = create<AppState>((set, get) => ({
       else set({ brief: null, briefAiAvailable: false })
     } finally {
       set({ briefLoading: false })
+    }
+  },
+
+  async dismissBriefItem(item) {
+    // Optimistically rebuild the brief in state without the item so the UI updates instantly,
+    // then persist. The dismissal is anchored to messageId (the thread's last message) so the
+    // thread resurfaces once a newer message arrives and the anchor goes stale.
+    const b = get().brief
+    if (b) {
+      const drop = (arr: BriefItem[]): BriefItem[] => arr.filter((x) => x.threadId !== item.threadId)
+      const hero = b.hero && b.hero.threadId === item.threadId ? null : b.hero
+      const pending = drop(b.pending)
+      const awaiting = drop(b.awaiting)
+      const fyi = drop(b.fyi)
+      set({
+        brief: {
+          ...b,
+          hero,
+          pending,
+          awaiting,
+          fyi,
+          counts: {
+            total: (hero ? 1 : 0) + pending.length + awaiting.length + fyi.length,
+            pending: pending.length,
+            awaiting: awaiting.length,
+            fyi: fyi.length
+          }
+        }
+      })
+    }
+    try {
+      await invoke('brief:dismiss', { threadId: item.threadId, messageId: item.messageId })
+      // Soft delete: offer an Undo that resurfaces the thread (deletes the dismissal + reloads).
+      get().pushToast({ level: 'success', message: 'Dismissed from your brief', onUndo: () => get().undismissBriefItem(item) })
+    } catch (e) {
+      // On failure, surface the error and reload to undo the optimistic removal.
+      get().pushToast({ level: 'error', message: errMsg(e) })
+      void get().loadBrief()
+    }
+  },
+
+  async undismissBriefItem(item) {
+    try {
+      await invoke('brief:undismiss', { threadId: item.threadId })
+      await get().loadBrief()
+    } catch (e) {
+      get().pushToast({ level: 'error', message: errMsg(e) })
     }
   },
 

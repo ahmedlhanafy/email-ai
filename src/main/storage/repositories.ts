@@ -7,6 +7,7 @@ import { MessagesRepo } from './repos/messages'
 import { SyncStateRepo } from './repos/sync-state'
 import { RemindersRepo } from './repos/reminders'
 import { NudgesRepo } from './repos/nudges'
+import { BriefDismissalsRepo } from './repos/brief-dismissals'
 import { SessionsRepo } from './repos/sessions'
 import { DraftsRepo } from './repos/drafts'
 import { OutboxRepo } from './repos/outbox'
@@ -22,6 +23,7 @@ export { MessagesRepo, type UpsertMessageInput } from './repos/messages'
 export { SyncStateRepo, type SyncStateDTO } from './repos/sync-state'
 export { RemindersRepo, type CreateReminderInput } from './repos/reminders'
 export { NudgesRepo } from './repos/nudges'
+export { BriefDismissalsRepo } from './repos/brief-dismissals'
 export { SessionsRepo } from './repos/sessions'
 export { DraftsRepo, type UpsertDraftInput } from './repos/drafts'
 export { OutboxRepo, type OutboxStatus, type OutboxItem } from './repos/outbox'
@@ -36,6 +38,7 @@ export class Repositories {
   readonly search: SearchRepo
   readonly reminders: RemindersRepo
   readonly nudges: NudgesRepo
+  readonly briefDismissals: BriefDismissalsRepo
   readonly sessions: SessionsRepo
   readonly drafts: DraftsRepo
   readonly outbox: OutboxRepo
@@ -50,6 +53,7 @@ export class Repositories {
     this.syncState = new SyncStateRepo(db)
     this.reminders = new RemindersRepo(db)
     this.nudges = new NudgesRepo(db)
+    this.briefDismissals = new BriefDismissalsRepo(db)
     this.sessions = new SessionsRepo(db)
     this.drafts = new DraftsRepo(db)
     this.outbox = new OutboxRepo(db)

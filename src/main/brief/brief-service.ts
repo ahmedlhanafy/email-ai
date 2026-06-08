@@ -1,5 +1,5 @@
 import { z } from 'zod'
-import type { AccountId } from '@shared/domain/ids'
+import type { AccountId, MessageId, ThreadId } from '@shared/domain/ids'
 import type { Brief, BriefItem, BriefResult, BriefSlot } from '@shared/domain/brief'
 import { selfAddressSet, type Message } from '@shared/domain/model'
 import type { UiAction } from '@shared/domain/ui-dsl'
@@ -142,10 +142,29 @@ export class BriefService {
     return { aiAvailable: true, brief }
   }
 
+  /**
+   * Dismiss a brief item: persist it keyed by threadId + the item's (last) messageId so the thread is
+   * suppressed until a NEWER message arrives (which changes the last id and makes the dismissal stale).
+   */
+  dismiss(threadId: ThreadId, messageId: MessageId): void {
+    this.repos.briefDismissals.dismiss(threadId, messageId)
+    this.lastBrief = null // invalidate the cache so the next get regenerates without the dismissed item
+  }
+
+  /** Undo a dismissal so the thread can resurface in the next brief. */
+  undismiss(threadId: ThreadId): void {
+    this.repos.briefDismissals.undismiss(threadId)
+    this.lastBrief = null // invalidate the cache so the next get regenerates with the thread back
+  }
+
   /** Stage 1: retrieve inbox threads, extract signals, slot, score, and keep the top K. */
   private buildCandidates(accountIds: AccountId[] | undefined, now: number): Candidate[] {
     const threads = this.repos.threads.list({ accountIds, folder: 'inbox', limit: 150 })
     const selfSet = selfAddressSet(this.repos.accounts.list())
+    // User-dismissed threads, keyed `${threadId}:${messageId}` against the thread's LAST message id.
+    // A dismissal goes stale the moment a newer message lands (the last id changes), so the thread
+    // naturally resurfaces — we only suppress while the anchor still matches.
+    const dismissed = this.repos.briefDismissals.dismissedKeys()
 
     const scored: Candidate[] = []
     for (const t of threads) {
@@ -156,6 +175,7 @@ export class BriefService {
       if (msgs.length === 0) continue
 
       const last = msgs[msgs.length - 1]
+      if (dismissed.has(`${t.id}:${last.id}`)) continue // user-dismissed; suppress until a newer message
       const isSelf = (m: Message): boolean => selfSet.has(m.from.email.toLowerCase())
       const lastIsInbound = !isSelf(last)
       const lastInbound = [...msgs].reverse().find((m) => !isSelf(m)) ?? null

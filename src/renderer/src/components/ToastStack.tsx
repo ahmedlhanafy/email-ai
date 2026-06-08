@@ -22,11 +22,13 @@ function ToastItem({ toast }: { toast: Toast }): JSX.Element {
   const dismissToast = useStore((s) => s.dismissToast)
   const undoToast = useStore((s) => s.undoToast)
 
+  const undoable = !!toast.undoToken || !!toast.onUndo
+
   useEffect(() => {
-    const ttl = toast.undoToken ? UNDO_DISMISS_MS : DISMISS_MS
+    const ttl = undoable ? UNDO_DISMISS_MS : DISMISS_MS
     const h = setTimeout(() => dismissToast(toast.id), ttl)
     return () => clearTimeout(h)
-  }, [toast.id, toast.undoToken, dismissToast])
+  }, [toast.id, undoable, dismissToast])
 
   // Errors are interruption-worthy (use role=alert / assertive); success/info politely announce.
   const assertive = toast.level === 'error'
@@ -37,12 +39,19 @@ function ToastItem({ toast }: { toast: Toast }): JSX.Element {
       aria-live={assertive ? 'assertive' : 'polite'}
     >
       <span className="toast-msg">{toast.message}</span>
-      {toast.undoToken ? (
+      {undoable ? (
         <button
           type="button"
           className="toast-undo"
           aria-label={`Undo: ${toast.message}`}
-          onClick={() => void undoToast(toast.id, toast.undoToken as string)}
+          onClick={() => {
+            // Server-token undo (mail:undo) takes precedence; otherwise run the client-side restore.
+            if (toast.undoToken) void undoToast(toast.id, toast.undoToken)
+            else {
+              dismissToast(toast.id)
+              void toast.onUndo?.()
+            }
+          }}
         >
           Undo
         </button>
