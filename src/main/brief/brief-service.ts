@@ -35,6 +35,15 @@ const CACHE_TTL_MS = 5 * 60_000
 const DEADLINE_RE = /\b(by|before|due|deadline|EOD|end of day|tomorrow|today|asap|urgent|blocking|sign-?off|respond by)\b/i
 /** Subject/snippet escalators that bump the deterministic score. */
 const ESCALATION_RE = /(blocking|blocked|sign-?off|urgent|asap)/i
+/**
+ * Automated account/security housekeeping — verify-a-sign-in, security alerts, password resets, OTP
+ * codes. These are no-reply notices the user will glance at but never owes a reply to, so they must
+ * never read as "pending on you" or anchor the hero, no matter how breathless the copy ("secure the
+ * account NOW"). They drop to FYI: still visible, never the top of the brief. Genuine human messages
+ * with real stakes (a recruiter, a leader, a customer waiting on a reply) own the hero instead.
+ */
+const ACCOUNT_NOTICE_RE =
+  /\b(verify (your |the )?(account|identity|email|sign-?in|device|it was you)|verification code|new (sign-?in|device sign|log-?in)|we noticed a new (sign-?in|device|log-?in)|signed in (from|on a)|security alert|suspicious (sign-?in|activity|log-?in)|unusual (sign-?in|activity|log-?in)|confirm (your |it was )?(you|email|account|identity)|password (reset|change|was changed)|reset your password|two-?factor|one-?time (code|password|passcode)|\bOTP\b|was this you)\b/i
 
 /** One deterministic Stage-1 candidate: the real thread/message anchors plus extracted signals. */
 interface Candidate {
@@ -196,10 +205,19 @@ export class BriefService {
       const deadlineCue = !!deadlineMatch
       const deadlinePhrase = deadlineMatch ? this.surroundingPhrase(inboundText, deadlineMatch) : null
 
+      // Automated account/security notice: classified on the actual subject+body, not the sender, since
+      // these mails routinely spoof a human "from". You can't reply to a sign-in alert, so it is never a
+      // conversation that owes you a reply — it's housekeeping you'll verify on your own time.
+      const accountNotice = lastIsInbound && ACCOUNT_NOTICE_RE.test(`${last.subject} ${inboundText}`)
+
       // ---- slot ----
       let slot: BriefSlot
       if (!lastIsInbound && hasPriorInbound && ageMs > DAY_MS) {
         slot = 'awaiting'
+      } else if (accountNotice) {
+        // Force account/security notices to FYI regardless of how the labeler tagged them — a "verify
+        // your sign-in" must never sit under "pending on you" as if a person were waiting.
+        slot = 'fyi'
       } else if (lastIsInbound && (!aiCategory || !FYI_CATEGORIES.has(aiCategory))) {
         slot = 'pending'
       } else if (aiCategory && FYI_CATEGORIES.has(aiCategory)) {
@@ -226,7 +244,10 @@ export class BriefService {
         (deadlineCue ? 35 : 0) +
         (directlyAddressed ? 20 : 0) +
         Math.min(ageDays * 5, 30) +
-        (escalates ? 25 : 0)
+        (escalates ? 25 : 0) +
+        // Sink account/security notices well below any genuine human thread — the "now"/"urgent" copy in
+        // these mails otherwise lights up the deadline/escalation boosts and floats them to the top.
+        (accountNotice ? -120 : 0)
 
       // ---- waitingSince anchor ----
       const waitingSince =
@@ -238,13 +259,16 @@ export class BriefService {
 
       // ---- human-readable reason tags ----
       const tags: string[] = []
-      if (lastIsInbound) tags.push('Needs reply')
+      if (accountNotice) tags.push('Account notice')
+      else if (lastIsInbound) tags.push('Needs reply')
       if (slot === 'awaiting') tags.push('Waiting on them')
       if (deadlineCue) tags.push('Has a deadline')
       if (directlyAddressed) tags.push('Addressed to you')
       if (unread) tags.push('Unread')
-      if (escalates) tags.push('Flagged urgent')
-      if (aiCategory) tags.push(aiCategory)
+      if (escalates && !accountNotice) tags.push('Flagged urgent')
+      // Skip the AI category tag on account notices: a sign-in alert the labeler tagged "Action needed"
+      // would otherwise contradict the "Account notice / FYI" framing we just gave it.
+      if (aiCategory && !accountNotice) tags.push(aiCategory)
 
       const fromAddr = (lastIsInbound ? lastInbound?.from : last.from) ?? last.from
       scored.push({
@@ -360,6 +384,7 @@ export class BriefService {
             '- ONLY use ids from the provided candidates. NEVER invent ids, people, topics, or facts.\n' +
             '- Use each id AT MOST ONCE across hero/pending/awaiting/fyi.\n' +
             "- Put each item where its candidate's slot says. The hero may be PROMOTED from a 'pending' candidate; set hero to null when nothing is urgent.\n" +
+            '- The hero is reserved for a genuine human message with real stakes — a person waiting on the user, a recruiter/leader/customer/business thread, a real human-set deadline. NEVER make an automated account or security notice (verify-a-sign-in, password reset, OTP code, "secure your account"), a receipt, or a newsletter the hero — those are FYI no matter how urgent the copy sounds. Prefer hero:null over promoting one of them.\n' +
             '- The lede opens with the volume, then names who is waiting on the user / what is urgent — editorial and specific, e.g. "Ten messages overnight. Two people are waiting on you, including Priya\'s roadmap sign-off due Thursday. Nothing else is on fire."\n' +
             '- Titles are short and action-oriented. Summaries are one concrete line. Never use bare counts like "multiple items".\n' +
             '- The ONLY numbers you may state in the lede are the true counts given below. Do not invent or estimate any other figure (no "overnight", no made-up totals).\n' +
@@ -420,6 +445,9 @@ export class BriefService {
       const c = byId.get(id)
       if (!c) return null // anti-hallucination: id not in candidate map
       if (used.has(id)) return null // dedupe across slots
+      // The hero is a genuine human message with real stakes. An FYI candidate — an automated account
+      // notice, a newsletter, a receipt — is never hero material, even if the model nominates one.
+      if (slot === 'hero' && c.slot === 'fyi') return null
       // Re-ground direction: Stage-1's deterministic slot is authoritative for non-hero items, so the
       // model can't flip an 'awaiting' (you're waiting on them) into 'pending' (you owe a reply) — that
       // inversion would render an awaiting thread under "Also pending on you" with a "Reply" verb. Hero
