@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Catch me up</title>
+<style>
+  :root {
+    --ink: #16161a;
+    --ink-soft: #3a3a40;
+    --ink-mute: #76767e;
+    --line: #e6e6e9;
+    --line-soft: #f0f0f2;
+    --paper: #fbfbfa;
+    --card: #ffffff;
+    --focus: #2f6df6;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: ui-serif, Georgia, "Times New Roman", serif;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+  }
+  .wrap {
+    max-width: 720px;
+    margin: 0 auto;
+    padding: 72px 28px 120px;
+  }
+  .masthead {
+    border-bottom: 1px solid var(--ink);
+    padding-bottom: 14px;
+    margin-bottom: 8px;
+  }
+  .kicker {
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.18em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+    margin: 0 0 10px;
+  }
+  .title {
+    font-size: 40px;
+    line-height: 1.08;
+    letter-spacing: -0.02em;
+    margin: 0;
+    font-weight: 600;
+  }
+  .dateline {
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    font-size: 12px;
+    color: var(--ink-mute);
+    margin: 12px 0 36px;
+    display: flex;
+    gap: 14px;
+    align-items: baseline;
+  }
+  .dateline .count { color: var(--ink); }
+  .lede {
+    font-size: 21px;
+    line-height: 1.5;
+    color: var(--ink);
+    margin: 0 0 48px;
+    letter-spacing: -0.01em;
+  }
+  .lede strong { font-weight: 600; }
+  .group {
+    border-top: 1px solid var(--line);
+    padding: 22px 0;
+    display: grid;
+    grid-template-columns: 168px 1fr;
+    gap: 20px;
+  }
+  .group:last-child { border-bottom: 1px solid var(--line); }
+  .group-label {
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    font-size: 12px;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ink-mute);
+    padding-top: 3px;
+  }
+  .group-summary {
+    font-size: 17px;
+    color: var(--ink-soft);
+    margin: 0;
+  }
+  .priority .group-label { color: var(--ink); font-weight: 600; }
+  .priority .group-summary { color: var(--ink); }
+  .footer {
+    margin-top: 48px;
+    font-family: ui-sans-serif, -apple-system, "Segoe UI", system-ui, sans-serif;
+    font-size: 11px;
+    letter-spacing: 0.04em;
+    color: var(--ink-mute);
+    text-transform: uppercase;
+  }
+  @media (max-width: 560px) {
+    .wrap { padding: 48px 20px 80px; }
+    .title { font-size: 30px; }
+    .lede { font-size: 18px; }
+    .group { grid-template-columns: 1fr; gap: 6px; }
+    .group-summary { font-size: 16px; }
+  }
+</style>
+</head>
+<body>
+  <main class="wrap">
+    <header class="masthead">
+      <p class="kicker">Catch me up</p>
+      <h1 class="title">The Brief</h1>
+    </header>
+    <div class="dateline">
+      <span class="count">361 messages · last two weeks</span>
+      <span class="count">34 need action</span>
+    </div>
+
+    <p class="lede">
+      361 messages landed in the last two weeks, and <strong>34 need action</strong>.
+      The sharpest items are Jordan Park's instruction to declare a SEV-1 and post the
+      checkout outage to the status page, eBay's new-device alert, and AirPros Energy's
+      $8,282.39 invoice. Lena Whitfield is also waiting on your board-deck tech section by
+      Thursday, while Jordan Avery and Zach Walter are still in your reply queue.
+    </p>
+
+    <section class="groups">
+      <article class="group priority">
+        <div class="group-label">Action needed</div>
+        <p class="group-summary">Jordan Park wants a SEV-1 declared and the checkout outage posted publicly, eBay flagged a new sign-in, AirPros Energy sent an $8,282.39 invoice, and Lauren T is waiting for a yes/no on the GitHub community membership.</p>
+      </article>
+
+      <article class="group priority">
+        <div class="group-label">Awaiting reply</div>
+        <p class="group-summary">Jordan Avery is waiting on a quick question, Zach Walter sent the Figma prep guide after your call, Priya Nair reported checkout-api at 38% errors, and Dana's care team posted a new MyChart message.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">Meeting</div>
+        <p class="group-summary">Marcus Webb scheduled the INC-2291 postmortem review for Thursday at 10:00, and Peterson &amp; Franklin Dentistry asked you to save Thursday, July 2 at 11:00 for an office visit.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">Receipt</div>
+        <p class="group-summary">Amazon shipped and delivered your Logitech MX Keys S for Mac, USPS shows mail delivery updates, and AirPros Energy issued invoice i14173 with an $8,282.39 balance due.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">Newsletter</div>
+        <p class="group-summary">AI Tinkerers announced a Seattle AI Dev Tools session on July 13, Apple kicked off WWDC26 coverage, and Goddard School sent an Otters class conjunctivitis exposure notice dated June 8.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">Social</div>
+        <p class="group-summary">Lena Whitfield needs your tech section for the board deck by Thursday, James Wu pitched Simple Retro for team retros, and Statuspage marked the Helix Labs checkout incident resolved.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">FYI</div>
+        <p class="group-summary">CI/CD Bot says checkout-api v4.18.2 reached production with no SLO regressions, Helix Security Bot auto-locked an admin account after 14 failed Okta logins, and Apple sent WWDC keynote timing for 10 am PT and 1 pm PT.</p>
+      </article>
+
+      <article class="group">
+        <div class="group-label">Interviews</div>
+        <p class="group-summary">Rippling reminded you about tomorrow's interview, Zach Walter shared the Figma interview prep guide, and Clay, Decagon, Scribd, and GitHub careers all sent application or role updates.</p>
+      </article>
+    </section>
+
+    <p class="footer">8 groups · generated from your catch-up digest</p>
+  </main>
+</body>
+</html>
