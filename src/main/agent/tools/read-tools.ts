@@ -45,8 +45,10 @@ async function searchMail(
 
 /** read_thread: the most-recent messages (trimmed) as sender/date/body lines + their citations. */
 function readThread(ctx: ToolRunContext, threadId: ThreadId): ReadToolOutcome {
-  const all = ctx.repos.messages.listByThread(threadId)
-  if (all.length === 0) return { observation: `No thread ${threadId}.`, citations: [] }
+  const all = ctx.repos.messages.listByThread(threadId, ctx.accountIds)
+  if (all.length === 0) {
+    return { observation: `Thread ${threadId} not found in the current account scope.`, citations: [] }
+  }
   const recent = all.slice(-READ_RECENT)
   const citations = recent.map(toCitation)
   const blocks = recent.map((m) => {

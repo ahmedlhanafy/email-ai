@@ -24,6 +24,7 @@ const SCROLL_THRESHOLD = 600
 
 export function InboxPane(): JSX.Element {
   const accounts = useStore((s) => s.accounts)
+  const selectedAccountId = useStore((s) => s.selectedAccountId)
   const threads = useStore((s) => s.threads)
   const activeFolder = useStore((s) => s.activeFolder)
   const snoozedView = useStore((s) => s.snoozedView)
@@ -44,7 +45,9 @@ export function InboxPane(): JSX.Element {
   const loadMoreThreads = useStore((s) => s.loadMoreThreads)
   const selectedThreadId = useStore((s) => s.selectedThreadId)
 
-  const firstName = (accounts[0]?.displayName ?? 'there').trim().split(/\s+/)[0]
+  // Greet whoever's in scope: the selected account when one is chosen, else the first account.
+  const greetAccount = accounts.find((a) => a.id === selectedAccountId) ?? accounts[0]
+  const firstName = (greetAccount?.displayName ?? 'there').trim().split(/\s+/)[0]
   const folderTitle = snoozedView ? 'Snoozed' : activeFolder ? FOLDER_TITLES[activeFolder] : 'All mail'
   const isDrafts = !snoozedView && activeFolder === 'drafts'
 

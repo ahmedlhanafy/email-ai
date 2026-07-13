@@ -2510,3 +2510,55 @@
     opacity:.7;
   }
 }
+
+/* ============ Sidebar account selector ============ */
+/* Turns the static `.sb-acct` header into a scope dropdown. The outer `.sb-acct` keeps its position
+   and padding (unchanged layout); only the inner content becomes an interactive button + popover. */
+.sb-acct-wrap{ position:relative; -webkit-app-region:no-drag; }
+.sb-acct-btn{
+  -webkit-app-region:no-drag;
+  display:flex; align-items:center; gap:8px; width:100%;
+  padding-right:34px; text-align:left; cursor:pointer;
+  background:transparent; border:0; border-radius:8px;
+}
+.sb-acct-now{ flex:1; min-width:0; display:block; }
+.sb-acct-btn .nm{
+  font-family:var(--serif); font-size:16px; font-weight:500; line-height:1.2;
+  color:var(--ink);
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.sb-acct-btn .em{
+  font-family:var(--sans); font-size:12px; color:var(--gray-2); margin-top:2px;
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.sb-acct-chev{
+  font-size:13px; line-height:1; color:var(--gray-2); flex:none;
+  transform:translateY(-1px);
+}
+.sb-acct-btn:focus-visible{ outline:2px solid var(--focus); outline-offset:2px; }
+
+.sb-acct-menu{
+  position:absolute; top:calc(100% + 6px); left:0; right:0;
+  z-index:80; -webkit-app-region:no-drag;
+  background:var(--paper); border:1px solid var(--line);
+  border-radius:10px; box-shadow:0 18px 48px rgba(0,0,0,.20);
+  padding:5px; display:flex; flex-direction:column;
+}
+.sb-acct-opt{
+  display:flex; align-items:center; gap:10px; width:100%;
+  background:transparent; border:0; border-radius:7px;
+  padding:7px 10px; cursor:pointer; text-align:left;
+}
+.sb-acct-opt:hover{ background:var(--sunken); }
+.sb-acct-opt.active{ background:var(--sunken); }
+.sb-acct-opt-text{ flex:1; min-width:0; display:block; }
+.sb-acct-opt .nm{
+  font-family:var(--sans); font-size:13px; font-weight:500; color:var(--ink);
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.sb-acct-opt .em{
+  font-family:var(--sans); font-size:11px; color:var(--gray-2); margin-top:1px;
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.sb-acct-check{ flex:none; width:12px; font-size:12px; color:var(--ink); text-align:center; }
+.sb-acct-opt:focus-visible{ outline:2px solid var(--focus); outline-offset:-2px; }

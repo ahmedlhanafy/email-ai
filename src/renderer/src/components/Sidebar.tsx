@@ -1,10 +1,11 @@
-import { useEffect } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import './sidebar.css'
 import { useStore } from '../store'
 import { SidebarResizeHandle } from './SidebarResizeHandle'
 import { WELL_KNOWN_FOLDERS } from '@shared/domain/model'
 import type { Label, WellKnownFolder } from '@shared/domain/model'
 import type { SessionSummary, SessionGroup } from '@shared/domain/sessions'
+import type { AccountId } from '@shared/domain/ids'
 
 /**
  * The single, adaptive left rail. ONE component for the whole app: a shared account header at the top,
@@ -370,9 +371,126 @@ function SessionsNav(): JSX.Element {
   )
 }
 
+/** Strip provider/mock suffix like "Ahmed (Gmail · mock)" → "Ahmed" for a clean header. */
+function cleanName(name: string | undefined): string {
+  return (name ?? 'Account').replace(/\s*\([^)]*\)\s*$/, '')
+}
+
+/**
+ * Account scope selector. Replaces the static account header with a dropdown: "All accounts" plus
+ * one row per connected account. Picking a row sets the store's `selectedAccountId` (null = All),
+ * which scopes the relevant IPC calls. Popover closes on outside click / Escape, mirroring SnoozeMenu.
+ */
+function AccountSelector(): JSX.Element {
+  const accounts = useStore((s) => s.accounts)
+  const selectedAccountId = useStore((s) => s.selectedAccountId)
+  const setSelectedAccount = useStore((s) => s.setSelectedAccount)
+
+  const [open, setOpen] = useState(false)
+  const wrapRef = useRef<HTMLDivElement>(null)
+  const btnRef = useRef<HTMLButtonElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onDoc = (e: MouseEvent): void => {
+      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent): void => {
+      if (e.key === 'Escape') {
+        e.stopPropagation()
+        setOpen(false)
+        btnRef.current?.focus()
+      }
+    }
+    // Defer the doc listener so the opening click doesn't immediately close it.
+    const id = window.setTimeout(() => document.addEventListener('mousedown', onDoc), 0)
+    document.addEventListener('keydown', onKey, true)
+    return () => {
+      window.clearTimeout(id)
+      document.removeEventListener('mousedown', onDoc)
+      document.removeEventListener('keydown', onKey, true)
+    }
+  }, [open])
+
+  const selected = accounts.find((a) => a.id === selectedAccountId) ?? null
+  const headName = selected ? cleanName(selected.displayName) : 'All accounts'
+  const headEmail = selected
+    ? selected.email
+    : `${accounts.length} ${accounts.length === 1 ? 'inbox' : 'inboxes'}`
+
+  const pick = (id: AccountId | null): void => {
+    void setSelectedAccount(id)
+    setOpen(false)
+    btnRef.current?.focus()
+  }
+
+  return (
+    <div className="sb-acct-wrap" ref={wrapRef}>
+      <button
+        ref={btnRef}
+        type="button"
+        className="btn-reset sb-acct-btn"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <span className="sb-acct-now">
+          <span className="nm">{headName}</span>
+          <span className="em">{headEmail}</span>
+        </span>
+        <span aria-hidden="true" className="sb-acct-chev">
+          ⌄
+        </span>
+      </button>
+
+      {open ? (
+        <div role="menu" aria-label="Switch account scope" className="sb-acct-menu">
+          <button
+            type="button"
+            role="menuitemradio"
+            aria-checked={selectedAccountId == null}
+            className={'btn-reset sb-acct-opt' + (selectedAccountId == null ? ' active' : '')}
+            onClick={() => pick(null)}
+          >
+            <span className="sb-acct-opt-text">
+              <span className="nm">All accounts</span>
+              <span className="em">
+                {accounts.length} {accounts.length === 1 ? 'inbox' : 'inboxes'}
+              </span>
+            </span>
+            <span aria-hidden="true" className="sb-acct-check">
+              {selectedAccountId == null ? '✓' : ''}
+            </span>
+          </button>
+          {accounts.map((a) => {
+            const active = a.id === selectedAccountId
+            return (
+              <button
+                key={a.id}
+                type="button"
+                role="menuitemradio"
+                aria-checked={active}
+                className={'btn-reset sb-acct-opt' + (active ? ' active' : '')}
+                onClick={() => pick(a.id)}
+              >
+                <span className="sb-acct-opt-text">
+                  <span className="nm">{cleanName(a.displayName)}</span>
+                  <span className="em">{a.email}</span>
+                </span>
+                <span aria-hidden="true" className="sb-acct-check">
+                  {active ? '✓' : ''}
+                </span>
+              </button>
+            )
+          })}
+        </div>
+      ) : null}
+    </div>
+  )
+}
+
 export function Sidebar(): JSX.Element {
   const tab = useStore((s) => s.tab)
-  const accounts = useStore((s) => s.accounts)
   const sidebarOpen = useStore((s) => s.sidebarOpen)
   const setSidebar = useStore((s) => s.setSidebar)
   const setSettings = useStore((s) => s.setSettings)
@@ -385,10 +503,6 @@ export function Sidebar(): JSX.Element {
   useEffect(() => {
     if (tab === 'companion') void loadSessions()
   }, [tab, loadSessions])
-
-  const account = accounts[0]
-  // Strip provider/mock suffix like "Ahmed (Gmail · mock)" → "Ahmed" for a clean header.
-  const accountName = (account?.displayName ?? 'Account').replace(/\s*\([^)]*\)\s*$/, '')
 
   // In the Focus overlay drawer, navigating closes it; when docked it stays put.
   const closeAfterNav = (): void => {
@@ -406,10 +520,7 @@ export function Sidebar(): JSX.Element {
         aria-label="Sidebar"
       >
         <div className="sb-acct">
-          <div className="now">
-            <div className="nm">{accountName}</div>
-            <div className="em">{account?.email ?? ''}</div>
-          </div>
+          <AccountSelector />
         </div>
 
         {tab === 'companion' ? <SessionsNav /> : <MailboxNav closeAfterNav={closeAfterNav} />}

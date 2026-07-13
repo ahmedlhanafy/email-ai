@@ -157,10 +157,16 @@ export class MessagesRepo {
     return r ? this.hydrate(r) : null
   }
 
-  listByThread(threadId: ThreadId): Message[] {
+  listByThread(threadId: ThreadId, accountIds?: AccountId[]): Message[] {
+    const params: unknown[] = [threadId]
+    let accountClause = ''
+    if (accountIds && accountIds.length > 0) {
+      accountClause = ` AND account_id IN (${accountIds.map(() => '?').join(',')})`
+      params.push(...accountIds)
+    }
     const rows = this.db
-      .prepare(`SELECT * FROM messages WHERE thread_id = ? ORDER BY date`)
-      .all(threadId) as MessageRow[]
+      .prepare(`SELECT * FROM messages WHERE thread_id = ?${accountClause} ORDER BY date`)
+      .all(...params) as MessageRow[]
     return rows.map((r) => this.hydrate(r))
   }
 

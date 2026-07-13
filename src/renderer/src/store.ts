@@ -46,6 +46,13 @@ import {
 } from './components/richText'
 
 /**
+ * Fold the active account scope into an IPC payload: a specific account narrows to `{ accountIds: [id] }`;
+ * null ("All accounts") passes nothing, so the main-process services see all accounts.
+ */
+const acctScope = (id: AccountId | null): { accountIds?: AccountId[] } =>
+  id ? { accountIds: [id] } : {}
+
+/**
  * The single top-bar 3-way mode switcher. 'list' = the inbox+detail panes; 'focus' = the full-width AI
  * Brief (the old briefMode); 'companion' = the full Companion agent tab (sessions sidebar + workspace).
  * `briefMode` is kept mirrored from this (briefMode === tab==='focus') so existing brief-reading
@@ -483,6 +490,8 @@ interface AppState {
   addingAccount: ProviderFamily | null
   /** last account add/remove error message, surfaced in onboarding/settings */
   accountError: string | null
+  /** Inbox/brief/companion scope: a specific account, or null for "All accounts". */
+  selectedAccountId: AccountId | null
   /** available demo personas (demo:listPersonas), loaded at init; drives the onboarding chooser */
   demoPersonas: DemoPersonaInfo[]
   /** persona id currently being spun up via demo:create, or null when idle */
@@ -516,6 +525,8 @@ interface AppState {
   addAccount: (provider: ProviderFamily) => Promise<void>
   reconnectAccount: (accountId: AccountId) => Promise<void>
   removeAccount: (accountId: AccountId) => Promise<void>
+  /** Set the active account scope (null = all). Re-fetches threads, brief, and catch-up for the new scope. */
+  setSelectedAccount: (id: AccountId | null) => Promise<void>
   /** Load the demo personas list (called in init). */
   loadDemoPersonas: () => Promise<void>
   /** Spin up a seeded demo account for a persona (mirrors addAccount, no OAuth). */
@@ -900,6 +911,7 @@ export const useStore = create<AppState>((set, get) => ({
   nudgesOpen: false,
   addingAccount: null,
   accountError: null,
+  selectedAccountId: null,
   demoPersonas: [],
   creatingDemo: null,
   injectingDemo: false,
@@ -1120,10 +1132,25 @@ export const useStore = create<AppState>((set, get) => ({
     else set({ detail: null, selectedThreadId: null })
   },
 
+  async setSelectedAccount(id) {
+    set({ selectedAccountId: id })
+    await get().refreshThreads()
+    const first = get().threads[0]
+    if (first) await get().selectThread(first.id, false)
+    else set({ detail: null, selectedThreadId: null })
+    if (get().tab === 'focus') void get().loadBrief()
+    void get().loadCatchup()
+  },
+
   async refreshThreads() {
     // First page; pagination resets. `threadsHasMore` is true iff the page came back full.
     if (get().snoozedView) {
-      const threads = await invoke('mail:listThreads', { limit: PAGE_SIZE, offset: 0, snoozed: true })
+      const threads = await invoke('mail:listThreads', {
+        limit: PAGE_SIZE,
+        offset: 0,
+        snoozed: true,
+        ...acctScope(get().selectedAccountId)
+      })
       set({ threads, threadsHasMore: threads.length >= PAGE_SIZE, threadsLoadingMore: false })
       return
     }
@@ -1131,7 +1158,8 @@ export const useStore = create<AppState>((set, get) => ({
     const threads = await invoke('mail:listThreads', {
       limit: PAGE_SIZE,
       offset: 0,
-      ...(folder ? { folder } : {})
+      ...(folder ? { folder } : {}),
+      ...acctScope(get().selectedAccountId)
     })
     set({ threads, threadsHasMore: threads.length >= PAGE_SIZE, threadsLoadingMore: false })
   },
@@ -1145,11 +1173,17 @@ export const useStore = create<AppState>((set, get) => ({
     const offset = s.threads.length
     try {
       const page = s.snoozedView
-        ? await invoke('mail:listThreads', { limit: PAGE_SIZE, offset, snoozed: true })
+        ? await invoke('mail:listThreads', {
+            limit: PAGE_SIZE,
+            offset,
+            snoozed: true,
+            ...acctScope(get().selectedAccountId)
+          })
         : await invoke('mail:listThreads', {
             limit: PAGE_SIZE,
             offset,
-            ...(s.activeFolder ? { folder: s.activeFolder } : {})
+            ...(s.activeFolder ? { folder: s.activeFolder } : {}),
+            ...acctScope(get().selectedAccountId)
           })
       // Append, de-duping against optimistic patches / overlaps with the prior page.
       const seen = new Set(get().threads.map((t) => t.id))
@@ -1678,7 +1712,10 @@ export const useStore = create<AppState>((set, get) => ({
     const pendingTurn: ChatTurn = { id: pendingId, role: 'assistant', content: '', pending: true }
     set((s) => ({ chat: [...s.chat, userTurn, pendingTurn], chatAsking: true }))
     try {
-      const { runId } = await invoke('ask:queryStream', { question: q })
+      const { runId } = await invoke('ask:queryStream', {
+        question: q,
+        ...acctScope(get().selectedAccountId)
+      })
       set((s) => ({
         askRunId: runId,
         chat: s.chat.map((t) => (t.id === pendingId ? { ...t, runId } : t))
@@ -1769,7 +1806,8 @@ export const useStore = create<AppState>((set, get) => ({
     try {
       const { runId } = await invoke('agent:run', {
         goal: g,
-        ...(sessionId ? { sessionId } : {})
+        ...(sessionId ? { sessionId } : {}),
+        ...acctScope(get().selectedAccountId)
       })
       // Stamp the run with its server id; events keyed on runId now match (stale guard).
       set((s) =>
@@ -2135,7 +2173,10 @@ export const useStore = create<AppState>((set, get) => ({
   async loadCatchup() {
     set({ catchupLoading: true })
     try {
-      const catchup = await invoke('catchup:get', { sinceHours: 24 * 14 })
+      const catchup = await invoke('catchup:get', {
+        sinceHours: 24 * 14,
+        ...acctScope(get().selectedAccountId)
+      })
       set({ catchup })
     } finally {
       set({ catchupLoading: false })
@@ -2157,7 +2198,7 @@ export const useStore = create<AppState>((set, get) => ({
   async loadBrief() {
     set({ briefLoading: true })
     try {
-      const res = await invoke('brief:get', {})
+      const res = await invoke('brief:get', { ...acctScope(get().selectedAccountId) })
       if (res.aiAvailable) set({ brief: res.brief, briefAiAvailable: true })
       else set({ brief: null, briefAiAvailable: false })
     } finally {
