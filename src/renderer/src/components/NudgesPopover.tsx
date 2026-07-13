@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState } from 'react'
 import { useStore } from '../store'
 import { SNOOZE_PRESETS, fmtWhen } from './snooze'
 import { useFocusTrap } from '../a11y/useFocusTrap'
+import { NUDGE_BELL_ID } from './TitleBar'
 import type { NudgeKind } from '@shared/domain/reminders'
 import type { ThreadId } from '@shared/domain/ids'
 import './nudges-popover.css'
@@ -69,9 +70,13 @@ export function NudgesPopover(): JSX.Element | null {
   useEffect(() => {
     if (!nudgesOpen) return
     const onDown = (e: MouseEvent): void => {
-      if (panelRef.current && !panelRef.current.contains(e.target as Node)) {
-        setNudges(false)
-      }
+      const target = e.target as Node
+      if (panelRef.current && panelRef.current.contains(target)) return
+      // The bell owns the open/close toggle. Ignore clicks on it here, otherwise this handler closes
+      // the popover on mousedown and the bell's click then reopens it — so it never closes from the bell.
+      const bell = document.getElementById(NUDGE_BELL_ID)
+      if (bell && bell.contains(target)) return
+      setNudges(false)
     }
     document.addEventListener('mousedown', onDown, true)
     return () => document.removeEventListener('mousedown', onDown, true)

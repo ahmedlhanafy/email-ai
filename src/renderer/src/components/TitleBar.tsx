@@ -23,6 +23,7 @@ export function TitleBar(): JSX.Element {
   const tab = useStore((s) => s.tab)
   const setTab = useStore((s) => s.setTab)
   const nudges = useStore((s) => s.nudges)
+  const nudgesOpen = useStore((s) => s.nudgesOpen)
   const setNudges = useStore((s) => s.setNudges)
   const setSidebar = useStore((s) => s.setSidebar)
   // DEV-ONLY background-process status menu.
@@ -68,7 +69,8 @@ export function TitleBar(): JSX.Element {
           id={NUDGE_BELL_ID}
           className="btn-reset tb-bell"
           aria-label="Notifications"
-          onClick={() => setNudges(true)}
+          aria-expanded={nudgesOpen}
+          onClick={() => setNudges(!nudgesOpen)}
         >
           <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden="true">
             <path
