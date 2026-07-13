@@ -29,11 +29,15 @@ import {
  * `@ai-sdk/openai`). CHAT-ONLY by privacy decision: embeddings never leave the device, so this
  * backend has no embed() and OnDeviceAI keeps owning embeddings.
  *
- * Anthropic: a single cacheable system block carries ChatOptions.cacheableContext with
- * cacheControl: ephemeral (prompt caching), placed FIRST + stable so the cache prefix is reused;
- * the per-call behavioral instruction + jsonInstruction come AFTER and are NOT cached. OpenAI: the
- * context is folded into a system message and the reasoning-model tuning (max output tokens /
- * reasoning effort / no temperature) is mapped onto providerOptions.openai.
+ * Anthropic prompt caching has two breakpoints. (1) Plain chat (buildPlainMessages): a single
+ * cacheable system block carries ChatOptions.cacheableContext with cacheControl: ephemeral (default
+ * 5-min), placed FIRST + stable so the cache prefix is reused; the per-call behavioral instruction +
+ * jsonInstruction come AFTER and are NOT cached. (2) Agent tool-loop (buildToolMessages): the static
+ * system+tools prefix is cached with a 1h ephemeral breakpoint on the first system block (the agent's
+ * system prompt), which also covers the preceding tool definitions — reused across all loop steps and
+ * resumed session turns, which are minutes-to-idle-gaps apart. OpenAI: the context is folded into a
+ * system message and the reasoning-model tuning (max output tokens / reasoning effort / no
+ * temperature) is mapped onto providerOptions.openai.
  *
  * JSON/jsonSchema is honored by INSTRUCTING the model (no provider response_format here; consumers
  * still zod-validate and salvage on drift, exactly like the Ollama path).
@@ -275,6 +279,18 @@ export class CloudProvider implements ChatBackend {
    * Tool-loop messages -> AI SDK ModelMessages. assistant turns carry text + tool-call parts; tool
    * turns become tool messages of tool-result parts; system/user pass through. The cacheableContext
    * is prepended as an ephemeral-cached system block (Anthropic), same approach as buildPlainMessages.
+   *
+   * Static-prefix caching (Anthropic): the agent re-sends a ~3.3-3.8K-token static prefix (its system
+   * prompt + the 12 tool defs) on every loop step (up to maxSteps/turn) and on every resumed session
+   * turn. The SDK renders the request as tools -> system -> messages, so a single ephemeral breakpoint
+   * on the FIRST system block caches the tool definitions AND that system prompt as one prefix, reused
+   * across all loop steps and session turns. We place that breakpoint with ttl:'1h' (FIX 3) because
+   * interactive agent turns are minutes apart and sessions resume after long idle gaps — the default
+   * 5-min ephemeral window would expire between turns. When cacheableContext is supplied it already
+   * carries its own (default 5-min) breakpoint as the first system block; absent that, we attach the
+   * 1h breakpoint to the agent's static system prompt (messages[0]) instead. Exactly ONE static
+   * breakpoint either way; later system messages are never marked. buildToolMessages is private and
+   * only called from chatWithToolsStream (the agent tool-path), so this scoping is safe.
    */
   private buildToolMessages(messages: ToolChatMessage[], opts?: ChatOptions): ModelMessage[] {
     const out: ModelMessage[] = []
@@ -289,9 +305,24 @@ export class CloudProvider implements ChatBackend {
       out.push({ role: 'system', content: `Reference context:\n${opts.cacheableContext}` })
     }
 
+    // For Anthropic, when no cacheableContext provided its own leading breakpoint, the static
+    // system+tools prefix still needs caching: mark the FIRST system block from `messages` (the
+    // agent's static system prompt) with a 1h ephemeral breakpoint. Only the first one.
+    const cacheStaticPrefix = this.provider === 'anthropic' && !opts?.cacheableContext
+    let staticBreakpointPlaced = false
+
     for (const m of messages) {
       if (m.role === 'system') {
-        out.push({ role: 'system', content: m.content })
+        if (cacheStaticPrefix && !staticBreakpointPlaced) {
+          staticBreakpointPlaced = true
+          out.push({
+            role: 'system',
+            content: m.content,
+            providerOptions: { anthropic: { cacheControl: { type: 'ephemeral', ttl: '1h' } } }
+          })
+        } else {
+          out.push({ role: 'system', content: m.content })
+        }
       } else if (m.role === 'user') {
         out.push({ role: 'user', content: m.content })
       } else if (m.role === 'assistant') {
@@ -416,20 +447,34 @@ export class CloudProvider implements ChatBackend {
     )
   }
 
-  /** Log Anthropic cache effectiveness from the result's providerMetadata once the stream finishes. */
+  /**
+   * Log Anthropic cache effectiveness from the result's providerMetadata once the stream finishes.
+   *
+   * @ai-sdk/anthropic v3's streaming metadata.anthropic only exposes `cacheCreationInputTokens`
+   * camelCase at the top level — `cacheReadInputTokens` is NOT surfaced there (it lives only inside
+   * `iterations[]` on compaction). The reliable cache-read count is the raw provider `usage` object
+   * the SDK passes through verbatim, where it's snake_case `cache_read_input_tokens` (and
+   * `cache_creation_input_tokens`). So read cache_read from usage.cache_read_input_tokens, and prefer
+   * whichever cache_creation field is populated. ProviderMetadata is loosely typed (Record-ish), so we
+   * narrow defensively and never throw.
+   */
   private async logAnthropicUsage(
     metadataPromise: PromiseLike<ProviderMetadata | undefined> | undefined
   ): Promise<void> {
     try {
       const metadata = metadataPromise ? await metadataPromise : undefined
       const anth = metadata?.anthropic as
-        | { cacheReadInputTokens?: number; cacheCreationInputTokens?: number }
+        | {
+            cacheReadInputTokens?: number
+            cacheCreationInputTokens?: number
+            usage?: { cache_read_input_tokens?: number; cache_creation_input_tokens?: number }
+          }
         | undefined
       if (!anth) return
-      this.log.debug(
-        `anthropic usage: cache_read=${anth.cacheReadInputTokens ?? 0} ` +
-          `cache_creation=${anth.cacheCreationInputTokens ?? 0}`
-      )
+      const cacheRead = anth.usage?.cache_read_input_tokens ?? anth.cacheReadInputTokens ?? 0
+      const cacheCreation =
+        anth.cacheCreationInputTokens ?? anth.usage?.cache_creation_input_tokens ?? 0
+      this.log.debug(`anthropic usage: cache_read=${cacheRead} cache_creation=${cacheCreation}`)
     } catch {
       // never let usage logging break a completed stream
     }
