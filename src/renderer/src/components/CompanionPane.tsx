@@ -1,4 +1,5 @@
-import { Fragment, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { useStore } from '../store'
 import { AiEmptyState } from './AiEmptyState'
 import { relTime } from './util'
@@ -185,6 +186,138 @@ function EmailCard({ citation }: { citation: AgentCitation }): JSX.Element {
   )
 }
 
+/**
+ * Derive a short display name from an AgentCitation.from string ("Name <email>" or a bare email),
+ * used as the label on a compact citation chip. Visual truncation is left to CSS (ellipsis + max-width)
+ * so the full string stays available for the chip's title tooltip.
+ */
+function citationName(from: string): string {
+  const raw = (from ?? '').trim()
+  const named = raw.match(/^\s*"?([^"<]*?)"?\s*<([^>]+)>\s*$/)
+  let label: string
+  if (named) {
+    label = named[1].trim() || named[2].trim()
+  } else if (raw.includes('@')) {
+    label = raw.split('@')[0]
+  } else {
+    label = raw
+  }
+  return label.trim() ? label.trim() : 'Unknown sender'
+}
+
+const CITE_POP_WIDTH = 300
+
+interface PopCoords {
+  left: number
+  top: number
+  placement: 'below' | 'above'
+}
+
+/**
+ * A compact sender-name pill for one cited message. Hovering (or focusing) the pill reveals a floating
+ * popover holding the full <EmailCard/> (reused verbatim).
+ *
+ * The popover is PORTALED to <body> with position:fixed rather than absolutely positioned inside the
+ * timeline. Each timeline step carries `animation: cr-rise … both`, and fill-mode:both leaves a
+ * persistent stacking context in Blink — so an in-flow absolute popover (any z-index) is trapped below
+ * later sibling steps, and the scrolling timeline would also clip it near the viewport edge. Fixed +
+ * portal escapes both. A 120ms hide delay plus mouse handlers on the popover itself bridge the chip→card
+ * gap so it doesn't flicker. The card only mounts while open.
+ */
+function CitationChip({ citation }: { citation: AgentCitation }): JSX.Element {
+  const [coords, setCoords] = useState<PopCoords | null>(null)
+  const wrapRef = useRef<HTMLSpanElement | null>(null)
+  const hideTimer = useRef<number | null>(null)
+  const open = coords !== null
+
+  const place = (): void => {
+    const wrap = wrapRef.current
+    if (!wrap) return
+    const r = wrap.getBoundingClientRect()
+    const vw = window.innerWidth
+    const vh = window.innerHeight
+    const width = Math.min(CITE_POP_WIDTH, vw * 0.78)
+    // Anchor under the chip's left edge, but clamp so the card never leaves the viewport (8px gutter).
+    const left = Math.max(8, Math.min(r.left, vw - width - 8))
+    // Flip above when there isn't room below for an approximate card height.
+    const below = vh - r.bottom > 190 || r.bottom < vh / 2
+    setCoords({ left, top: below ? r.bottom : r.top, placement: below ? 'below' : 'above' })
+  }
+
+  const show = (): void => {
+    if (hideTimer.current) {
+      clearTimeout(hideTimer.current)
+      hideTimer.current = null
+    }
+    place()
+  }
+  const scheduleHide = (): void => {
+    hideTimer.current = window.setTimeout(() => setCoords(null), 120)
+  }
+
+  // While open, keep the fixed popover pinned to the chip on scroll/resize (closing on a big jump would
+  // be jarring mid-hover); capture:true catches the inner timeline scroller, not just window.
+  useEffect(() => {
+    if (!open) return
+    const reposition = (): void => place()
+    window.addEventListener('scroll', reposition, true)
+    window.addEventListener('resize', reposition)
+    return () => {
+      window.removeEventListener('scroll', reposition, true)
+      window.removeEventListener('resize', reposition)
+    }
+  }, [open])
+
+  useEffect(() => {
+    return () => {
+      if (hideTimer.current) clearTimeout(hideTimer.current)
+    }
+  }, [])
+
+  return (
+    <span className="agent-cite-chip-wrap" ref={wrapRef}>
+      <button
+        type="button"
+        className="agent-cite-chip"
+        title={citation.from}
+        aria-haspopup="dialog"
+        aria-expanded={open}
+        onMouseEnter={show}
+        onMouseLeave={scheduleHide}
+        onFocus={show}
+        onBlur={scheduleHide}
+        onKeyDown={(e) => {
+          if (e.key === 'Escape' && open) {
+            e.stopPropagation()
+            setCoords(null)
+            ;(e.currentTarget as HTMLButtonElement).blur()
+          }
+        }}
+      >
+        {citationName(citation.from)}
+      </button>
+      {coords
+        ? createPortal(
+            <div
+              className={'agent-cite-pop ' + coords.placement}
+              role="dialog"
+              style={{ left: coords.left, top: coords.top }}
+              onMouseEnter={show}
+              onMouseLeave={scheduleHide}
+            >
+              <EmailCard citation={citation} />
+            </div>,
+            // Portal up to the .companion-tab root (a sibling of the timeline scroller), NOT into the
+            // timeline itself — that escapes the per-step stacking context while keeping the card's
+            // .companion-tab-scoped styles matching. position:fixed pulls it out of the flex flow so the
+            // host's height:100%/display:flex can't stretch it.
+            wrapRef.current?.closest('.companion-tab') ?? document.body
+          )
+        : null}
+    </span>
+  )
+}
+
 type ToolStepVM = Extract<AgentStepVM, { kind: 'tool' }>
 
 /** Strip leaked thread/message ULIDs (and a trailing "to") from a tool label so chips read as prose. */
@@ -238,9 +371,14 @@ function ToolGroup({ tool, members }: { tool: string; members: ToolStepVM[] }): 
         <div className="agent-tool-body">
           {members.map((m) => (
             <Fragment key={m.id}>
-              {/* Prefer the cited mail cards; fall back to the prose only for text-only tools. */}
+              {/* Cited mail collapses to a wrapping row of sender pills (hover → full card popover);
+                  fall back to the prose only for text-only tools. */}
               {m.citations?.length ? (
-                m.citations.map((c) => <EmailCard key={c.messageId} citation={c} />)
+                <div className="agent-cite-chips">
+                  {m.citations.map((c) => (
+                    <CitationChip key={c.messageId} citation={c} />
+                  ))}
+                </div>
               ) : m.summary ? (
                 <p className="agent-obs">{cleanAgentText(m.summary)}</p>
               ) : null}
