@@ -1,6 +1,15 @@
 import type { AccountId, MessageId, ThreadId } from './ids'
 
-export type SyncPhase = 'idle' | 'backfill' | 'incremental' | 'needs_full_resync' | 'error'
+// 'auth_error' is a TERMINAL failure distinct from the transient 'error': the account's token is dead
+// (revoked/expired/invalid_grant) and only a user re-sign-in fixes it. The renderer surfaces a
+// persistent "reconnect" prompt for it rather than treating it as a retryable blip.
+export type SyncPhase =
+  | 'idle'
+  | 'backfill'
+  | 'incremental'
+  | 'needs_full_resync'
+  | 'error'
+  | 'auth_error'
 
 export interface ChangeSetItem {
   messageId: MessageId

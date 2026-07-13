@@ -912,11 +912,14 @@ export const useStore = create<AppState>((set, get) => ({
   drafts: [],
 
   async init() {
-    const [accounts, labels] = await Promise.all([
+    const [accounts, labels, syncStatuses] = await Promise.all([
       invoke('mail:listAccounts', {}),
-      invoke('mail:listLabels', {})
+      invoke('mail:listLabels', {}),
+      // Seed current sync status so a dead-token account's reconnect banner shows on launch, rather
+      // than waiting for the next (heavily backed-off) sync to re-emit 'sync:status'.
+      invoke('mail:syncStatus', {})
     ])
-    set({ accounts, labels, ready: true })
+    set({ accounts, labels, syncStatuses, ready: true })
     await get().refreshThreads()
     await Promise.all([
       get().loadNudges(),

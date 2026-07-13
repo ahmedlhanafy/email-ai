@@ -229,6 +229,26 @@ export async function syncSuite(c: CoreContainer): Promise<Suite> {
     assertEqual(repos.syncState.get(accountId)!.phase, 'error', 'still backed off, no recovery yet')
   })
 
+  await s.check('auth failure parks the account in the terminal auth_error phase', async () => {
+    // Use the second account (mock-microsoft): it synced cleanly above so no backoff is armed, and its
+    // accounts row exists (sync_state FKs to it). The transient test already backed off the first one.
+    const accountId = providers.all()[1].cfg.id
+    const dead = {
+      connect: () => Promise.resolve({ email: 'x', displayName: 'x', aliases: [] }),
+      backfill: () => Promise.reject(new Error('invalid_grant')),
+      changesSince: () => Promise.reject(new Error('invalid_grant'))
+    } as unknown as MockProvider
+
+    // Cursor present → incremental path; the dead token rejects changesSince with invalid_grant.
+    repos.syncState.save(accountId, { cursor: '0' })
+    await sync.syncAccount(accountId, dead)
+    assertEqual(
+      repos.syncState.get(accountId)!.phase,
+      'auth_error',
+      'dead token parks the account in auth_error (not the retryable error phase)'
+    )
+  })
+
   db.close()
   for (const suffix of ['', '-wal', '-shm']) {
     try {

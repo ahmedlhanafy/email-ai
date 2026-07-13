@@ -233,6 +233,10 @@ export class GmailProvider implements MailProvider {
       auth.setCredentials(tokens)
       this.storeTokens(tokens)
       this.gmail = google.gmail({ version: 'v1', auth })
+      // Drop any cached gmail client built on the old token, and revive an IMAP listener that
+      // auth-blocked itself on the dead token (no-op on first sign-in: watch() hasn't run yet).
+      this.imapUser = null
+      this.imap?.retryNow()
     } finally {
       server.close()
     }

@@ -33,6 +33,13 @@ import type { DecomposeResult } from '../domain/decompose'
 export interface IpcRequestMap {
   // ---- mail (Phase 2) ----
   'mail:listAccounts': { req: Record<string, never>; res: Account[] }
+  /**
+   * Current sync status for every account, read on renderer init. The live 'sync:status' event can be
+   * emitted (e.g. a startup auth failure) before the renderer mounts and subscribes; this query seeds
+   * the initial state so a dead-token account's reconnect prompt shows immediately, not only after the
+   * next (heavily backed-off) sync attempt fires another event.
+   */
+  'mail:syncStatus': { req: Record<string, never>; res: SyncStatus[] }
 
   // ---- account management (Phase 2/8) ----
   // 'accounts:list' is intentionally NOT defined: 'mail:listAccounts' already covers it.

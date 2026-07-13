@@ -6,6 +6,13 @@ export function registerMailHandlers(c: AppContainer): void {
 
   c.registry.handle('mail:listAccounts', () => repos.accounts.list())
 
+  // Current per-account sync status, read once on renderer init (see contract note). Derives each from
+  // persisted sync_state so a dead-token ('auth_error') account is known even if its live event landed
+  // before the renderer subscribed.
+  c.registry.handle('mail:syncStatus', () =>
+    repos.accounts.list().map((a) => c.sync.statusFor(a.id))
+  )
+
   c.registry.handle('mail:listThreads', ({ accountIds, limit, offset, folder, snoozed }) =>
     repos.threads.list({ accountIds, limit, offset, folder, snoozed })
   )

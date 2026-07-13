@@ -113,8 +113,11 @@ export class SyncManager {
       `sync failed for ${accountId} (${kind}, status ${err.status ?? 'n/a'}, failure #${failures}); backing off ${delay}ms`,
       err.message
     )
-    this.repos.syncState.save(accountId, { phase: 'error' })
-    this.bus.emit('sync:progress', { accountId, phase: 'error', done: 0, total: null })
+    // Persist a TERMINAL 'auth_error' for dead tokens so the renderer can show a persistent reconnect
+    // prompt; transient failures keep the retryable 'error' phase.
+    const phase = kind === 'auth' ? 'auth_error' : 'error'
+    this.repos.syncState.save(accountId, { phase })
+    this.bus.emit('sync:progress', { accountId, phase, done: 0, total: null })
     this.emitStatus(accountId)
 
     // Toast once we're past a transient blip (or immediately for an auth failure, which won't fix itself).
@@ -136,7 +139,7 @@ export class SyncManager {
     if (!this.backoff.has(accountId)) return
     this.backoff.delete(accountId)
     const st = this.repos.syncState.get(accountId)
-    if (st?.phase === 'error') {
+    if (st?.phase === 'error' || st?.phase === 'auth_error') {
       this.repos.syncState.save(accountId, { phase: st.cursor ? 'incremental' : 'idle' })
     }
     this.log.info(`account ${accountId} recovered; backoff cleared`)

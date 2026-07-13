@@ -1,5 +1,6 @@
 import { ImapFlow } from 'imapflow'
 import type { Logger } from '../../core/logger'
+import { classifyError } from '../retry'
 
 /** Fresh credentials, fetched on every (re)connect — Gmail OAuth access tokens expire ~1h. */
 interface ImapAuth {
@@ -47,6 +48,14 @@ export class ImapIdleListener {
   private failures = 0
   /** Guards 'error'/'close' from double-scheduling a reconnect for the same dead connection. */
   private reconnectQueued = false
+  /**
+   * Set when a connect attempt failed with an AUTH-class error (e.g. invalid_grant — the account's
+   * token is dead). Retrying the same dead token is futile, so we STOP the reconnect loop instead of
+   * hammering Gmail every few minutes. Cleared (and the loop revived) by retryNow() after a re-sign-in
+   * mints a fresh token. While set, the 30s REST poll is failing for the SAME reason — so this is NOT
+   * graceful degradation; the account needs the user to reconnect.
+   */
+  private authBlocked = false
 
   constructor(opts: ImapIdleListenerOptions) {
     this.auth = opts.auth
@@ -64,6 +73,7 @@ export class ImapIdleListener {
     this.stopped = false
     // Fresh start owns a fresh backoff cycle — never inherit failures from a prior run.
     this.failures = 0
+    this.authBlocked = false
     // Fire-and-forget — must not block watch(). connect() is fully self-contained in try/catch.
     void this.connect()
   }
@@ -152,8 +162,6 @@ export class ImapIdleListener {
       this.failures = 0
       this.log.info('imap idle connected')
     } catch (err) {
-      // Best-effort: warn (not error) and fall back to the poll. Then retry with backoff.
-      this.log.warn('imap idle connect failed; relying on poll', err)
       if (client) {
         try {
           // Detach so a late event from this abandoned socket can't re-enter the reconnect loop.
@@ -164,8 +172,36 @@ export class ImapIdleListener {
         }
       }
       if (this.client === client) this.client = null
+
+      // AUTH failures (dead/revoked/expired token, e.g. invalid_grant) won't fix themselves — retrying
+      // the same token just hammers Gmail and the "relying on poll" reassurance is FALSE (the REST poll
+      // uses the same token and is failing too). Stop the reconnect loop; retryNow() revives it after a
+      // re-sign-in. The SyncManager separately surfaces the re-auth prompt to the user.
+      if (classifyError(err).isAuth) {
+        this.authBlocked = true
+        this.log.warn(
+          'imap idle auth rejected (token invalid); stopping reconnects until re-sign-in — the 30s poll is failing for the same reason',
+          err
+        )
+        return
+      }
+
+      // Transient (network/server) failure: warn, fall back to the still-healthy poll, retry with backoff.
+      this.log.warn('imap idle connect failed; relying on poll', err)
       this.scheduleReconnect()
     }
+  }
+
+  /**
+   * Revive the listener after a re-sign-in minted a fresh token. No-op unless we're currently
+   * auth-blocked (a healthy or transiently-retrying listener needs no nudge). Resets backoff and
+   * reconnects immediately so push resumes without waiting for a poll cycle.
+   */
+  retryNow(): void {
+    if (this.stopped || !this.started || !this.authBlocked) return
+    this.authBlocked = false
+    this.failures = 0
+    void this.connect()
   }
 
   /** Single timer, exponential backoff with jitter, capped. No-op once stopped. */

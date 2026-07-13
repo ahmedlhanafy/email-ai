@@ -16,6 +16,7 @@ import { NudgesPopover } from './components/NudgesPopover'
 import { ComposeOverlay } from './components/ComposeOverlay'
 import { ToastStack } from './components/ToastStack'
 import { ModelDownloadBanner } from './components/ModelDownloadBanner'
+import { ReauthBanner } from './components/ReauthBanner'
 import { Onboarding } from './components/Onboarding'
 import { useKeyboardShortcuts } from './hooks/useKeyboardShortcuts'
 
@@ -208,6 +209,7 @@ export function App(): JSX.Element {
       <ComposeOverlay />
       <ToastStack />
       <ModelDownloadBanner />
+      <ReauthBanner />
     </div>
   )
 }
