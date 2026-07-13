@@ -10,17 +10,24 @@ import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
 import { heuristicLabel } from './heuristics'
 
-const BATCH = 8
+// Messages classified per LLM call. The model gets a numbered list of up to this many emails and
+// returns one {index,label,confidence} object per email, so a backlog costs ~1 round-trip per 20
+// messages instead of one call each. Also the splice size for the drain queues.
+const LABEL_BATCH = 20
 
 // Up to this many existing messages are re-enqueued by a manual "Re-label inbox" sweep.
 const RECLASSIFY_LIMIT = 5000
 
-// The model is only required to return the chosen label name + a confidence; we validate the name
-// against the live taxonomy ourselves (membership check) since the set is dynamic.
+// The model returns one object per email: its index (so we can map the answer back to the right
+// message), the chosen label name, and a confidence. We validate the name against the live taxonomy
+// ourselves (membership check) since the set is dynamic.
 const rawLabelSchema = z.object({
+  index: z.number().int().nonnegative(),
   label: z.string(),
   confidence: z.number().min(0).max(1).optional()
 })
+// JSON-mode output is wrapped in an object (top-level arrays are rejected by some providers' JSON mode).
+const batchLabelSchema = z.object({ labels: z.array(rawLabelSchema) })
 
 /** A resolved classification: the concrete label to assign plus its confidence. */
 interface Classification {
@@ -93,69 +100,89 @@ export class Labeler {
 
   /**
    * Build the classifier system prompt from the live taxonomy: an intro requiring ONLY the JSON
-   * {"label","confidence"}, one bullet per label (name — description), then a tie-break + confidence
-   * rubric. Rebuilt per classify() call so taxonomy edits take effect immediately.
+   * {"labels":[{"index","label","confidence"}]} (one object per email), one bullet per label
+   * (name — description), then a tie-break + confidence rubric. Rebuilt per call so taxonomy edits
+   * take effect immediately.
    */
   private systemPrompt(defs: AiLabelDef[]): string {
     const bullets = defs.map((d) => `- "${d.name}" — ${d.description}`).join('\n')
     return (
-      'You classify emails into exactly ONE category. Respond ONLY with JSON, no markdown, no preamble:\n' +
-      '{"label": "<one category name below>", "confidence": <0.0-1.0>}\n\n' +
+      'You classify emails into exactly ONE category each. You are given a numbered list of emails.\n' +
+      'Respond ONLY with JSON, no markdown, no preamble:\n' +
+      '{"labels": [{"index": <email number>, "label": "<one category name below>", "confidence": <0.0-1.0>}, ...]}\n' +
+      'Return exactly one object per email, reusing the [index] shown for that email.\n\n' +
       'CATEGORIES:\n' +
       bullets +
-      `\n\nPick the single most specific match. If none fit directly, choose "${OTHER_AI_LABEL_NAME}".\n\n` +
+      `\n\nPick the single most specific match for each email. If none fit directly, choose "${OTHER_AI_LABEL_NAME}".\n\n` +
       'CONFIDENCE: 0.9-1.0 obvious; 0.7-0.8 some ambiguity; 0.5-0.7 you picked most-likely; <0.5 genuinely unsure (still pick one).'
     )
   }
 
   /**
-   * Resolve a message to a concrete { labelId, name, confidence } under the CURRENT taxonomy
-   * (read fresh from the DB so edits never see a stale cache), or null to skip assigning. The LLM
-   * path validates the returned name against the live name set; on invalid/parse-fail/LLM-unavailable
-   * it falls back to the heuristic and maps that built-in name onto an active def (or the
-   * lowest-sort_order def when the heuristic name isn't currently active).
+   * Resolve a built-in heuristic guess for `m` onto a concrete def under the live taxonomy. If the
+   * guessed name isn't currently active, fall back to the fixed "Other" catch-all (or the
+   * lowest-sort_order def only if "Other" was somehow removed/renamed).
    */
-  private async classify(m: Message): Promise<Classification | null> {
-    const defs = this.repos.labels.listAiLabels()
-    if (defs.length === 0) return null
-    const byName = new Map(defs.map((d) => [d.name, d]))
-
-    if (this.useLLM) {
-      try {
-        const out = await this.ai.chat(
-          [
-            { role: 'system', content: this.systemPrompt(defs) },
-            {
-              role: 'user',
-              content: `From: ${m.from.name ?? ''} <${m.from.email}>\nSubject: ${m.subject}\n\n${stripQuotedAndSignature(m.bodyText).slice(0, 1200)}`
-            }
-          ],
-          // deterministic single-label classification; tiny JSON output
-          { json: true, temperature: 0, maxTokens: 64, role: 'small', feature: 'labeling' }
-        )
-        const parsed = rawLabelSchema.safeParse(JSON.parse(out))
-        const def = parsed.success ? byName.get(parsed.data.label) : undefined
-        if (parsed.success && def) {
-          return { labelId: def.id, name: def.name, confidence: parsed.data.confidence ?? 0.75 }
-        }
-        this.log.warn(
-          `LLM label failed validation; using heuristic. raw=${out}`
-        )
-      } catch (e) {
-        // Don't permanently disable LLM labeling on a transient backend outage: the labeling route may
-        // be briefly unreachable at boot (Ollama not up yet) or get fixed later in Settings. Fall back
-        // to the heuristic for THIS message and re-attempt on the next — AIService caches its
-        // availability probe so retrying stays cheap.
-        if (!(e instanceof NoChatBackendError)) this.log.warn('LLM label error; using heuristic', e)
-      }
-    }
-
-    // Heuristic fallback: classify to a built-in name, then map it onto an active def by name. If
-    // that name isn't currently active, fall back to the fixed "Other" catch-all (lowest-sort_order
-    // def only if "Other" was somehow removed/renamed).
+  private heuristicClassify(m: Message, byName: Map<string, AiLabelDef>, defs: AiLabelDef[]): Classification {
     const guess = heuristicLabel(m)
     const def = byName.get(guess.label) ?? byName.get(OTHER_AI_LABEL_NAME) ?? defs[0]
     return { labelId: def.id, name: def.name, confidence: guess.confidence }
+  }
+
+  /**
+   * Classify a batch of messages in a SINGLE LLM call, returning one Classification per input message,
+   * index-aligned to `msgs`. The taxonomy is read fresh from the DB (so edits never see a stale cache).
+   * The LLM returns one {index,label,confidence} object per email; each is validated against the live
+   * name set. Any email the model skips, mislabels, or — when the whole call parse-fails or the backend
+   * is unavailable — the entire batch, falls back to the deterministic heuristic. Returns an empty
+   * array only when no taxonomy exists. Caller guarantees `msgs` is non-empty.
+   */
+  private async classifyBatch(msgs: Message[]): Promise<Classification[]> {
+    const defs = this.repos.labels.listAiLabels()
+    if (defs.length === 0) return []
+    const byName = new Map(defs.map((d) => [d.name, d]))
+
+    // index -> the LLM's validated answer; only holds entries the model actually returned correctly.
+    const llm = new Map<number, Classification>()
+    if (this.useLLM) {
+      try {
+        const user = msgs
+          .map(
+            (m, i) =>
+              `Email [${i}]:\nFrom: ${m.from.name ?? ''} <${m.from.email}>\nSubject: ${m.subject}\n${stripQuotedAndSignature(m.bodyText).slice(0, 1200)}`
+          )
+          .join('\n\n')
+        const out = await this.ai.chat(
+          [
+            { role: 'system', content: this.systemPrompt(defs) },
+            { role: 'user', content: user }
+          ],
+          // one batched, deterministic classification call; output is one small object per email, so
+          // scale the token budget with the batch size (plus headroom for the wrapper).
+          { json: true, temperature: 0, maxTokens: 48 * msgs.length + 64, role: 'small', feature: 'labeling' }
+        )
+        const parsed = batchLabelSchema.safeParse(JSON.parse(out))
+        if (parsed.success) {
+          for (const item of parsed.data.labels) {
+            const def = byName.get(item.label)
+            if (def && item.index < msgs.length) {
+              llm.set(item.index, { labelId: def.id, name: def.name, confidence: item.confidence ?? 0.75 })
+            }
+          }
+        } else {
+          this.log.warn(`LLM batch label failed validation; using heuristic. raw=${out}`)
+        }
+      } catch (e) {
+        // Don't permanently disable LLM labeling on a transient backend outage: the labeling route may
+        // be briefly unreachable at boot (Ollama not up yet) or get fixed later in Settings. Fall back
+        // to the heuristic for THIS batch and re-attempt on the next — AIService caches its
+        // availability probe so retrying stays cheap.
+        if (!(e instanceof NoChatBackendError)) this.log.warn('LLM batch label error; using heuristic', e)
+      }
+    }
+
+    // Prefer the LLM's per-email answer; heuristic fills any index it didn't return validly.
+    return msgs.map((m, i) => llm.get(i) ?? this.heuristicClassify(m, byName, defs))
   }
 
   private async drain(): Promise<void> {
@@ -165,9 +192,13 @@ export class Labeler {
       while (this.live.length > 0 || this.bulk.length > 0) {
         // Fill each batch from the live lane first so real-time mail enqueued mid-drain is picked up
         // within (at most) the current batch instead of waiting behind the entire bulk backlog.
-        const batch = this.live.splice(0, BATCH)
-        if (batch.length < BATCH) batch.push(...this.bulk.splice(0, BATCH - batch.length))
+        const batch = this.live.splice(0, LABEL_BATCH)
+        if (batch.length < LABEL_BATCH) batch.push(...this.bulk.splice(0, LABEL_BATCH - batch.length))
         const since = this.sinceMs?.() ?? null
+
+        // Resolve + filter the batch down to the messages we should actually classify, before the
+        // single LLM call — skipped messages must not consume an index in the batched request.
+        const eligible: Message[] = []
         for (const id of batch) {
           const m = this.repos.messages.get(id)
           if (!m) continue
@@ -176,13 +207,20 @@ export class Labeler {
           if (since !== null && m.date < since) continue
           // don't relabel if a manual label already exists
           if (m.labels.some((l) => l.source === 'manual')) continue
-          const result = await this.classify(m)
+          eligible.push(m)
+        }
+        if (eligible.length === 0) continue
+
+        const results = await this.classifyBatch(eligible)
+        for (let i = 0; i < eligible.length; i++) {
+          const m = eligible[i]
+          const result = results[i]
           if (!result) continue
           // AI categories are mutually exclusive: clear the prior ai-category, then assign the new
           // one — atomically — so a message ends with EXACTLY ONE ai label (manual labels untouched).
-          this.repos.tx(() => this.repos.labels.assignAiCategory(id, result.labelId, result.confidence))
+          this.repos.tx(() => this.repos.labels.assignAiCategory(m.id, result.labelId, result.confidence))
           this.bus.emit('labels:assigned', {
-            messageId: id,
+            messageId: m.id,
             threadId: m.threadId,
             label: result.name,
             confidence: result.confidence
