@@ -88,6 +88,7 @@ export interface AccountRow {
   aliases: string
   signature: string | null
   created_at: number
+  demo_persona: string | null
 }
 export interface ThreadRow {
   id: string

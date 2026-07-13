@@ -17,8 +17,11 @@ export function AccountsSection(): JSX.Element {
   const addAccount = useStore((s) => s.addAccount)
   const reconnectAccount = useStore((s) => s.reconnectAccount)
   const removeAccount = useStore((s) => s.removeAccount)
+  const demoPersonas = useStore((s) => s.demoPersonas)
+  const creatingDemo = useStore((s) => s.creatingDemo)
+  const createDemoAccount = useStore((s) => s.createDemoAccount)
 
-  const busy = addingAccount !== null
+  const busy = addingAccount !== null || creatingDemo !== null
 
   return (
     <section className="set-section">
@@ -47,6 +50,32 @@ export function AccountsSection(): JSX.Element {
           </button>
         ))}
       </div>
+
+      {demoPersonas.length > 0 ? (
+        <div style={{ marginTop: 16 }}>
+          <div className="set-label" style={{ marginBottom: 6 }}>
+            Or add a demo account
+          </div>
+          <div style={{ fontSize: 12, color: 'var(--gray-1)', lineHeight: 1.5, marginBottom: 8 }}>
+            A seeded mailbox for demoing the app — nothing is sent or connected, but every AI feature
+            runs for real. Coexists with your real accounts.
+          </div>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+            {demoPersonas.map((p) => (
+              <button
+                key={p.id}
+                type="button"
+                disabled={busy}
+                title={p.blurb}
+                style={{ ...addBtnStyle, opacity: busy ? 0.55 : 1, cursor: busy ? 'default' : 'pointer' }}
+                onClick={() => void createDemoAccount(p.id)}
+              >
+                {creatingDemo === p.id ? 'Opening…' : p.label}
+              </button>
+            ))}
+          </div>
+        </div>
+      ) : null}
 
       {accountError ? (
         <div className="set-status-bad" style={{ marginTop: 10, fontSize: 12 }}>

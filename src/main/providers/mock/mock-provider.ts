@@ -137,6 +137,11 @@ export interface MockProviderOptions {
   profile: ProviderAccountProfile
   /** simulate push every N ms (0 = disabled) */
   tickMs?: number
+  /**
+   * Pre-built mailbox contents. When provided (demo personas), seeds from this instead of the legacy
+   * buildSeed() storyline — letting each demo account carry its own rich, persona-specific inbox.
+   */
+  seed?: NormalizedMessage[]
 }
 
 export class MockProvider implements MailProvider {
@@ -157,7 +162,7 @@ export class MockProvider implements MailProvider {
     this.family = opts.family
     this.profile = opts.profile
     this.tickMs = opts.tickMs ?? 0
-    this.mailbox = new MockMailbox(buildSeed(opts.family, opts.profile.email))
+    this.mailbox = new MockMailbox(opts.seed ?? buildSeed(opts.family, opts.profile.email))
   }
 
   signIn(): Promise<ProviderAccountProfile> {
@@ -266,11 +271,21 @@ export class MockProvider implements MailProvider {
     return msg?.attachments.find((a) => a.id === attachmentId)
   }
 
-  // ---- test helpers (deterministic injection) ----
-  _injectArrival(): NormalizedMessage {
-    const m = syntheticArrival(this.family, this.profile.email, Math.floor(Math.random() * 100000))
+  /**
+   * Inject a fully-formed message into the mailbox at runtime (used by the demo "Generate new email"
+   * control). It lands in the change log so the next syncAccount() incremental pass commits it through
+   * the normal path — UI refresh + labeler/brief/reply-need all fire on it as on any real arrival.
+   */
+  injectMessage(m: NormalizedMessage): NormalizedMessage {
     this.mailbox.addMessage(m)
     return m
+  }
+
+  // ---- test helpers (deterministic injection) ----
+  _injectArrival(): NormalizedMessage {
+    return this.injectMessage(
+      syntheticArrival(this.family, this.profile.email, Math.floor(Math.random() * 100000))
+    )
   }
 
   dispose(): void {

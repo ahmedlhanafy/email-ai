@@ -33,6 +33,25 @@ export interface Account {
   /** Per-account signature, auto-inserted into compose. null = none. */
   signature: string | null
   createdAt: number
+  /**
+   * For a demo account, the persona it was seeded from (e.g. 'ceo'); null for every real account.
+   * Drives the title-bar Demo controls and lets the provider registry keep demo mocks alive in
+   * 'real' provider mode (while still dropping legacy dev mocks).
+   */
+  demoPersona: string | null
+}
+
+/**
+ * Renderer-safe summary of a demo persona, surfaced by `demo:listPersonas` to drive the onboarding
+ * chooser. The full persona (profile/signature/seed) lives main-side in providers/mock/personas.
+ */
+export interface DemoPersonaInfo {
+  /** stable id used as the account's demoPersona value and the create key. */
+  id: string
+  label: string
+  blurb: string
+  /** which provider face the demo presents as. */
+  family: ProviderFamily
 }
 
 /**

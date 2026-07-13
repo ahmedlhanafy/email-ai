@@ -2,6 +2,7 @@ import './titlebar-redesign.css'
 import { useStore } from '../store'
 import type { Tab } from '../store'
 import { DevStatusPanel } from './DevStatusPanel'
+import { DemoMenu } from './DemoMenu'
 import { Tabs, TabList, Tab as TabBtn } from '../a11y/Tabs'
 
 /**
@@ -64,6 +65,7 @@ export function TitleBar(): JSX.Element {
       </Tabs>
 
       <div className="tb-spacer tb-spacer-right">
+        <DemoMenu />
         <button
           type="button"
           id={NUDGE_BELL_ID}

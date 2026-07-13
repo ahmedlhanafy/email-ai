@@ -4,6 +4,7 @@ import { registerMailHandlers } from './handlers/mail'
 import { registerTriageHandlers } from './handlers/triage'
 import { registerComposeHandlers } from './handlers/compose'
 import { registerAccountsHandlers } from './handlers/accounts'
+import { registerDemoHandlers } from './handlers/demo'
 import { registerAiHandlers } from './handlers/ai'
 import { registerAgentHandlers } from './handlers/agent'
 import { registerSessionHandlers } from './handlers/sessions'
@@ -24,6 +25,7 @@ export function registerAll(c: AppContainer): void {
   registerTriageHandlers(c)
   registerComposeHandlers(c)
   registerAccountsHandlers(c)
+  registerDemoHandlers(c)
   registerAiHandlers(c)
   registerAgentHandlers(c)
   registerSessionHandlers(c)

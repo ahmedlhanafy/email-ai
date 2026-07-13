@@ -48,3 +48,56 @@
   background:var(--ink);
   border:1.5px solid var(--paper);
 }
+
+/* Demo controls (visible only for demo-persona accounts). Mirrors the bell icon chrome. */
+.demo-menu-wrap{ position:relative; display:inline-flex; -webkit-app-region:no-drag; }
+.demo-spark{
+  position:relative;
+  display:inline-flex; align-items:center; justify-content:center;
+  width:24px; height:24px;
+  color:var(--gray-1); cursor:pointer;
+  -webkit-app-region:no-drag;
+  transition:color .15s ease;
+}
+.demo-spark:hover{ color:var(--ink); }
+.demo-spark[aria-expanded="true"]{ color:var(--ink); }
+.demo-spark svg{ display:block; }
+
+/* Click-away layer under the popover. */
+.demo-pop-backdrop{ position:fixed; inset:0; z-index:60; }
+
+.demo-pop{
+  position:absolute; top:30px; right:0; z-index:61;
+  width:264px;
+  display:flex; flex-direction:column; gap:8px;
+  padding:14px;
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:12px;
+  box-shadow:0 18px 48px rgba(0,0,0,.18);
+  -webkit-app-region:no-drag;
+}
+.demo-pop-title{ font-family:var(--sans); font-size:13px; font-weight:600; color:var(--ink); }
+.demo-pop-sub{ font-family:var(--serif); font-size:12px; color:var(--gray-1); line-height:1.45; }
+.demo-pop-account{ font-family:var(--sans); font-size:12px; font-weight:600; color:var(--gray-1); margin-top:2px; }
+.demo-pop-select,
+.demo-pop-input{
+  width:100%;
+  font-family:var(--sans); font-size:12.5px; color:var(--ink);
+  background:var(--paper);
+  border:1px solid var(--line);
+  border-radius:8px;
+  padding:7px 9px;
+}
+.demo-pop-input::placeholder{ color:var(--gray-2); }
+.demo-pop-select:focus-visible,
+.demo-pop-input:focus-visible{ outline:2px solid var(--focus); outline-offset:0; border-color:transparent; }
+.demo-pop-go{
+  margin-top:2px;
+  font-family:var(--sans); font-size:12.5px; font-weight:600;
+  color:var(--on-ink); background:var(--ink);
+  border:1px solid var(--ink); border-radius:8px;
+  padding:8px 12px; cursor:pointer;
+  transition:opacity .15s ease;
+}
+.demo-pop-go:disabled{ opacity:.55; cursor:default; }

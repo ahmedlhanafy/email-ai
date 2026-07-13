@@ -32,7 +32,8 @@ export async function storageSuite(log: Logger): Promise<Suite> {
     displayName: 'Ahmed',
     aliases: ['ahmed@gmail.com'],
     signature: null,
-    createdAt: Date.now()
+    createdAt: Date.now(),
+    demoPersona: null
   }
 
   await s.check('account upsert + read', () => {

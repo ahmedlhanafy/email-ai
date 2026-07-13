@@ -2,6 +2,7 @@ import { asAccountId, type AccountId } from '@shared/domain/ids'
 import { familyOf, isMock, type ProviderKind } from '@shared/domain/model'
 import type { MailProvider } from './types'
 import { MockProvider } from './mock/mock-provider'
+import { seedFor } from './mock/personas'
 import { GmailProvider } from './real/gmail-provider'
 import { GraphProvider } from './real/graph-provider'
 import type { Repositories } from '../storage/repositories'
@@ -14,6 +15,8 @@ export interface MailAccountConfig {
   email: string
   displayName: string
   aliases: string[]
+  /** Set for demo accounts (a mock-* kind seeded from this persona); drives persona-specific seeding. */
+  demoPersona?: string
 }
 
 export interface ProviderDeps {
@@ -49,7 +52,10 @@ export function createMailProvider(cfg: MailAccountConfig, deps: ProviderDeps): 
         family: familyOf(cfg.kind),
         accountId: cfg.id,
         profile: { email: cfg.email, displayName: cfg.displayName, aliases: cfg.aliases },
-        tickMs: deps.tickMs ?? 0
+        tickMs: deps.tickMs ?? 0,
+        // Demo accounts carry a persona → seed their rich, persona-specific inbox; legacy dev mocks
+        // (no persona) fall back to MockProvider's built-in buildSeed() storyline.
+        seed: cfg.demoPersona ? seedFor(cfg.demoPersona) : undefined
       })
     case 'google':
       return new GmailProvider(cfg, deps)
@@ -77,13 +83,16 @@ export class ProviderRegistry {
     if (this.mode === 'mock') return [MOCK_GOOGLE_ACCOUNT, MOCK_MICROSOFT_ACCOUNT]
     return this.repos.accounts
       .list()
-      .filter((a) => !isMock(a.kind))
+      // Real mode: keep every real account PLUS user-created demo accounts (a mock-* kind tagged with a
+      // persona). Only the legacy hardcoded dev mocks (mock kind, no persona) are dropped.
+      .filter((a) => !isMock(a.kind) || a.demoPersona != null)
       .map((a) => ({
         id: a.id,
         kind: a.kind,
         email: a.email,
         displayName: a.displayName,
-        aliases: a.aliases
+        aliases: a.aliases,
+        demoPersona: a.demoPersona ?? undefined
       }))
   }
 
@@ -98,7 +107,8 @@ export class ProviderRegistry {
           displayName: cfg.displayName,
           aliases: cfg.aliases,
           signature: null,
-          createdAt: Date.now()
+          createdAt: Date.now(),
+          demoPersona: cfg.demoPersona ?? null
         })
       }
     }

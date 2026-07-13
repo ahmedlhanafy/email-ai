@@ -11,6 +11,7 @@ import type {
   AiLabelDef,
   Draft,
   DraftMode,
+  DemoPersonaInfo,
   EmailAddress,
   ProviderFamily,
   WellKnownFolder,
@@ -45,6 +46,23 @@ export interface IpcRequestMap {
   'accounts:reauth': { req: { accountId: AccountId }; res: Account }
   /** Dispose provider, delete account (+ cascade messages/threads/labels/sync_state), emit changeset. */
   'accounts:remove': { req: { accountId: AccountId }; res: { ok: true } }
+
+  // ---- demo mode (seeded persona mailboxes for demoing the app, no real OAuth) ----
+  /** The available demo personas (CEO, CTO, Engineer, Celebrity) for the onboarding chooser. */
+  'demo:listPersonas': { req: Record<string, never>; res: DemoPersonaInfo[] }
+  /**
+   * Create a demo account from a persona: builds a mock-* account seeded with that persona's static
+   * inbox (50+ messages), persists it (tagged demo_persona), and kicks the same backfill+watch path as
+   * a real account so the AI features run live on the seed. No OAuth.
+   */
+  'demo:create': { req: { personaId: string }; res: Account }
+  /**
+   * Inject one fresh inbound email into a demo account at runtime (the title-bar "Generate new email"
+   * control). The body is AI-generated to fit the persona (optionally steered by `prompt`), falling back
+   * to a template when no chat backend is reachable. It arrives live via the normal sync changeset, so
+   * labeling/brief/reply-need all fire on it.
+   */
+  'demo:injectEmail': { req: { accountId: AccountId; prompt?: string }; res: { ok: true } }
   'mail:listThreads': {
     /**
      * `folder` is a well-known folder key (matched against labels.well_known, NOT a display name).

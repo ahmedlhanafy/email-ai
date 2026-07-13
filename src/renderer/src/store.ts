@@ -9,6 +9,7 @@ import type {
   AiLabelDef,
   Draft,
   DraftMode,
+  DemoPersonaInfo,
   EmailAddress,
   ProviderFamily,
   WellKnownFolder
@@ -482,6 +483,12 @@ interface AppState {
   addingAccount: ProviderFamily | null
   /** last account add/remove error message, surfaced in onboarding/settings */
   accountError: string | null
+  /** available demo personas (demo:listPersonas), loaded at init; drives the onboarding chooser */
+  demoPersonas: DemoPersonaInfo[]
+  /** persona id currently being spun up via demo:create, or null when idle */
+  creatingDemo: string | null
+  /** true while a demo:injectEmail round-trip is in flight (title-bar "Generate email") */
+  injectingDemo: boolean
   /** thread ids currently highlighted ("surfaced") in the inbox by a companion answer */
   surfaced: ThreadId[]
   /** width of the inbox list column in px (resizable + persisted) */
@@ -509,6 +516,12 @@ interface AppState {
   addAccount: (provider: ProviderFamily) => Promise<void>
   reconnectAccount: (accountId: AccountId) => Promise<void>
   removeAccount: (accountId: AccountId) => Promise<void>
+  /** Load the demo personas list (called in init). */
+  loadDemoPersonas: () => Promise<void>
+  /** Spin up a seeded demo account for a persona (mirrors addAccount, no OAuth). */
+  createDemoAccount: (personaId: string) => Promise<void>
+  /** Generate + inject a fresh AI-written inbound into a demo account (title-bar control). */
+  injectDemoEmail: (accountId: AccountId, prompt?: string) => Promise<void>
   closeDetail: () => void
   openThreadAndSurface: (id: ThreadId) => Promise<void>
   setInboxWidth: (w: number) => void
@@ -887,6 +900,9 @@ export const useStore = create<AppState>((set, get) => ({
   nudgesOpen: false,
   addingAccount: null,
   accountError: null,
+  demoPersonas: [],
+  creatingDemo: null,
+  injectingDemo: false,
   surfaced: [],
   inboxWidth: loadInboxWidth(),
   sidebarWidth: loadSidebarWidth(),
@@ -910,6 +926,7 @@ export const useStore = create<AppState>((set, get) => ({
       get().loadSettings(),
       get().loadAiLabels(),
       get().loadSessions(),
+      get().loadDemoPersonas(),
       // Keep the drafts list warm app-wide (not just in the Drafts folder) so the reading pane can
       // surface a thread's pending reply draft.
       get().loadDrafts()
@@ -1003,6 +1020,48 @@ export const useStore = create<AppState>((set, get) => ({
       await get().refreshThreads()
     } catch (e) {
       set({ accountError: e instanceof Error ? e.message : String(e) })
+    }
+  },
+
+  async loadDemoPersonas() {
+    try {
+      const demoPersonas = await invoke('demo:listPersonas', {})
+      set({ demoPersonas })
+    } catch {
+      // Non-fatal: the demo option just won't render its chooser.
+    }
+  },
+
+  async createDemoAccount(personaId) {
+    if (get().creatingDemo) return
+    set({ creatingDemo: personaId, accountError: null })
+    try {
+      await invoke('demo:create', { personaId })
+      const [accounts, labels] = await Promise.all([
+        invoke('mail:listAccounts', {}),
+        invoke('mail:listLabels', {})
+      ])
+      set({ accounts, labels })
+      await get().refreshThreads()
+      const first = get().threads[0]
+      if (first && !get().selectedThreadId) await get().selectThread(first.id, false)
+    } catch (e) {
+      set({ accountError: e instanceof Error ? e.message : String(e) })
+    } finally {
+      set({ creatingDemo: null })
+    }
+  },
+
+  async injectDemoEmail(accountId, prompt) {
+    if (get().injectingDemo) return
+    set({ injectingDemo: true })
+    try {
+      // The new mail arrives via the normal 'sync:changeset' event → onChangeset refreshes the inbox.
+      await invoke('demo:injectEmail', { accountId, prompt })
+    } catch (e) {
+      get().pushToast({ level: 'error', message: e instanceof Error ? e.message : String(e) })
+    } finally {
+      set({ injectingDemo: false })
     }
   },
 

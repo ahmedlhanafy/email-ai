@@ -9,11 +9,12 @@ export class AccountsRepo {
   upsert(a: Account): void {
     this.db
       .prepare(
-        `INSERT INTO accounts (id, kind, family, email, display_name, aliases, signature, created_at)
-         VALUES (@id, @kind, @family, @email, @displayName, @aliases, @signature, @createdAt)
+        `INSERT INTO accounts (id, kind, family, email, display_name, aliases, signature, created_at, demo_persona)
+         VALUES (@id, @kind, @family, @email, @displayName, @aliases, @signature, @createdAt, @demoPersona)
          ON CONFLICT(id) DO UPDATE SET
            kind=excluded.kind, family=excluded.family, email=excluded.email,
-           display_name=excluded.display_name, aliases=excluded.aliases, signature=excluded.signature`
+           display_name=excluded.display_name, aliases=excluded.aliases, signature=excluded.signature,
+           demo_persona=excluded.demo_persona`
       )
       .run({
         id: a.id,
@@ -23,7 +24,8 @@ export class AccountsRepo {
         displayName: a.displayName,
         aliases: j(a.aliases),
         signature: a.signature,
-        createdAt: a.createdAt
+        createdAt: a.createdAt,
+        demoPersona: a.demoPersona
       })
   }
 
@@ -53,7 +55,8 @@ export class AccountsRepo {
       displayName: r.display_name,
       aliases: p<string[]>(r.aliases, []),
       signature: r.signature,
-      createdAt: r.created_at
+      createdAt: r.created_at,
+      demoPersona: r.demo_persona ?? null
     }
   }
 }

@@ -450,6 +450,17 @@ const migrations: Migration[] = [
       // multi-turn — the agent remembers the prior conversation instead of starting cold every message.
       db.exec(`ALTER TABLE agent_sessions ADD COLUMN history TEXT NOT NULL DEFAULT '[]';`)
     }
+  },
+  {
+    version: 13,
+    name: 'demo-persona-accounts',
+    up: (db) => {
+      // Demo accounts: a mock-* account row tagged with the persona it was seeded from (CEO, CTO, …).
+      // NULL for every real account. Distinguishes a user-spun-up demo mailbox (which must persist and
+      // sync across restarts even in 'real' provider mode) from a legacy dev mock, so provider-registry
+      // keeps demo accounts but still filters out the old hardcoded mocks.
+      db.exec(`ALTER TABLE accounts ADD COLUMN demo_persona TEXT;`)
+    }
   }
 ]
 

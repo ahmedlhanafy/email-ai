@@ -31,7 +31,8 @@ export function registerAccountsHandlers(c: AppContainer): void {
       displayName: profile.displayName,
       aliases: profile.aliases,
       signature: null,
-      createdAt: Date.now()
+      createdAt: Date.now(),
+      demoPersona: null
     })
 
     const account = repos.accounts.get(cfg.id)
@@ -77,7 +78,8 @@ export function registerAccountsHandlers(c: AppContainer): void {
       displayName: profile.displayName,
       aliases: profile.aliases,
       signature: existing.signature,
-      createdAt: existing.createdAt
+      createdAt: existing.createdAt,
+      demoPersona: existing.demoPersona
     })
     const account = repos.accounts.get(existing.id)
     if (!account) throw new Error('failed to persist account')
