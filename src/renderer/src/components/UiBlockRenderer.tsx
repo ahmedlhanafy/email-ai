@@ -27,6 +27,35 @@ function cleanText(s: string): string {
     .trim()
 }
 
+/** Render blocks in order, collecting adjacent email cards into a responsive grid. */
+function UiBlockList({ blocks, agentId }: { blocks: UiBlock[]; agentId?: AgentId }): JSX.Element {
+  const items: JSX.Element[] = []
+  for (let i = 0; i < blocks.length; ) {
+    const block = blocks[i]
+    if (block.type !== 'email_card') {
+      items.push(<UiBlockRenderer block={block} agentId={agentId} key={i} />)
+      i++
+      continue
+    }
+
+    const cards: Extract<UiBlock, { type: 'email_card' }>[] = [block]
+    let j = i + 1
+    while (j < blocks.length && blocks[j].type === 'email_card') {
+      cards.push(blocks[j] as Extract<UiBlock, { type: 'email_card' }>)
+      j++
+    }
+    items.push(
+      <div className="agent-card-grid" key={i}>
+        {cards.map((card, cardIndex) => (
+          <UiEmailCard block={card} key={`${card.threadId}-${card.messageId ?? cardIndex}`} />
+        ))}
+      </div>
+    )
+    i = j
+  }
+  return <>{items}</>
+}
+
 /** A single dispatchable action button (used by button_row and email_card action rows). */
 function ActionButton({
   action,
@@ -402,9 +431,7 @@ export function UiBlockRenderer({
         <div className="ui-section">
           <div className="ui-section-title">{cleanText(block.title)}</div>
           <div className="ui-section-body">
-            {block.children.map((child, i) => (
-              <UiBlockRenderer block={child} agentId={agentId} key={i} />
-            ))}
+            <UiBlockList blocks={block.children} agentId={agentId} />
           </div>
         </div>
       )

@@ -68,6 +68,7 @@ Current UI caveat: the dedicated Q&A stream is implemented, but the present main
 - Mutating or outward tools may propose archive, snooze, label, move, trash, or send-reply actions.
 - Every mutation must suspend the run and wait for explicit user approval. Never bypass this boundary or let model text claim an unconfirmed action succeeded.
 - Agent outputs can contain grounded interactive UI blocks: email cards, swipe queues, checklists, button rows, sections, and stats.
+- The Companion groups consecutive tool work into one collapsible activity surface. Adjacent email-card blocks render in a responsive grid, including when nested in a section.
 - IDs, citations, URLs, attachments, and contextual actions must be grounded in tool results or stored messages. Drop fabricated references.
 - The general Companion may delegate focused triage and newsletter discovery. The Unsubscriber specialist finds real header/body opt-out links and presents a selectable batch checklist; the user performs the actual unsubscribe action.
 - Agent sessions persist model-facing history so follow-up turns continue the same conversation.
