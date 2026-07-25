@@ -167,9 +167,11 @@ export interface IpcRequestMap {
   /**
    * Cheap gate for the inline auto-draft feature: decide whether the latest message in a thread
    * actually awaits a written reply from the user. Code-gates first (the latest message must be
-   * INBOUND — not from one of the account's own aliases/email), then asks Ollama for a tiny
-   * {needsReply,reason} JSON (feature:'labeling', temperature 0); on no backend / parse failure it
-   * falls back to a question-mark / request-verb heuristic, defaulting to needsReply:false.
+   * INBOUND — not from one of the account's own aliases/email), then asks the Small-role model for a tiny
+   * {needsReply,reason} JSON (feature:'replyNeed', temperature 0); on no backend / parse failure it
+   * falls back to a response-cue heuristic that distinguishes written replies from actions completed
+   * through a link, site, or app and suppresses one-way transactional notices, defaulting to
+   * needsReply:false.
    */
   'ai:replyNeeded': {
     req: { threadId: ThreadId }

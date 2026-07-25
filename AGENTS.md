@@ -44,7 +44,7 @@ The main process is the single SQLite writer. Workers and the renderer must retu
 - Auto-label every eligible message into one dynamic category. Built-ins are Action needed, Awaiting reply, Meeting, Receipt, Newsletter, Social, FYI, and the fixed Other fallback.
 - Users can add, edit, recolor, delete, and re-run AI categories. Each message gets one AI category; manual labels take precedence and must not be overwritten.
 - Hybrid search combines local embeddings with FTS5 using reciprocal-rank fusion and supports structured filters.
-- The reply-needed classifier detects inbound questions and requests before proactive drafting. It uses the Small role plus deterministic cues.
+- The reply-needed classifier detects inbound messages that warrant a written email response before proactive drafting. It uses the Small role plus deterministic cues and must not conflate external follow-up actions or one-way transactional notices (such as account checks, forms, receipts, refunds, and shipping confirmations) with needing a reply.
 
 ### Summaries and retrieval
 

@@ -16,17 +16,56 @@ const replyNeedSchema = z.object({
 })
 
 /**
- * On-device cue detector for a clear ASK directed at the user. Deliberately biased toward real,
- * second-person requests (and away from bare words like "please"/"when" that pepper marketing mail) so
- * it can rescue a weak on-device model that misses obvious asks WITHOUT firing on every newsletter.
+ * On-device cue detector for a clear WRITTEN RESPONSE directed at the user. Deliberately excludes
+ * verbs such as complete/sign/book: those may make a message actionable, but the action happens in a
+ * site or app and should not trigger an email draft by itself.
  */
-const REQUEST_VERBS = new RegExp(
+const EXPLICIT_REPLY_CUES = new RegExp(
   [
-    'can you', 'could you', 'would you', 'are you able', 'will you be able',
-    'let me know', 'get back to me', 'your thoughts', 'awaiting your', 'need your', 'require your',
-    'please (confirm|review|approve|reply|respond|complete|sign|schedule|book|provide|send|advise|fill|let me know)',
-    'book a (time|slot|call|meeting)', 'schedule a (time|call|meeting|chat)', 'set up a (time|call|meeting)',
+    'let me know', 'get back to me', 'your thoughts', 'your feedback',
+    'awaiting your (reply|response|input|answer|decision|feedback)',
+    'need your (input|answer|decision|feedback)', 'require your (input|answer|decision|feedback)',
+    'please (reply|respond|let me know|tell me|share|send|provide|advise)',
     'reply by', 'respond by', 'confirm by', 'rsvp', 'are you available'
+  ].join('|'),
+  'i'
+)
+
+/** Direct requests still imply a response unless a more-specific external-action cue matches first. */
+const DIRECT_REQUEST_CUES = /can you|could you|would you|are you able|will you be able/i
+
+/** High-confidence one-way transaction/status notices where an acknowledgement reply is useless. */
+const TRANSACTIONAL_FYI_CUES = new RegExp(
+  [
+    '(advance )?refund (was |has been )?(issued|processed|completed)',
+    'refund (confirmation|subtotal|method)',
+    '(your |payment )?receipt( for| from|$)',
+    '(order|payment|shipping|delivery) confirmation',
+    'your order (was |has been )?(confirmed|shipped|delivered|cancelled|canceled)',
+    '(package|shipment) (was |has been )?(shipped|delivered)',
+    'payment (was |has been )?(received|processed)',
+    'invoice (was |has been )?paid',
+    'subscription (was |has been )?(renewed|cancelled|canceled)'
+  ].join('|'),
+  'i'
+)
+
+/**
+ * Calls to action that are normally completed outside an email conversation. This is both an offline
+ * fallback and a narrow safety override for small models, which commonly equate "important/actionable"
+ * with "needs a reply". An explicit reply cue still wins (for example, "check this and let me know").
+ */
+const EXTERNAL_ACTION_CUES = new RegExp(
+  [
+    '(click|tap|follow|use) (the )?(link|button)',
+    '(check|review) (your )?(account|security) activity',
+    'secure your account',
+    '(reset|change) (your )?password',
+    '(sign|log) in( to)?',
+    '(complete|fill out|submit) (the )?(form|survey|questionnaire|application)',
+    '(book|schedule|choose|select) (a |your )?(time|slot|appointment)',
+    '(pay|view) (your )?(bill|invoice)',
+    '(download|install|update) (the |your )?(app|software)'
   ].join('|'),
   'i'
 )
@@ -36,16 +75,19 @@ export interface ReplyNeed {
   reason: string
 }
 
+interface HeuristicReplyNeed extends ReplyNeed {
+  /** A high-confidence one-way notice/action that should bypass an uncertain model verdict. */
+  definitiveNoReply: boolean
+}
+
 /**
  * Decides whether the latest message in a thread awaits a written reply from the user — the gate that
  * drives the inline auto-draft feature. Code-gates first (the latest message must be INBOUND, i.e. NOT
- * from one of the account's own aliases/email), then asks the on-device model (Ollama) for a tiny
- * {needsReply,reason} JSON. The verdict is COMBINED with a deterministic on-device heuristic, biased
- * toward TRUE: if EITHER the model or the heuristic says a reply is warranted, we surface a draft (a
- * false positive is just a dismissable card). The model still vetoes obvious one-way bulk mail. This is
- * fully on-device — no cloud call — so a small/weak local model doesn't silently kill the feature. (For
- * sharper judgement, point the 'labeling' route at a larger local model.) On no-backend / parse failure
- * it falls back to the heuristic alone, defaulting to needsReply:false.
+ * from one of the account's own aliases/email), then asks the configured Small-role model for a tiny
+ * {needsReply,reason} JSON. The verdict is combined with a deterministic on-device heuristic: explicit
+ * response cues can rescue a weak model's false negative, while clear external-action-only mail prevents
+ * a false-positive draft. On no-backend / parse failure it falls back to the heuristic alone, defaulting
+ * to needsReply:false.
  */
 export class ReplyNeedService {
   constructor(
@@ -68,8 +110,11 @@ export class ReplyNeedService {
     if (mine.has(fromEmail)) return { needsReply: false, reason: 'latest message is mine' }
 
     const body = stripQuotedAndSignature(last.bodyText).slice(0, BODY_CHARS)
-    // Compute the on-device heuristic up-front so it can rescue a weak model's false negative below.
+    // Compute the on-device heuristic up-front so it can correct common weak-model mistakes below.
     const h = this.heuristic(last, body)
+    // Obvious transactional FYIs and actions completed elsewhere do not benefit from a model call.
+    // Returning here also prevents a weak model from generating acknowledgement drafts for receipts.
+    if (h.definitiveNoReply) return this.publicResult(h)
 
     try {
       const out = await this.ai.chat(
@@ -78,19 +123,24 @@ export class ReplyNeedService {
             role: 'system',
             content:
               'You are a triage classifier for an email assistant. Decide whether the latest message ' +
-              'warrants the user writing a reply OR taking a follow-up action.\n' +
+              'warrants the user writing and sending an EMAIL REPLY.\n' +
               'Respond ONLY with compact JSON, no markdown, no preamble: ' +
               '{"needsReply": true|false, "reason": "<a few words>"}.\n\n' +
-              'needsReply = TRUE when the message expects something from the user — e.g. a direct ' +
-              'question; a request to do/confirm/review/approve something; an invitation or a request ' +
-              'to schedule/book/meet; a deadline or call to action; anything awaiting the user’s ' +
-              'input, decision, or acknowledgement; or a personal message a person would normally answer.\n' +
-              'needsReply = FALSE only for one-way mail with no ask: newsletters, marketing/promotions, ' +
-              'automated notifications, receipts/order confirmations, shipping updates, and pure FYIs.\n\n' +
-              'When uncertain, prefer TRUE — the user can dismiss an unwanted draft.\n\n' +
+              'needsReply = TRUE only when a written response is reasonably expected or useful — e.g. ' +
+              'a direct question, a request for the user’s written input/decision/confirmation, or a ' +
+              'personal message a person would normally answer.\n' +
+              'needsReply = FALSE when the message is actionable but the action happens outside email, ' +
+              'such as clicking a link/button, checking or securing an account, resetting a password, ' +
+              'paying a bill, signing or completing a form, approving something in an app, or booking ' +
+              'a calendar slot. Also use FALSE for newsletters, promotions, automated alerts, receipts, ' +
+              'order/shipping updates, and pure FYIs. Actionable does NOT mean reply-needed.\n\n' +
+              'Judge whether an email reply itself helps complete the request. When uncertain, prefer ' +
+              'FALSE so the assistant does not create a useless draft.\n\n' +
               'Examples:\n' +
-              '- "Please use the link below to book a time for your interview" → {"needsReply": true, "reason": "scheduling request"}\n' +
+              '- "Please use the link below to book a time for your interview" → {"needsReply": false, "reason": "book via link"}\n' +
               '- "Can you review the attached doc by Friday?" → {"needsReply": true, "reason": "request"}\n' +
+              '- "Check your account activity and secure your account" → {"needsReply": false, "reason": "account action"}\n' +
+              '- "Your refund was issued and will be credited by July 31" → {"needsReply": false, "reason": "refund notice"}\n' +
               '- "Your receipt from Amazon" → {"needsReply": false, "reason": "receipt"}\n' +
               '- "This week in Tech — Newsletter" → {"needsReply": false, "reason": "newsletter"}'
           },
@@ -99,19 +149,16 @@ export class ReplyNeedService {
             content: `From: ${last.from.name ?? ''} <${last.from.email}>\nSubject: ${last.subject}\n\n${body}`
           }
         ] satisfies ChatMessage[],
-        // Tiny deterministic on-device JSON gate, routed through the 'small' role (Ollama by default).
-        // Kept cheap by design; the verdict is combined with the heuristic below to offset a weak model.
+        // Tiny deterministic JSON gate routed through the independently configurable Small role.
+        // Kept cheap by design; the verdict is combined with the local heuristic below.
         { json: true, temperature: 0, maxTokens: 64, role: 'small', feature: 'replyNeed' }
       )
       const parsed = replyNeedSchema.safeParse(JSON.parse(out))
       if (parsed.success) {
-        // Bias toward TRUE: trust a model "yes"; on a model "no", let the on-device heuristic override
-        // when it sees a clear ask (small models routinely miss scheduling/"can you…" requests). The
-        // model still filters obvious one-way bulk mail (it said no AND the heuristic found no ask).
         if (parsed.data.needsReply) {
           return { needsReply: true, reason: parsed.data.reason ?? 'reply expected' }
         }
-        if (h.needsReply) return h
+        if (h.needsReply) return this.publicResult(h)
         return { needsReply: false, reason: parsed.data.reason ?? 'no reply needed' }
       }
       this.log.warn(`reply-need classify failed validation; using heuristic. raw=${out}`)
@@ -120,14 +167,32 @@ export class ReplyNeedService {
       if (!(e instanceof NoChatBackendError)) this.log.warn('reply-need classify error; using heuristic', e)
     }
 
-    return h
+    return this.publicResult(h)
   }
 
-  /** Offline fallback: needs a reply if the body asks a question or matches a request cue (subject/body). */
-  private heuristic(last: Message, body: string): ReplyNeed {
+  /** Offline fallback that distinguishes an email response from an action completed elsewhere. */
+  private heuristic(last: Message, body: string): HeuristicReplyNeed {
     const haystack = `${last.subject}\n${body}`
-    if (body.includes('?')) return { needsReply: true, reason: 'contains a question' }
-    if (REQUEST_VERBS.test(haystack)) return { needsReply: true, reason: 'contains a request' }
-    return { needsReply: false, reason: 'could not classify' }
+    if (EXPLICIT_REPLY_CUES.test(haystack)) {
+      return { needsReply: true, reason: 'asks for a response', definitiveNoReply: false }
+    }
+    if (TRANSACTIONAL_FYI_CUES.test(haystack)) {
+      return { needsReply: false, reason: 'transactional notification', definitiveNoReply: true }
+    }
+    if (EXTERNAL_ACTION_CUES.test(haystack)) {
+      return { needsReply: false, reason: 'action outside email', definitiveNoReply: true }
+    }
+    if (body.includes('?')) {
+      return { needsReply: true, reason: 'contains a question', definitiveNoReply: false }
+    }
+    if (DIRECT_REQUEST_CUES.test(haystack)) {
+      return { needsReply: true, reason: 'contains a request', definitiveNoReply: false }
+    }
+    return { needsReply: false, reason: 'could not classify', definitiveNoReply: false }
+  }
+
+  /** Keep the private heuristic marker out of the typed IPC response. */
+  private publicResult(result: HeuristicReplyNeed): ReplyNeed {
+    return { needsReply: result.needsReply, reason: result.reason }
   }
 }
