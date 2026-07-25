@@ -84,6 +84,11 @@ export function registerAccountsHandlers(c: AppContainer): void {
     const account = repos.accounts.get(existing.id)
     if (!account) throw new Error('failed to persist account')
 
+    // A dead token arms SyncManager's circuit breaker and persists a terminal auth_error. OAuth has
+    // now succeeded, so release both before requesting the immediate sync; otherwise syncAccount()
+    // sees the old backoff, skips the retry, and the renderer keeps showing the reconnect banner.
+    c.sync.accountReauthenticated(cfg.id)
+
     // Kick an immediate incremental sync (existing cursor); the live watcher already covers ongoing
     // syncs, so we don't re-attach it (that would duplicate the poll/IMAP).
     void c.sync.syncAccount(cfg.id, mailProvider).catch((e) =>

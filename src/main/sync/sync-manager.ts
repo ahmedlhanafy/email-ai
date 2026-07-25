@@ -93,6 +93,22 @@ export class SyncManager {
   }
 
   /**
+   * Release an account after a successful interactive re-authentication. An auth failure leaves both
+   * an in-memory circuit breaker and a persisted terminal `auth_error`; calling syncAccount() alone
+   * would respect that stale breaker and return without ever replacing the status shown by the
+   * renderer. Clear both immediately, then let the caller kick an incremental sync in the background.
+   */
+  accountReauthenticated(accountId: AccountId): void {
+    this.backoff.delete(accountId)
+    const st = this.repos.syncState.get(accountId)
+    if (st?.phase === 'auth_error') {
+      this.repos.syncState.save(accountId, { phase: st.cursor ? 'incremental' : 'idle' })
+    }
+    this.emitStatus(accountId)
+    this.log.info(`account ${accountId} reauthenticated; auth backoff cleared`)
+  }
+
+  /**
    * Classify a sync failure and arm a per-account backoff instead of poisoning the engine. Transient
    * (throttle/5xx/network) → grow backoff, resume later. Auth (dead token) → back off AND toast the
    * user to re-sign-in. Fatal → back off once and surface. We never leave the account hammering the

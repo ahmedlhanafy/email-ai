@@ -1004,8 +1004,14 @@ export const useStore = create<AppState>((set, get) => ({
     set({ addingAccount: 'google', accountError: null })
     try {
       await invoke('accounts:reauth', { accountId })
-      const accounts = await invoke('mail:listAccounts', {})
-      set({ accounts })
+      // Re-read the persisted status as part of the completed round trip as well as listening for
+      // sync:status events. This makes the banner deterministic even if its live recovery event was
+      // emitted while the OAuth IPC request was still resolving.
+      const [accounts, syncStatuses] = await Promise.all([
+        invoke('mail:listAccounts', {}),
+        invoke('mail:syncStatus', {})
+      ])
+      set({ accounts, syncStatuses })
       await get().refreshThreads()
     } catch (e) {
       set({ accountError: e instanceof Error ? e.message : String(e) })
