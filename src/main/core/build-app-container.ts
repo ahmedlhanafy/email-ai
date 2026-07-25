@@ -20,7 +20,6 @@ import { QueryService } from '../nlquery/query-service'
 import { SmartReplyService } from '../replies/smart-reply-service'
 import { ReplyNeedService } from '../replies/reply-need-service'
 import { ComposeAssistService } from '../replies/compose-assist-service'
-import { CatchMeUpService } from '../catchup/catchup-service'
 import { BriefService } from '../brief/brief-service'
 import { DecomposeService } from '../decompose/decompose-service'
 import { AgentService } from '../agent/agent-service'
@@ -119,7 +118,6 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
   const smartReply = new SmartReplyService(repos, ai, core.config, core.logger.child('reply'))
   const replyNeed = new ReplyNeedService(repos, ai, core.logger.child('reply-need'))
   const composeAssist = new ComposeAssistService(ai, core.config, core.logger.child('compose-assist'))
-  const catchUp = new CatchMeUpService(repos, ai, core.logger.child('catchup'))
   const brief = new BriefService(repos, ai, core.logger.child('brief'))
   const decompose = new DecomposeService(repos, ai, core.logger.child('decompose'))
   // Agent framework: a tool registry (read + mutate tools) and an agent registry (the general
@@ -184,7 +182,6 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
     smartReply,
     replyNeed,
     composeAssist,
-    catchUp,
     brief,
     decompose,
     agent,

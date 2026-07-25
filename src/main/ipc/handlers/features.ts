@@ -1,12 +1,7 @@
 import type { AppContainer } from '../../core/service-container'
 
-/** Phase 5/6 handlers: natural-language ask, catch-me-up, reminders + nudges. */
+/** Phase 5/6 handlers: briefing, decomposition, reminders, nudges, and snooze. */
 export function registerFeatureHandlers(c: AppContainer): void {
-  // ---- catch-me-up ----
-  c.registry.handle('catchup:get', ({ accountIds, sinceHours }) =>
-    c.catchUp.getDigest({ accountIds, sinceHours })
-  )
-
   // ---- briefing mode ----
   c.registry.handle('brief:get', ({ accountIds }) => c.brief.getBrief({ accountIds }))
   // Persist a dismissal keyed by thread + anchor message; the brief suppresses it until a newer message arrives.

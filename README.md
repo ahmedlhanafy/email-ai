@@ -1,7 +1,7 @@
 # Lumen
 
-A local-first, **on-device** AI email client. Electron + React + TypeScript. All AI (embeddings,
-labeling, natural-language answers, digests) runs on your machine — nothing leaves the device.
+A local-first AI email client built with Electron, React, and TypeScript. Embeddings always stay on
+the device; chat features can use local Ollama or opt-in Anthropic/OpenAI models configured by role.
 
 ## What works (mock-backed, end-to-end)
 
@@ -16,11 +16,9 @@ labeling, natural-language answers, digests) runs on your machine — nothing le
   hash embedder) into sqlite-vec, fused with SQLite FTS5 via Reciprocal Rank Fusion.
 - **Natural-language ask** — retrieve → grounded LLM answer with substring-verified citations to real
   messages; honest "no evidence" when nothing matches.
-- **Catch me up** — digest grouped by AI intent with an LLM headline + per-group summaries (extractive
-  fallback).
 - **Heartbeat + reminders** — background scheduler raises deduped nudges (due reminders, stale
   action-needed mail) with OS notifications; one-shot + follow-up reminders.
-- **Generic UI** — 3-pane mail, ask/search bar, catch-up view, nudges inbox, settings. Functional and
+- **Generic UI** — 3-pane mail, ask/search bar, Brief/Focus view, nudges inbox, settings. Functional and
   intentionally plain (UX direction TBD — see `mockups/` for explored directions).
 
 ## Architecture
@@ -31,7 +29,7 @@ typed IPC contract; **renderer** is a pure Zustand view. See `BUILD-PLAN.md` for
 
 ```
 mock/real providers → sync engine → SQLite (sqlite-vec + FTS5) → AI (embed/label) →
-  search / ask / catch-up / heartbeat → typed IPC → React UI
+  search / ask / brief / heartbeat → typed IPC → React UI
 ```
 
 ## Run
@@ -42,10 +40,10 @@ npm run rebuild        # rebuild native modules (better-sqlite3) for Electron's 
 npm run dev            # launch the app (mock accounts, on-device AI)
 ```
 
-Optional, for real chat/labeling/answers: install [Ollama](https://ollama.com) and `ollama pull
-llama3.2:3b` (any local model works; the app auto-detects an installed tag). Without Ollama the app
-uses heuristic/extractive fallbacks. Embeddings download a small model on first run, or fall back to a
-deterministic offline embedder.
+Configure models in Settings. [Ollama](https://ollama.com) can power the Writer and Small roles; the
+tool-using Companion requires an Anthropic or OpenAI model. Features with deterministic/extractive
+fallbacks continue to work without chat, while Brief, decomposition, and Companion are unavailable.
+Embeddings download a small model on first run, or fall back to a deterministic offline embedder.
 
 ## Verify
 

@@ -21,7 +21,6 @@ import type { ChangeSet, SyncProgress, SyncStatus } from '../domain/events'
 import type { AICapabilities, OllamaModelInfo } from '../domain/ai'
 import type { SearchResponse } from '../domain/search'
 import type { Citation } from '../domain/ask'
-import type { Digest } from '../domain/digest'
 import type { Reminder, Nudge, ReminderKind } from '../domain/reminders'
 import type { SettingsView, SettingsPatch } from '../domain/settings'
 import type { BriefResult } from '../domain/brief'
@@ -261,9 +260,6 @@ export interface IpcRequestMap {
     }
     res: { runId: string }
   }
-
-  // ---- catch-me-up (Phase 6) ----
-  'catchup:get': { req: { accountIds?: AccountId[]; sinceHours?: number }; res: Digest }
 
   // ---- briefing mode ----
   /** Generate (or return a cached) AI-ranked "morning brief" of the inbox: a hero item, items

@@ -18,7 +18,6 @@ import type { QueryService } from '../nlquery/query-service'
 import type { SmartReplyService } from '../replies/smart-reply-service'
 import type { ReplyNeedService } from '../replies/reply-need-service'
 import type { ComposeAssistService } from '../replies/compose-assist-service'
-import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { BriefService } from '../brief/brief-service'
 import type { DecomposeService } from '../decompose/decompose-service'
 import type { AgentService } from '../agent/agent-service'
@@ -66,7 +65,6 @@ export interface AppContainer extends CoreContainer {
   /** Gates the inline auto-draft feature: classifies whether a thread's latest message awaits a reply. */
   replyNeed: ReplyNeedService
   composeAssist: ComposeAssistService
-  catchUp: CatchMeUpService
   brief: BriefService
   decompose: DecomposeService
   agent: AgentService

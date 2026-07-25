@@ -28,7 +28,6 @@ import type { SyncStatus, ChangeSet } from '@shared/domain/events'
 import type { AICapabilities, OllamaModelInfo } from '@shared/domain/ai'
 import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
-import type { Digest } from '@shared/domain/digest'
 import type { Brief, BriefItem } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
@@ -405,7 +404,6 @@ interface AppState {
   settingsBusy: boolean
   nudges: Nudge[]
   reminders: Reminder[]
-  catchup: Digest | null
   /** Dedicated search-results view (header search bar). See SearchViewState. */
   search: SearchViewState
   /**
@@ -417,7 +415,6 @@ interface AppState {
   threadsHasMore: boolean
   ask: AskResult | null
   asking: boolean
-  catchupLoading: boolean
   /** The current AI-generated Brief (Focus mode), or null before first load / when AI is unavailable. */
   brief: Brief | null
   /** True while a brief:get round-trip is in flight. */
@@ -525,7 +522,7 @@ interface AppState {
   addAccount: (provider: ProviderFamily) => Promise<void>
   reconnectAccount: (accountId: AccountId) => Promise<void>
   removeAccount: (accountId: AccountId) => Promise<void>
-  /** Set the active account scope (null = all). Re-fetches threads, brief, and catch-up for the new scope. */
+  /** Set the active account scope (null = all). Re-fetches threads and the Brief for the new scope. */
   setSelectedAccount: (id: AccountId | null) => Promise<void>
   /** Load the demo personas list (called in init). */
   loadDemoPersonas: () => Promise<void>
@@ -690,7 +687,6 @@ interface AppState {
   deleteGroup: (id: string) => Promise<void>
   /** 'sessions:updated' handler — re-read the list, and re-read the open session if its id matches. */
   onSessionsUpdated: (p: { id: string }) => void
-  loadCatchup: () => Promise<void>
   /**
    * Switch the top-level tab (the single 3-way switcher). Mirrors `briefMode` (true iff 'focus') and
    * lazily loads the brief the first time 'focus' is shown.
@@ -875,13 +871,11 @@ export const useStore = create<AppState>((set, get) => ({
   settingsBusy: false,
   nudges: [],
   reminders: [],
-  catchup: null,
   search: EMPTY_SEARCH,
   threadsLoadingMore: false,
   threadsHasMore: true,
   ask: null,
   asking: false,
-  catchupLoading: false,
   brief: null,
   briefLoading: false,
   tab: 'list',
@@ -937,7 +931,6 @@ export const useStore = create<AppState>((set, get) => ({
       get().loadNudges(),
       get().refreshAiStatus(),
       get().loadReminders(),
-      get().loadCatchup(),
       get().loadSettings(),
       get().loadAiLabels(),
       get().loadSessions(),
@@ -1139,7 +1132,6 @@ export const useStore = create<AppState>((set, get) => ({
     if (first) await get().selectThread(first.id, false)
     else set({ detail: null, selectedThreadId: null })
     if (get().tab === 'focus') void get().loadBrief()
-    void get().loadCatchup()
   },
 
   async refreshThreads() {
@@ -2167,19 +2159,6 @@ export const useStore = create<AppState>((set, get) => ({
       set((s) => ({
         decompositions: { ...s.decompositions, [threadId]: { loading: false, error: errMsg(e) } }
       }))
-    }
-  },
-
-  async loadCatchup() {
-    set({ catchupLoading: true })
-    try {
-      const catchup = await invoke('catchup:get', {
-        sinceHours: 24 * 14,
-        ...acctScope(get().selectedAccountId)
-      })
-      set({ catchup })
-    } finally {
-      set({ catchupLoading: false })
     }
   },
 

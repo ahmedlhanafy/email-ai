@@ -28,6 +28,10 @@ const llmDigestSchema = z.object({
  * Baseline groups + counts here; one LLM call (Ollama, JSON output, zod-validated) enriches each
  * group with a one-line summary and an opinionated headline, with an extractive fallback when
  * Ollama is unavailable or returns invalid output.
+ *
+ * DORMANT: this implementation is intentionally not constructed in AppContainer or exposed over IPC
+ * while there is no product UI for it. Keep the isolated self-test coverage, but do not restore runtime
+ * wiring until a renderer surface is designed.
  */
 export class CatchMeUpService {
   constructor(
