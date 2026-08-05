@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, nativeTheme, shell, systemPreferences } from 'electron'
 import { join } from 'path'
 import type { AppContainer, CoreContainer } from './core/service-container'
 import { buildCoreContainer, buildAppContainer } from './core/build-app-container'
@@ -49,6 +49,31 @@ const pendingComposePayload = new Map<
   | { channel: 'compose:hydrate'; state: ComposeHandoff }
   | { channel: 'compose:new'; prefill: IpcRequestMap['compose:openWindow']['req'] }
 >()
+
+let lastMacDockIconDark: boolean | null = null
+
+function macPrefersDarkIcon(): boolean {
+  if (process.platform !== 'darwin') return false
+  const appearance = systemPreferences.getUserDefault('AppleIconAppearanceTheme', 'string')
+  // macOS 26 keeps icon appearance separate from the interface theme. Known values include
+  // RegularDark; Clear/Tinted variants also carry a Dark suffix. Fall back for older macOS.
+  return appearance ? appearance.toLowerCase().includes('dark') : nativeTheme.shouldUseDarkColors
+}
+
+function macDockIconPath(useDarkIcon: boolean): string {
+  const filename = useDarkIcon ? 'icon-dark.png' : 'icon.png'
+  return app.isPackaged
+    ? join(process.resourcesPath, 'icons', filename)
+    : join(app.getAppPath(), 'build', filename)
+}
+
+function syncMacDockIcon(): void {
+  if (process.platform !== 'darwin' || !app.dock) return
+  const useDarkIcon = macPrefersDarkIcon()
+  if (lastMacDockIconDark === useDarkIcon) return
+  app.dock.setIcon(macDockIconPath(useDarkIcon))
+  lastMacDockIconDark = useDarkIcon
+}
 
 function createWindow(container: CoreContainer): BrowserWindow {
   const win = new BrowserWindow({
@@ -131,8 +156,12 @@ function createComposeWindow(
   // DOM can finish loading before React mounts and registers the 'compose:new'/'compose:hydrate'
   // listeners, which would silently drop a popped-out draft (hydrate has no fallback). Mirrors the
   // main window's renderer-driven 'pendingCompose' deferral.
+  // Capture this while the BrowserWindow is alive. Electron emits `closed` after the native window
+  // (and its webContents) has been destroyed, so reading `win.webContents.id` from that callback
+  // throws "Object has been destroyed" and surfaces as an unexpected-error toast.
+  const webContentsId = win.webContents.id
   pendingComposePayload.set(
-    win.webContents.id,
+    webContentsId,
     opts.hydrate
       ? { channel: 'compose:hydrate', state: opts.hydrate }
       : { channel: 'compose:new', prefill: opts.prefill ?? {} }
@@ -142,7 +171,7 @@ function createComposeWindow(
     return { action: 'deny' }
   })
   win.on('closed', () => {
-    pendingComposePayload.delete(win.webContents.id)
+    pendingComposePayload.delete(webContentsId)
     const i = composeWindows.indexOf(win)
     if (i !== -1) composeWindows.splice(i, 1)
   })
@@ -233,6 +262,13 @@ if (!gotLock) {
   })
 
   app.whenReady().then(async () => {
+    // Traditional Electron .icns bundles do not carry macOS appearance variants. Keep matched
+    // light/dark PNG masters in Resources and update the live Dock icon as macOS changes theme.
+    if (process.platform === 'darwin' && app.dock) {
+      syncMacDockIcon()
+      nativeTheme.on('updated', syncMacDockIcon)
+    }
+
     const core = buildCoreContainer()
     core.logger.info('app ready', `v${app.getVersion()} · provider=${core.config.get().providerMode}`)
     const storage = initStorage(core)
@@ -318,6 +354,9 @@ if (!gotLock) {
     )
     trayController.init()
     trayController.refreshBadge()
+    // macOS 26 icon appearance is independent of light/dark interface appearance and Electron 33
+    // has no dedicated event for it. Poll the tiny NSUserDefaults value, de-duplicating setIcon.
+    container.scheduler.every('dock-icon-appearance', 2_000, syncMacDockIcon)
     // Recompute the dock/taskbar unread badge whenever mail changes, and on a slow timer as a backstop.
     container.bus.on('sync:changeset', () => trayController?.refreshBadge())
     container.scheduler.every('unread-badge', 60_000, () => trayController?.refreshBadge())
@@ -392,6 +431,7 @@ if (!gotLock) {
       .catch((e) => container.logger.error('startup sync/index failed', e))
 
     app.on('activate', () => {
+      syncMacDockIcon()
       if (BrowserWindow.getAllWindows().length === 0) mainWindow = createWindow(container)
     })
   })

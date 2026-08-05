@@ -111,7 +111,7 @@ export function registerMailHandlers(c: AppContainer): void {
     return { ok: true as const }
   })
 
-  // Fire-and-forget: progress arrives via the existing 'labels:assigned' events the drain emits.
+  // Fire-and-forget: progress arrives via the batched 'labels:assigned' events the drain emits.
   c.registry.handle('aiLabels:reclassify', () => {
     void c.labeler.reclassifyAll()
     return { ok: true as const }

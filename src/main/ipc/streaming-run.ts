@@ -40,6 +40,10 @@ export function createStreamingRuns(logger: Logger): StreamingRuns {
       const ctrl = new AbortController()
       runs.set(runId, ctrl)
       void (async () => {
+        // Let the IPC handler return `{ runId }` before a fast producer (especially a deterministic
+        // fallback) can emit its first chunk. Otherwise the renderer has no current run ID yet and
+        // correctly rejects that early chunk as stale.
+        await new Promise<void>((resolve) => setImmediate(resolve))
         try {
           await produce(runId, ctrl.signal)
         } catch (e) {

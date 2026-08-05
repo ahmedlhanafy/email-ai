@@ -7,6 +7,7 @@ interface RegisteredTimer {
   intervalMs: number
   fn: () => void | Promise<void>
   handle: TimerHandle | null
+  running: boolean
 }
 
 /**
@@ -21,7 +22,7 @@ export class Scheduler {
 
   every(id: string, intervalMs: number, fn: () => void | Promise<void>): void {
     this.cancel(id)
-    const timer: RegisteredTimer = { id, intervalMs, fn, handle: null }
+    const timer: RegisteredTimer = { id, intervalMs, fn, handle: null, running: false }
     this.timers.set(id, timer)
     if (!this.paused) this.arm(timer)
     this.log.debug(`registered timer "${id}" @ ${intervalMs}ms`)
@@ -29,9 +30,19 @@ export class Scheduler {
 
   private arm(timer: RegisteredTimer): void {
     timer.handle = setInterval(() => {
-      void Promise.resolve(timer.fn()).catch((e) =>
-        this.log.error(`timer "${timer.id}" threw`, e)
-      )
+      // A slow background tick must not pile another copy of itself onto the event loop. Most jobs
+      // are normally quick, but provider/network stalls and large local scans can exceed an interval.
+      if (timer.running) {
+        this.log.debug(`skipping overlapping timer "${timer.id}"`)
+        return
+      }
+      timer.running = true
+      void Promise.resolve()
+        .then(() => timer.fn())
+        .catch((e) => this.log.error(`timer "${timer.id}" threw`, e))
+        .finally(() => {
+          timer.running = false
+        })
     }, timer.intervalMs)
   }
 

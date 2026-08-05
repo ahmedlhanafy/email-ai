@@ -8,6 +8,7 @@ import { NoChatBackendError } from '../ai/types'
 import { stripQuotedAndSignature } from '../ai/text-clean'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
+import { yieldToEventLoop } from '../core/event-loop'
 import { heuristicLabel } from './heuristics'
 
 // Messages classified per LLM call. The model gets a numbered list of up to this many emails and
@@ -190,6 +191,9 @@ export class Labeler {
     this.running = true
     try {
       while (this.live.length > 0 || this.bulk.length > 0) {
+        // The heuristic path is entirely synchronous, and awaiting its resolved Promise only queues
+        // another microtask. Yield a macrotask between bounded batches so IPC/window input can run.
+        await yieldToEventLoop()
         // Fill each batch from the live lane first so real-time mail enqueued mid-drain is picked up
         // within (at most) the current batch instead of waiting behind the entire bulk backlog.
         const batch = this.live.splice(0, LABEL_BATCH)
@@ -212,6 +216,10 @@ export class Labeler {
         if (eligible.length === 0) continue
 
         const results = await this.classifyBatch(eligible)
+        let assignedCount = 0
+        let lastAssigned:
+          | { messageId: MessageId; threadId: Message['threadId']; label: string; confidence: number }
+          | undefined
         for (let i = 0; i < eligible.length; i++) {
           const m = eligible[i]
           const result = results[i]
@@ -219,12 +227,18 @@ export class Labeler {
           // AI categories are mutually exclusive: clear the prior ai-category, then assign the new
           // one — atomically — so a message ends with EXACTLY ONE ai label (manual labels untouched).
           this.repos.tx(() => this.repos.labels.assignAiCategory(m.id, result.labelId, result.confidence))
-          this.bus.emit('labels:assigned', {
+          assignedCount++
+          lastAssigned = {
             messageId: m.id,
             threadId: m.threadId,
             label: result.name,
             confidence: result.confidence
-          })
+          }
+        }
+        // Consumers only need an invalidation/progress signal, not one renderer IPC message per DB
+        // row. Report the completed batch once and preserve its true assignment count for dev status.
+        if (lastAssigned) {
+          this.bus.emit('labels:assigned', { ...lastAssigned, count: assignedCount })
         }
       }
     } catch (e) {

@@ -46,7 +46,7 @@ export function AiLabelsSection(): JSX.Element {
     )
       return
     void reclassifyMail()
-    // Reclassify is fire-and-forget (progress streams via labels:assigned). Briefly lock the button
+    // Reclassify is fire-and-forget (progress streams via batched labels:assigned). Briefly lock the button
     // so a double-click can't enqueue the whole mailbox twice.
     setReclassifying(true)
     setTimeout(() => setReclassifying(false), 4000)
