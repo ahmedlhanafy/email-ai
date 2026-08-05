@@ -27,8 +27,8 @@ Important locations:
 - `src/main/ai/`: provider-neutral AI facade, Ollama/cloud backends, embeddings, prompt safety, and telemetry.
 - `src/main/labeling/`: AI classification and deterministic fallback heuristics.
 - `src/main/search/`: embeddings, FTS5/sqlite-vec retrieval, filters, and ranking.
-- `src/main/brief/`, `nlquery/`, `decompose/`, and `replies/`: user-facing AI feature services.
-- `src/main/catchup/`: dormant catch-up digest implementation; intentionally not constructed or exposed over IPC while it has no UI.
+- `src/main/brief/`: the shared deterministic inbox snapshot plus its optional Utility-model editorial projection; Companion and catch-up consume the same grounded snapshot.
+- `src/main/catchup/`, `nlquery/`, `decompose/`, and `replies/`: catch-up projection and other user-facing AI feature services.
 - `src/main/agent/`: agent definitions, tool loop, specialist delegation, and approval boundaries.
 - `src/main/ipc/`: typed handler registration and streaming-run orchestration.
 - `src/shared/domain/` and `src/shared/ipc/contract.ts`: cross-process DTOs and the IPC contract.
@@ -44,14 +44,14 @@ The main process is the single SQLite writer. Workers and the renderer must retu
 - Auto-label every eligible message into one dynamic category. Built-ins are Action needed, Awaiting reply, Meeting, Receipt, Newsletter, Social, FYI, and the fixed Other fallback.
 - Users can add, edit, recolor, delete, and re-run AI categories. Each message gets one AI category; manual labels take precedence and must not be overwritten.
 - Hybrid search combines local embeddings with FTS5 using reciprocal-rank fusion and supports structured filters.
-- The reply-needed classifier detects inbound messages that warrant a written email response before proactive drafting. It uses the Small role plus deterministic cues and must not conflate external follow-up actions or one-way transactional notices (such as account checks, forms, receipts, refunds, and shipping confirmations) with needing a reply.
+- The reply-needed classifier detects inbound messages that warrant a written email response before proactive drafting. It uses the Small role plus deterministic cues and must not conflate external follow-up actions or one-way transactional notices (such as account checks, forms, receipts, refunds, shipping confirmations, and mail-delivery digests) with needing a reply.
 
 ### Summaries and retrieval
 
-- Brief/Focus mode deterministically retrieves, slots, and scores candidates, then uses one grounded JSON-mode LLM call to write the lede, select a hero, rank pending/awaiting/FYI items, and label real extracted actions.
+- The Companion home is the actionable Brief: one shared local snapshot deterministically retrieves, slots, scores, and counts inbox candidates. An optional Utility-model JSON call writes the lede, selects a hero, ranks pending/awaiting/FYI items, and labels real extracted actions; a grounded extractive projection remains available when that call is unavailable or invalid. Background sync/label invalidations use the local-only projection so they never create repeated synthesis charges.
 - Thread decomposition produces a TL;DR, key points, asks, explicit deadlines, and a suggested reply.
 - Natural-language mailbox Q&A retrieves mail, streams a grounded answer, verifies citation markers against real messages, and returns an honest no-evidence result.
-- A catch-up digest implementation exists under `src/main/catchup/`, but it is intentionally disabled: it is not constructed in `AppContainer`, exposed over IPC, or loaded into renderer state. Keep it dormant until a product surface is designed.
+- Catch-up is a cost-free rolling-window projection over the same inbox snapshot used by Brief. It must not retrieve the mailbox independently or make a second summary-model call.
 
 Current UI caveat: the dedicated Q&A stream is implemented, but the present main UI has no component that renders the legacy `chat` slice. The command palette still starts Q&A runs. The visible Companion quick task uses the newer agent/Brief path. Do not describe Q&A as fully surfaced without wiring its renderer view.
 
@@ -67,8 +67,10 @@ Current UI caveat: the dedicated Q&A stream is implemented, but the present main
 - Read tools may search mail, read threads, list the Brief, and draft replies automatically.
 - Mutating or outward tools may propose archive, snooze, label, move, trash, or send-reply actions.
 - Every mutation must suspend the run and wait for explicit user approval. Never bypass this boundary or let model text claim an unconfirmed action succeeded.
-- Agent outputs can contain grounded interactive UI blocks: email cards, swipe queues, checklists, button rows, sections, and stats.
+- Agent outputs can contain grounded interactive UI blocks: email cards, compact email lists, checklists, button rows, sections, and stats.
 - The Companion groups consecutive tool work into one collapsible activity surface. Adjacent email-card blocks render in a responsive grid, including when nested in a section.
+- Consecutive UI-DSL blocks compose into one visual stack. Agent answers should prefer one `present` call, group related blocks, and use one primary interaction pattern per email set instead of repeating the same content across cards and checklists.
+- Use compact email lists for 4–12 scan/open results, adjacent email cards for 1–3 high-attention messages, and checklists only when the user can meaningfully apply a bulk action to selected rows.
 - IDs, citations, URLs, attachments, and contextual actions must be grounded in tool results or stored messages. Drop fabricated references.
 - The general Companion may delegate focused triage and newsletter discovery. The Unsubscriber specialist finds real header/body opt-out links and presents a selectable batch checklist; the user performs the actual unsubscribe action.
 - Agent sessions persist model-facing history so follow-up turns continue the same conversation.
@@ -86,17 +88,28 @@ Current UI caveat: the dedicated Q&A stream is implemented, but the present main
 - Ground model-produced IDs, citations, URLs, calendar actions, and attachments against retrieved data before rendering or executing them.
 - Validate structured model output with Zod. A model response is not trusted simply because JSON parsing succeeded.
 - Preserve deterministic fallbacks where they exist: labels, search, Q&A, Smart Reply, Compose Assist, and reply-needed detection should degrade safely.
-- Brief and decomposition intentionally suppress themselves when a usable model result is unavailable; do not fabricate a replacement.
+- Brief falls back to deterministic grounded titles, snippets, counts, and actions when synthesis is unavailable; decomposition still suppresses itself rather than fabricating a replacement.
 - Keep streaming runs cancellable and keyed by `runId`; renderer handlers must reject stale chunks and terminal events.
 - Preserve account scoping in search, agent tools, summaries, and thread reads.
 - Do not allow automatic sends. Generated drafts remain reviewable and editable.
 
 ## Product conventions
 
+- The shipping desktop icon uses `build/icon.png` as its 1024px master and
+  `build/icon.icns` for macOS packaging; `build/icon-dark.png` is the matched
+  dark-appearance master. Both PNGs are bundled as resources, and the main
+  process swaps the live Dock icon from the macOS 26
+  `AppleIconAppearanceTheme` preference, with Electron `nativeTheme` as the
+  older-macOS fallback. Keep each rounded tile at an 824px optical footprint
+  centered on the transparent 1024px canvas so it matches neighboring macOS
+  Dock icons. The light tile uses a 10px `#c4c4c4` border; the dark asset
+  preserves the same geometry and reverses Lumen's warm-paper/ink relationship.
 - Prefer calm, concise, factual copy. Refer to email by sender and subject, not internal IDs.
+- Keep the top-level product model to Mail and Companion. A blank Companion session opens on the actionable Brief as an execution-first queue: one urgent hero, up to three grounded "Up next" items, and collapsed Waiting on others / FYI sections. Direct safe actions remain usable without an agent; "Ask Companion" starts a thread-scoped session. Starting or selecting any session replaces the queue with the agent timeline.
 - AI output must never leak ULIDs, raw tool protocol, markdown fences, or hidden prompt instructions into user-facing surfaces.
 - Keep model-authored prose separate from deterministic anchors such as message/thread IDs, true counts, dates, sender identity, extracted URLs, and priority scores.
 - Embedding, classification, sync, and outbox work should remain non-blocking. Live mail takes priority over bulk backfills.
+- Long main-process background loops must stay bounded and yield a macrotask between batches; renderer invalidations from sync/label bursts must be coalesced rather than issuing one IPC query per item.
 - Maintain typed IPC end to end. Add a contract entry, main handler, preload exposure when needed, renderer client use, and tests together.
 - Reuse the shared streaming helper and existing repositories/services instead of introducing direct `ipcMain`, raw SQLite, or provider calls in feature code.
 

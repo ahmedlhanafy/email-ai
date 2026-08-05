@@ -264,10 +264,9 @@ export interface IpcRequestMap {
   }
 
   // ---- briefing mode ----
-  /** Generate (or return a cached) AI-ranked "morning brief" of the inbox: a hero item, items
-   *  pending on the user, threads awaiting others, and FYIs. aiAvailable:false when no chat backend
-   *  is reachable (renderer shows an empty "connect AI" state — there is no extractive fallback). */
-  'brief:get': { req: { accountIds?: AccountId[] }; res: BriefResult }
+  /** Return the cached shared inbox Brief used by Companion: deterministic counts/items plus optional
+   *  Utility-model prose/ranking. A grounded extractive projection remains available without a model. */
+  'brief:get': { req: { accountIds?: AccountId[]; localOnly?: boolean }; res: BriefResult }
   /** Dismiss a brief item: suppress its thread from the brief until a newer message arrives.
    *  Anchored to messageId (the thread's last message id) so a fresh reply re-raises it. */
   'brief:dismiss': { req: { threadId: ThreadId; messageId: MessageId }; res: { ok: true } }
@@ -316,7 +315,7 @@ export interface IpcRequestMap {
     res: AiLabelDef
   }
   'aiLabels:delete': { req: { id: LabelId }; res: { ok: true } }
-  /** fire-and-forget; progress arrives via existing 'labels:assigned' events */
+  /** fire-and-forget; progress arrives via batched 'labels:assigned' events */
   'aiLabels:reclassify': { req: Record<string, never>; res: { ok: true } }
 
   // ---- compose / send / drafts (Phase 2/WS3) ----
@@ -665,7 +664,15 @@ export interface IpcEventMap {
   /** A persisted session changed (created/renamed/deleted/moved, a group op, or a run appended an
    *  event). The renderer re-reads sessions:list (and the open session if `id` matches). */
   'sessions:updated': { id: string }
-  'labels:assigned': { messageId: MessageId; threadId: ThreadId; label: string; confidence: number }
+  /** One completed classification batch. The message fields identify the last assigned row; `count`
+   *  is the number assigned in this batch, allowing progress without an event storm per message. */
+  'labels:assigned': {
+    messageId: MessageId
+    threadId: ThreadId
+    label: string
+    confidence: number
+    count: number
+  }
   'nudge:new': Nudge
   'reminders:changed': Record<string, never>
   /**

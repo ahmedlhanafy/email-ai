@@ -21,6 +21,8 @@ import { SmartReplyService } from '../replies/smart-reply-service'
 import { ReplyNeedService } from '../replies/reply-need-service'
 import { ComposeAssistService } from '../replies/compose-assist-service'
 import { BriefService } from '../brief/brief-service'
+import { InboxSnapshotService } from '../brief/inbox-snapshot-service'
+import { CatchMeUpService } from '../catchup/catchup-service'
 import { DecomposeService } from '../decompose/decompose-service'
 import { AgentService } from '../agent/agent-service'
 import { ToolRegistry } from '../agent/tools/registry'
@@ -118,7 +120,9 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
   const smartReply = new SmartReplyService(repos, ai, core.config, core.logger.child('reply'))
   const replyNeed = new ReplyNeedService(repos, ai, core.logger.child('reply-need'))
   const composeAssist = new ComposeAssistService(ai, core.config, core.logger.child('compose-assist'))
-  const brief = new BriefService(repos, ai, core.logger.child('brief'))
+  const inboxSnapshot = new InboxSnapshotService(repos)
+  const brief = new BriefService(repos, inboxSnapshot, ai, core.logger.child('brief'))
+  const catchUp = new CatchMeUpService(inboxSnapshot)
   const decompose = new DecomposeService(repos, ai, core.logger.child('decompose'))
   // Agent framework: a tool registry (read + mutate tools) and an agent registry (the general
   // definition), wired into the thin AgentService facade that drives runs via AgentRuntime.
@@ -182,7 +186,9 @@ export function buildAppContainer(core: CoreContainer, storage: StorageHandle): 
     smartReply,
     replyNeed,
     composeAssist,
+    inboxSnapshot,
     brief,
+    catchUp,
     decompose,
     agent,
     unsubscribe,

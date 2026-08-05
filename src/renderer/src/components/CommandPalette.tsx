@@ -15,7 +15,7 @@ export function CommandPalette(): JSX.Element | null {
   const cmdkOpen = useStore((s) => s.cmdkOpen)
   const setCmdk = useStore((s) => s.setCmdk)
   const setActiveLabel = useStore((s) => s.setActiveLabel)
-  const sendChat = useStore((s) => s.sendChat)
+  const runAgent = useStore((s) => s.runAgent)
   const setCompanion = useStore((s) => s.setCompanion)
   const openThreadAndSurface = useStore((s) => s.openThreadAndSurface)
 
@@ -54,8 +54,8 @@ export function CommandPalette(): JSX.Element | null {
 
   const close = (): void => setCmdk(false)
   const ask = (q: string): void => {
-    void sendChat(q)
     setCompanion(true)
+    void runAgent(q)
     close()
   }
 

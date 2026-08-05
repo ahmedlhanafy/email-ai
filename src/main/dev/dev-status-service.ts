@@ -93,8 +93,8 @@ export class DevStatusService {
     )
 
     this.offs.push(
-      this.bus.on('labels:assigned', () => {
-        this.labelCount += 1
+      this.bus.on('labels:assigned', (e) => {
+        this.labelCount += e.count
         this.update('labeling', {
           state: 'running',
           detail: `${this.labelCount} labeled`,

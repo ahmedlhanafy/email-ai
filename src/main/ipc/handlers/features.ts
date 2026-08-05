@@ -3,7 +3,9 @@ import type { AppContainer } from '../../core/service-container'
 /** Phase 5/6 handlers: briefing, decomposition, reminders, nudges, and snooze. */
 export function registerFeatureHandlers(c: AppContainer): void {
   // ---- briefing mode ----
-  c.registry.handle('brief:get', ({ accountIds }) => c.brief.getBrief({ accountIds }))
+  c.registry.handle('brief:get', ({ accountIds, localOnly }) =>
+    c.brief.getBrief({ accountIds, localOnly })
+  )
   // Persist a dismissal keyed by thread + anchor message; the brief suppresses it until a newer message arrives.
   c.registry.handle('brief:dismiss', ({ threadId, messageId }) => {
     c.brief.dismiss(threadId, messageId)

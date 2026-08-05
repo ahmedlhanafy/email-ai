@@ -19,6 +19,8 @@ import type { SmartReplyService } from '../replies/smart-reply-service'
 import type { ReplyNeedService } from '../replies/reply-need-service'
 import type { ComposeAssistService } from '../replies/compose-assist-service'
 import type { BriefService } from '../brief/brief-service'
+import type { InboxSnapshotService } from '../brief/inbox-snapshot-service'
+import type { CatchMeUpService } from '../catchup/catchup-service'
 import type { DecomposeService } from '../decompose/decompose-service'
 import type { AgentService } from '../agent/agent-service'
 import type { UnsubscribeService } from '../unsubscribe/unsubscribe-service'
@@ -65,7 +67,10 @@ export interface AppContainer extends CoreContainer {
   /** Gates the inline auto-draft feature: classifies whether a thread's latest message awaits a reply. */
   replyNeed: ReplyNeedService
   composeAssist: ComposeAssistService
+  /** Shared, model-free inbox understanding consumed by Brief, catch-up, and Companion. */
+  inboxSnapshot: InboxSnapshotService
   brief: BriefService
+  catchUp: CatchMeUpService
   decompose: DecomposeService
   agent: AgentService
   /** Executes batch unsubscribes (RFC 8058 one-click / mailto / link) behind the 'unsubscribe:execute' IPC. */

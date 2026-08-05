@@ -69,9 +69,14 @@ function readThread(ctx: ToolRunContext, threadId: ThreadId): ReadToolOutcome {
   }
 }
 
-/** list_pending: summarize the AI brief's hero/pending/awaiting; suppressed when no AI brief. */
+/** list_pending: summarize the shared grounded Brief without triggering a second synthesis call. */
 async function listPending(ctx: ToolRunContext): Promise<ReadToolOutcome> {
-  const result = await ctx.brief.getBrief({ ...(ctx.accountIds ? { accountIds: ctx.accountIds } : {}) })
+  const result = await ctx.brief.getBrief({
+    ...(ctx.accountIds ? { accountIds: ctx.accountIds } : {}),
+    signal: ctx.signal,
+    // The Agent will synthesize the observation itself; do not pay for a second Brief prose call.
+    localOnly: true
+  })
   if (!result.aiAvailable) return { observation: 'No AI brief available.', citations: [] }
   const b = result.brief
   const items: BriefItem[] = [...(b.hero ? [b.hero] : []), ...b.pending, ...b.awaiting]

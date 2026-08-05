@@ -4,6 +4,22 @@ import type { UiAction } from './ui-dsl'
 /** Which section of the brief an item belongs to. */
 export type BriefSlot = 'hero' | 'pending' | 'awaiting' | 'fyi'
 
+/** Deterministic, locally-derived counts that anchor the Companion landing page. */
+export interface BriefPulse {
+  /** Rolling window used for the "new" count. */
+  windowHours: number
+  /** Inbox threads whose latest message landed inside the rolling window. */
+  newThreads: number
+  /** Threads deterministically slotted as pending on the user. */
+  needsAttention: number
+  /** Threads where the user's latest outbound message is still awaiting a response. */
+  awaitingReply: number
+  /** Threads deterministically slotted as low-priority FYI across the full inbox scan. */
+  fyiThreads: number
+  /** Unread inbox threads carrying the Newsletter AI category. */
+  unreadNewsletters: number
+}
+
 /** One ranked, LLM-annotated item, always grounded in a real thread/message. */
 export interface BriefItem {
   threadId: ThreadId
@@ -45,9 +61,13 @@ export interface Brief {
   /** low-priority FYI items */
   fyi: BriefItem[]
   counts: { total: number; pending: number; awaiting: number; fyi: number }
+  /** Always-available local snapshot; never authored or numerically altered by a model. */
+  pulse: BriefPulse
+  /** Whether the editorial prose/ranking came from the configured Utility model. */
+  usedLLM: boolean
 }
 
-/** brief:get response. aiAvailable=false => renderer shows the "connect an AI model" empty state. */
+/** brief:get response. Current runtime always returns a grounded brief; false remains for compatibility. */
 export type BriefResult =
   | { aiAvailable: true; brief: Brief }
   | { aiAvailable: false }
