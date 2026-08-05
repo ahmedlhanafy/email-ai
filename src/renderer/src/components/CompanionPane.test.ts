@@ -29,18 +29,23 @@ const card = (id: string): Extract<AgentStepVM, { kind: 'ui' }> => ({
 })
 
 describe('groupTimeline', () => {
-  it('groups mixed tool work together and adjacent email cards into a grid', () => {
+  it('groups mixed tool work together and consecutive UI blocks into one surface', () => {
     const items = groupTimeline([
       tool('search', 'search_mail', 'Searching mail for a long query'),
       tool('read-1', 'read_thread', 'Reading thread one'),
       tool('read-2', 'read_thread', 'Reading thread two'),
       tool('present', 'present', 'Presenting results'),
       card('card-1'),
+      {
+        kind: 'ui',
+        id: 'stat-1',
+        block: { type: 'stat', label: 'Needs reply', value: '2' }
+      },
       card('card-2'),
       { kind: 'narration', id: 'note', text: 'Done' }
     ])
 
-    expect(items.map((item) => item.kind)).toEqual(['activity', 'cardgrid', 'single'])
+    expect(items.map((item) => item.kind)).toEqual(['activity', 'uigroup', 'single'])
     expect(items[0]).toMatchObject({
       kind: 'activity',
       runs: [
@@ -49,8 +54,8 @@ describe('groupTimeline', () => {
       ]
     })
     expect(items[1]).toMatchObject({
-      kind: 'cardgrid',
-      steps: [{ id: 'card-1' }, { id: 'card-2' }]
+      kind: 'uigroup',
+      steps: [{ id: 'card-1' }, { id: 'stat-1' }, { id: 'card-2' }]
     })
   })
 })

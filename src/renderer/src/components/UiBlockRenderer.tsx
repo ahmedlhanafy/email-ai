@@ -1,12 +1,12 @@
 // src/renderer/src/components/UiBlockRenderer.tsx — renders the streamable UI-DSL union.
 // Every interactive control funnels into store.dispatchUiAction; nothing mutates outside the
 // existing triage/compose store paths. Reuses the monochrome agent-* / EmailCard look.
-import { useRef, useState } from 'react'
+import { useState } from 'react'
 import { useStore } from '../store'
 import { relTime } from './util'
 import type { AgentId } from '@shared/domain/agent-def'
 import type { MessageId } from '@shared/domain/ids'
-import type { ChecklistItem, SwipeCard, UiAction, UiBlock } from '@shared/domain/ui-dsl'
+import type { ChecklistItem, UiAction, UiBlock } from '@shared/domain/ui-dsl'
 
 /**
  * Strip leaked thread/message ids (26-char ULIDs) and markdown noise from agent-authored prose so
@@ -27,11 +27,42 @@ function cleanText(s: string): string {
     .trim()
 }
 
-/** Render blocks in order, collecting adjacent email cards into a responsive grid. */
-function UiBlockList({ blocks, agentId }: { blocks: UiBlock[]; agentId?: AgentId }): JSX.Element {
+/**
+ * Render related blocks as one composed surface. Adjacent email cards share a responsive grid and
+ * adjacent stats share a single summary panel instead of landing as unrelated timeline rows.
+ */
+export function UiBlockStack({
+  blocks,
+  agentId
+}: {
+  blocks: UiBlock[]
+  agentId?: AgentId
+}): JSX.Element {
   const items: JSX.Element[] = []
   for (let i = 0; i < blocks.length; ) {
     const block = blocks[i]
+
+    if (block.type === 'stat') {
+      const stats: Extract<UiBlock, { type: 'stat' }>[] = [block]
+      let j = i + 1
+      while (j < blocks.length && blocks[j].type === 'stat') {
+        stats.push(blocks[j] as Extract<UiBlock, { type: 'stat' }>)
+        j++
+      }
+      items.push(
+        <div className="ui-stat-group" key={i}>
+          {stats.map((stat, statIndex) => (
+            <div className="ui-stat" key={`${stat.label}-${statIndex}`}>
+              <span className="ui-stat-label">{cleanText(stat.label)}</span>
+              <span className="ui-stat-value">{cleanText(stat.value)}</span>
+            </div>
+          ))}
+        </div>
+      )
+      i = j
+      continue
+    }
+
     if (block.type !== 'email_card') {
       items.push(<UiBlockRenderer block={block} agentId={agentId} key={i} />)
       i++
@@ -53,7 +84,7 @@ function UiBlockList({ blocks, agentId }: { blocks: UiBlock[]; agentId?: AgentId
     )
     i = j
   }
-  return <>{items}</>
+  return <div className="ui-block-stack">{items}</div>
 }
 
 /** A single dispatchable action button (used by button_row and email_card action rows). */
@@ -68,11 +99,12 @@ function ActionButton({
   override?: Partial<UiAction>
 }): JSX.Element {
   const dispatchUiAction = useStore((s) => s.dispatchUiAction)
+  const resolvedAction = { ...action, ...override }
   return (
     <button
       type="button"
-      className={'btn-reset agent-email-btn' + (primary ? ' primary' : '')}
-      onClick={() => dispatchUiAction({ ...action, ...override })}
+      className={`btn-reset agent-email-btn ui-action-${action.kind}${primary ? ' primary' : ''}`}
+      onClick={() => dispatchUiAction(resolvedAction)}
     >
       {action.label}
     </button>
@@ -81,7 +113,6 @@ function ActionButton({
 
 /** An email_card block: the same look & actions as the Companion's EmailCard, wired to the DSL. */
 function UiEmailCard({ block }: { block: Extract<UiBlock, { type: 'email_card' }> }): JSX.Element {
-  const dispatchUiAction = useStore((s) => s.dispatchUiAction)
   // Default action row when the block supplies none — mirrors EmailCard's Open / Reply / Archive / Snooze.
   const actions: UiAction[] =
     block.actions && block.actions.length > 0
@@ -102,22 +133,71 @@ function UiEmailCard({ block }: { block: Extract<UiBlock, { type: 'email_card' }
       {block.snippet ? <p className="agent-email-snippet">{cleanText(block.snippet)}</p> : null}
       <div className="agent-email-actions">
         {actions.map((a, i) => (
-          <button
+          <ActionButton
             key={i}
-            type="button"
-            className="btn-reset agent-email-btn"
+            action={a}
+            primary={i === 0}
             // Ensure the card's threadId/messageId carry even when the action omits them.
-            onClick={() =>
-              dispatchUiAction({
-                threadId: block.threadId,
-                messageId: block.messageId,
-                ...a
-              })
-            }
-          >
-            {a.label}
-          </button>
+            override={{ threadId: block.threadId, messageId: block.messageId, ...a }}
+          />
         ))}
+      </div>
+    </div>
+  )
+}
+
+/** A dense, non-selectable result list for scanning several grounded emails. */
+function UiEmailList({ block }: { block: Extract<UiBlock, { type: 'email_list' }> }): JSX.Element {
+  return (
+    <div className="ui-email-list">
+      {block.title ? (
+        <div className="ui-email-list-head">
+          <div className="ui-email-list-title">{cleanText(block.title)}</div>
+          <span className="ui-email-list-count">{block.items.length} emails</span>
+        </div>
+      ) : null}
+      <div className="ui-email-list-rows">
+        {block.items.map((item, itemIndex) => {
+          const actions: UiAction[] =
+            item.actions && item.actions.length > 0
+              ? item.actions
+              : [{ kind: 'open', label: 'Open', threadId: item.threadId, messageId: item.messageId }]
+          return (
+            <article
+              className="ui-email-list-row"
+              key={`${item.threadId}-${item.messageId ?? itemIndex}`}
+            >
+              <div className="ui-email-list-copy">
+                <div className="ui-email-list-top">
+                  <span className="ui-email-list-from">{cleanText(item.from)}</span>
+                  <span className="ui-email-list-time">{relTime(item.date)}</span>
+                </div>
+                <div className="ui-email-list-subject">{cleanText(item.subject)}</div>
+                {item.snippet ? (
+                  <p className="ui-email-list-snippet">{cleanText(item.snippet)}</p>
+                ) : null}
+              </div>
+              <div className="ui-email-list-tail">
+                {item.badge ? (
+                  <span className="ui-email-list-badge">{cleanText(item.badge)}</span>
+                ) : null}
+                <div className="ui-email-list-actions">
+                  {actions.map((action, actionIndex) => (
+                    <ActionButton
+                      action={action}
+                      override={{
+                        threadId: item.threadId,
+                        messageId: item.messageId,
+                        ...action
+                      }}
+                      key={actionIndex}
+                    />
+                  ))}
+                </div>
+              </div>
+            </article>
+          )
+        })}
       </div>
     </div>
   )
@@ -219,7 +299,7 @@ function UiChecklist({ block }: { block: Extract<UiBlock, { type: 'checklist' }>
             <button
               key={i}
               type="button"
-              className={'btn-reset agent-email-btn' + (i === 0 ? ' primary' : '')}
+              className={`btn-reset agent-email-btn ui-action-${a.kind}${i === 0 ? ' primary' : ''}`}
               disabled={!anySelected}
               onClick={() => runBulk(a)}
             >
@@ -228,180 +308,6 @@ function UiChecklist({ block }: { block: Extract<UiBlock, { type: 'checklist' }>
           ))}
         </div>
       ) : null}
-    </div>
-  )
-}
-
-/**
- * A swipeable_cards block: a Tinder-style stack of thread-anchored cards, one on top at a time, with
- * faint cards peeking behind it for depth. Drag the top card (or use the buttons) — acting or skipping
- * flies it off and the next card rises. This is the one-at-a-time inverse of checklist's batch-on-a-
- * group model; each card is an individual act-or-dismiss decision.
- */
-const SWIPE_THRESHOLD = 96
-function UiSwipeableCards({
-  block
-}: {
-  block: Extract<UiBlock, { type: 'swipeable_cards' }>
-}): JSX.Element | null {
-  const dispatchUiAction = useStore((s) => s.dispatchUiAction)
-  const total = block.cards.length
-  // Index of the card on top of the stack; passing the last lands on the all-caught-up state.
-  const [index, setIndex] = useState(0)
-  // Live horizontal drag offset (px) of the top card, whether a pointer drag is active, and — once
-  // released past the threshold — which way the card is flying off before it advances.
-  const [dx, setDx] = useState(0)
-  const [dragging, setDragging] = useState(false)
-  const [gone, setGone] = useState<'left' | 'right' | null>(null)
-  const startX = useRef(0)
-
-  if (total === 0) return null
-
-  // Past the last card — calm, monochrome "done" state instead of a card.
-  if (index >= total) {
-    return (
-      <div className="ui-swipe">
-        {block.title ? (
-          <div className="ui-swipe-head">
-            <span className="ui-swipe-title">{cleanText(block.title)}</span>
-          </div>
-        ) : null}
-        <div className="ui-swipe-done">All caught up.</div>
-      </div>
-    )
-  }
-
-  const card: SwipeCard = block.cards[index]
-  // Default action row when the card supplies none — mirrors EmailCard's Open / Reply / Archive / Snooze.
-  const actions: UiAction[] =
-    card.actions && card.actions.length > 0
-      ? card.actions
-      : [
-          { kind: 'open', label: 'Open', threadId: card.threadId },
-          { kind: 'reply', label: 'Reply', threadId: card.threadId },
-          { kind: 'archive', label: 'Archive', threadId: card.threadId },
-          { kind: 'snooze', label: 'Snooze', threadId: card.threadId }
-        ]
-
-  const advance = (): void => {
-    setIndex((i) => i + 1)
-    setDx(0)
-    setDragging(false)
-    setGone(null)
-  }
-  // Fly the top card off toward `dir`; onTransitionEnd advances once the transform lands.
-  const flyOut = (dir: 'left' | 'right'): void => {
-    setDragging(false)
-    setGone(dir)
-  }
-  // Acting carries the card's threadId/messageId, then flies the card away and advances.
-  const act = (a: UiAction): void => {
-    dispatchUiAction({ threadId: card.threadId, messageId: card.messageId, ...a })
-    flyOut('right')
-  }
-
-  const onPointerDown = (e: React.PointerEvent): void => {
-    // Let the action buttons handle their own clicks; only the card body is a drag handle.
-    if (gone || (e.target as HTMLElement).closest('button')) return
-    startX.current = e.clientX
-    setDragging(true)
-    e.currentTarget.setPointerCapture(e.pointerId)
-  }
-  const onPointerMove = (e: React.PointerEvent): void => {
-    if (dragging) setDx(e.clientX - startX.current)
-  }
-  const onPointerUp = (): void => {
-    if (!dragging) return
-    if (Math.abs(dx) > SWIPE_THRESHOLD) flyOut(dx > 0 ? 'right' : 'left')
-    else {
-      setDragging(false)
-      setDx(0)
-    }
-  }
-
-  // Top-card transform: follow the finger while dragging (with a slight tilt); the gone-* class drives
-  // the fly-out; otherwise spring back to rest (the CSS transition eases both spring-back and fly-out).
-  const cardStyle: React.CSSProperties = gone
-    ? {}
-    : dragging
-      ? { transform: `translateX(${dx}px) rotate(${dx * 0.05}deg)`, transition: 'none' }
-      : { transform: 'translateX(0) rotate(0deg)' }
-  // 0–1 progress into a swipe — fades in the "Skip" stamp on the side you're dragging toward.
-  const swipeProgress = Math.min(Math.abs(dx) / SWIPE_THRESHOLD, 1)
-
-  return (
-    <div className="ui-swipe">
-      <div className="ui-swipe-head">
-        {block.title ? <span className="ui-swipe-title">{cleanText(block.title)}</span> : null}
-        <span className="ui-swipe-progress">
-          {index + 1} of {total}
-        </span>
-      </div>
-      <div className="ui-swipe-stack">
-        {/* the next cards in the queue, fanned out behind so you can see what's coming (deepest first) */}
-        {[2, 1].map((depth) => {
-          const c = block.cards[index + depth]
-          if (!c) return null
-          return (
-            <div className={`ui-swipe-card ui-swipe-behind d${depth}`} key={c.id} aria-hidden="true">
-              <div className="agent-email-top">
-                <span className="agent-email-from">{c.from}</span>
-                <span className="agent-email-time">{relTime(c.date)}</span>
-              </div>
-              <div className="agent-email-subj">{c.subject}</div>
-              {c.snippet ? <p className="agent-email-snippet">{cleanText(c.snippet)}</p> : null}
-            </div>
-          )
-        })}
-        <div
-          className={
-            'ui-swipe-card' +
-            (dragging ? ' dragging' : '') +
-            (gone ? ` gone-${gone}` : '')
-          }
-          style={cardStyle}
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerUp}
-          onPointerCancel={onPointerUp}
-          // Key off opacity (it always transitions, even under reduced-motion where transform is
-          // disabled) so the card reliably advances once it has flown off.
-          onTransitionEnd={(e) => {
-            if (gone && e.propertyName === 'opacity') advance()
-          }}
-        >
-          <span
-            className={'ui-swipe-stamp' + (dx < 0 ? ' left' : ' right')}
-            style={{ opacity: dragging ? swipeProgress : 0 }}
-          >
-            Skip
-          </span>
-          <div className="agent-email-top">
-            <span className="agent-email-from">{card.from}</span>
-            <span className="agent-email-time">{relTime(card.date)}</span>
-          </div>
-          <div className="agent-email-subj">{card.subject}</div>
-          {card.snippet ? <p className="agent-email-snippet">{cleanText(card.snippet)}</p> : null}
-          <div className="agent-email-actions ui-swipe-actions">
-            {actions.map((a, i) => (
-              <button
-                key={i}
-                type="button"
-                className={'btn-reset agent-email-btn' + (i === 0 ? ' primary' : '')}
-                onClick={() => act(a)}
-              >
-                {a.label}
-              </button>
-            ))}
-          </div>
-        </div>
-      </div>
-      <div className="ui-swipe-foot">
-        <span className="ui-swipe-hint">Drag a card aside, or</span>
-        <button type="button" className="btn-reset ui-swipe-skip" onClick={() => flyOut('left')}>
-          Skip
-        </button>
-      </div>
     </div>
   )
 }
@@ -431,7 +337,7 @@ export function UiBlockRenderer({
         <div className="ui-section">
           <div className="ui-section-title">{cleanText(block.title)}</div>
           <div className="ui-section-body">
-            <UiBlockList blocks={block.children} agentId={agentId} />
+            <UiBlockStack blocks={block.children} agentId={agentId} />
           </div>
         </div>
       )
@@ -445,10 +351,10 @@ export function UiBlockRenderer({
       )
     case 'email_card':
       return <UiEmailCard block={block} />
+    case 'email_list':
+      return <UiEmailList block={block} />
     case 'checklist':
       return <UiChecklist block={block} />
-    case 'swipeable_cards':
-      return <UiSwipeableCards block={block} />
     default:
       return null
   }

@@ -201,7 +201,12 @@ export class AgentRuntime {
           // present: zod has already validated `input` against presentInputSchema (tool.zod); ground
           // every id against the repos (drops fabricated refs / emptied blocks) and emit each survivor.
           const content = runPresent(
-            { repos: ctx.repos, emit: ctx.emit, agentId: this.def.id },
+            {
+              repos: ctx.repos,
+              ...(ctx.accountIds ? { accountIds: ctx.accountIds } : {}),
+              emit: ctx.emit,
+              agentId: this.def.id
+            },
             parsed.data as z.infer<typeof presentInputSchema>
           )
           // Resolve the tool_call chip: the present branch emits no observation otherwise, so the chip

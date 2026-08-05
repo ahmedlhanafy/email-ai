@@ -7,7 +7,7 @@ import type { AgentCitation } from '@shared/domain/agent'
 import type { ThreadId } from '@shared/domain/ids'
 import type { AgentStepVM } from '../agentVm'
 import { findStep } from '../agentVm'
-import { UiBlockRenderer } from './UiBlockRenderer'
+import { UiBlockRenderer, UiBlockStack } from './UiBlockRenderer'
 
 /**
  * Make agent-authored text presentable: strip any leaked thread/message ids (26-char ULIDs, whether
@@ -413,13 +413,13 @@ function ToolActivity({ runs }: { runs: ToolRun[] }): JSX.Element {
 /** One rendered row in the grouped timeline. */
 type TimelineItem =
   | { kind: 'activity'; key: string; runs: ToolRun[] }
-  | { kind: 'cardgrid'; key: string; steps: Extract<AgentStepVM, { kind: 'ui' }>[] }
+  | { kind: 'uigroup'; key: string; steps: Extract<AgentStepVM, { kind: 'ui' }>[] }
   | { kind: 'single'; key: string; step: AgentStepVM }
 
 /**
  * Collapse the flat step list for display: drop `present` calls (their UI blocks are the visible
- * result), group every consecutive sequence of tool work into one activity surface, and place
- * consecutive email-card blocks into a responsive grid.
+ * result), group every consecutive sequence of tool work into one activity surface, and compose
+ * consecutive UI-DSL blocks into one visual stack.
  */
 export function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
   const out: TimelineItem[] = []
@@ -446,16 +446,16 @@ export function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
       }
       out.push({ kind: 'activity', key: s.id, runs })
       i = j
-    } else if (s.kind === 'ui' && s.block.type === 'email_card') {
-      const cards: Extract<AgentStepVM, { kind: 'ui' }>[] = [s]
+    } else if (s.kind === 'ui') {
+      const uiSteps: Extract<AgentStepVM, { kind: 'ui' }>[] = [s]
       let j = i + 1
       while (j < steps.length) {
         const next = steps[j]
-        if (next.kind !== 'ui' || next.block.type !== 'email_card') break
-        cards.push(next)
+        if (next.kind !== 'ui') break
+        uiSteps.push(next)
         j++
       }
-      out.push({ kind: 'cardgrid', key: s.id, steps: cards })
+      out.push({ kind: 'uigroup', key: s.id, steps: uiSteps })
       i = j
     } else {
       out.push({ kind: 'single', key: s.id, step: s })
@@ -606,12 +606,12 @@ export function Timeline({
       {groupTimeline(steps).map((item) =>
         item.kind === 'activity' ? (
           <ToolActivity runs={item.runs} key={item.key} />
-        ) : item.kind === 'cardgrid' ? (
-          <div className="agent-card-grid" key={item.key}>
-            {item.steps.map((step) => (
-              <UiBlockRenderer block={step.block} agentId={step.agentId} key={step.id} />
-            ))}
-          </div>
+        ) : item.kind === 'uigroup' ? (
+          <UiBlockStack
+            blocks={item.steps.map((step) => step.block)}
+            agentId={item.steps[0]?.agentId}
+            key={item.key}
+          />
         ) : (
           renderStep(item.step, userTurnsAsBubbles)
         )

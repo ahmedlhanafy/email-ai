@@ -6,6 +6,7 @@
 import { z } from 'zod'
 import type { AgentId } from '@shared/domain/agent-def'
 import type { AgentEvent } from '@shared/domain/agent'
+import type { AccountId } from '@shared/domain/ids'
 import type { UiBlock } from '@shared/domain/ui-dsl'
 import type { Repositories } from '../../storage/repositories'
 import type { Tool } from './types'
@@ -14,6 +15,7 @@ import { groundBlocks, presentInputSchema } from './ui-validate'
 /** The minimal context runPresent needs: where to ground ids, where to emit, and which agent owns them. */
 export interface PresentContext {
   repos: Repositories
+  accountIds?: AccountId[]
   emit: (e: AgentEvent) => void
   agentId: AgentId
 }
@@ -27,7 +29,7 @@ export function runPresent(ctx: PresentContext, input: z.infer<typeof presentInp
   const raw: UiBlock[] = 'blocks' in input ? input.blocks : [input]
   let emitted = 0
   for (const block of raw) {
-    const grounded = groundBlocks(block, ctx.repos)
+    const grounded = groundBlocks(block, ctx.repos, ctx.accountIds)
     if (!grounded) continue
     ctx.emit({ type: 'ui', block: grounded, agentId: ctx.agentId })
     emitted++
@@ -39,14 +41,17 @@ const blockDescription =
   'A UI block, or { blocks: [...] }. Block shapes: ' +
   '{type:"section",title,children:[...]}; {type:"markdown",text}; {type:"stat",label,value}; ' +
   '{type:"email_card",threadId,messageId?,subject,from,date,snippet?,actions?}; ' +
+  '{type:"email_list",title?,items:[{threadId,messageId?,from,subject,date,snippet?,badge?,actions?}]}; ' +
   '{type:"checklist",title?,items:[{id,primary,secondary?,meta?,threadId?}],bulkActions:[...]}; ' +
-  '{type:"swipeable_cards",title?,cards:[{id,threadId,messageId?,subject,from,date,snippet?,actions?}]}; ' +
   '{type:"button_row",actions:[...]}. ' +
   'An action is {kind:"open"|"archive"|"snooze"|"reply"|"tool"|"link"(with url)|"calendar",label,threadId?,messageId?,untilMs?,body?,url?}. ' +
   'A "link" action opens an external url that MUST be copied verbatim from a read_thread Actions line; "calendar" opens an .ics invite. ' +
-  'Use swipeable_cards for a queue of SEPARATE emails that each need an individual act-or-dismiss decision ' +
-  '(the user acts on or skips each in turn); use checklist ONLY for BATCH actions on a logically-grouped ' +
+  'Use email_list for a compact collection of 4–12 results the user will scan or open individually. ' +
+  'Use adjacent email_card blocks for 1–3 high-attention emails that each need a decision; use ' +
+  'checklist ONLY for BATCH actions on a logically-grouped ' +
   'set (e.g. unsubscribing from many newsletters at once). ' +
+  'Prefer one composed present call per answer, group related blocks in a section, and use only one ' +
+  'primary interaction pattern for the same set of emails. Do not repeat block contents in prose. ' +
   'Every threadId/messageId MUST come from a tool result you actually read — fabricated ids are dropped.'
 
 /**
@@ -57,18 +62,19 @@ export const PRESENT_TOOL: Tool = {
   name: 'present',
   kind: 'present',
   description:
-    'Render a rich, interactive list or overview (swipeable cards / checklist / email cards / button ' +
+    'Render a rich, interactive list or overview (email list / checklist / email cards / button ' +
     'row) for the user, with Open/Archive/Snooze/Reply actions. Use for overviews, lists, or "what ' +
-    'needs me" — not for simple questions, which stay prose. Use swipeable_cards for a queue of separate ' +
-    'emails that each need an individual act-or-dismiss decision; reserve checklist for BATCH actions on ' +
-    'a logically-grouped set (e.g. unsubscribing from many newsletters). Reference only real mail you ' +
-    'have read.',
+    'needs me" — not for simple questions, which stay prose. Use email_list for 4–12 compact results, ' +
+    'adjacent email cards for 1–3 high-attention messages, and checklist only for BATCH actions on ' +
+    'a logically-grouped set (e.g. unsubscribing from many newsletters). Prefer one composed surface, ' +
+    'group related blocks, and never repeat the same emails through multiple block patterns. Reference ' +
+    'only real mail you have read.',
   inputSchema: {
     type: 'object',
     properties: {
       type: {
         type: 'string',
-        enum: ['section', 'markdown', 'stat', 'email_card', 'checklist', 'swipeable_cards', 'button_row'],
+        enum: ['section', 'markdown', 'stat', 'email_card', 'email_list', 'checklist', 'button_row'],
         description: 'The block type, when presenting a single block. ' + blockDescription
       },
       blocks: {
