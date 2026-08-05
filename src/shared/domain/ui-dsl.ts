@@ -37,16 +37,16 @@ export interface ChecklistItem {
   defaultSelected?: boolean
 }
 
-/** One card in a swipeable stack — a single thread the user acts on or dismisses, then advances. */
-export interface SwipeCard {
-  id: string
+/** One compact, individually actionable row in an email_list block. */
+export interface EmailListItem {
   threadId: ThreadId
   messageId?: MessageId
-  subject: string
   from: string
+  subject: string
   date: number
   snippet?: string
-  /** Per-card actions; when omitted the renderer shows the default Open/Reply/Archive/Snooze row. */
+  badge?: string
+  /** When omitted, the renderer supplies one quiet Open action. */
   actions?: UiAction[]
 }
 
@@ -65,6 +65,6 @@ export type UiBlock =
       snippet?: string
       actions?: UiAction[]
     }
+  | { type: 'email_list'; title?: string; items: EmailListItem[] }
   | { type: 'checklist'; title?: string; items: ChecklistItem[]; bulkActions: UiAction[] }
-  | { type: 'swipeable_cards'; title?: string; cards: SwipeCard[] }
   | { type: 'button_row'; actions: UiAction[] }

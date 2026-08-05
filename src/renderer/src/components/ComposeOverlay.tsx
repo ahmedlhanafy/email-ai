@@ -111,6 +111,35 @@ const ghostBtn: React.CSSProperties = {
   cursor: 'pointer'
 }
 
+function ComposeWindowIcon({ windowed }: { windowed: boolean }): JSX.Element {
+  return (
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+      <rect
+        x="3.25"
+        y="3.25"
+        width="13.5"
+        height="13.5"
+        rx="2.25"
+        stroke="currentColor"
+        strokeWidth="1.5"
+      />
+      <path
+        d={windowed ? 'M11.75 8.25 8.25 11.75' : 'm8.25 11.75 3.5-3.5'}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+      />
+      <path
+        d={windowed ? 'M8.25 8.75v3h3' : 'M8.75 8.25h3v3'}
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+      />
+    </svg>
+  )
+}
+
 function readFileAsBase64(file: File): Promise<ComposeAttachment> {
   return new Promise((resolve, reject) => {
     const reader = new FileReader()
@@ -333,53 +362,7 @@ export function ComposeOverlay({ windowed }: { windowed?: boolean }): JSX.Elemen
               title={windowed ? 'Return to main window' : 'Open in new window'}
               onClick={() => void (windowed ? popInCompose() : popOutCompose())}
             >
-              {windowed ? (
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M7 9v4.5H2.5"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M2.5 13.5 8 8"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M9.5 3.5h3a1 1 0 0 1 1 1V12a1 1 0 0 1-1 1h-3"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              ) : (
-                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <path
-                    d="M9 2.5h4.5V7"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                  <path
-                    d="M13.5 2.5 8 8"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                  />
-                  <path
-                    d="M12.5 9.5v3a1 1 0 0 1-1 1H3.5a1 1 0 0 1-1-1V4.5a1 1 0 0 1 1-1h3"
-                    stroke="currentColor"
-                    strokeWidth="1.3"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                  />
-                </svg>
-              )}
+              <ComposeWindowIcon windowed={Boolean(windowed)} />
             </button>
             <button
               type="button"
@@ -478,6 +461,7 @@ export function ComposeOverlay({ windowed }: { windowed?: boolean }): JSX.Elemen
             value={compose.bodyHtml}
             onChange={(html) => updateCompose({ bodyHtml: html })}
             placeholder="Write your message…"
+            readOnly={draftingReply || composeAssisting}
             rightSlot={
               <>
                 {composeAssisting ? (
@@ -499,13 +483,17 @@ export function ComposeOverlay({ windowed }: { windowed?: boolean }): JSX.Elemen
                     className="rt-btn"
                     aria-haspopup="menu"
                     aria-expanded={aiMenuOpen}
-                    disabled={composeAssisting}
+                    disabled={composeAssisting || draftingReply}
                     title={
                       fallbackTip
                         ? 'AI rewrite (templated fallback — no chat backend reachable)'
                         : 'AI rewrites'
                     }
-                    style={{ gap: 4, padding: '0 8px', opacity: composeAssisting ? 0.5 : 1 }}
+                    style={{
+                      gap: 4,
+                      padding: '0 8px',
+                      opacity: composeAssisting || draftingReply ? 0.5 : 1
+                    }}
                     onMouseDown={(e) => e.preventDefault()}
                     onClick={() => setAiMenuOpen((v) => !v)}
                   >

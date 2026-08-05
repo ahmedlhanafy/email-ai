@@ -160,6 +160,370 @@
   animation: cr-rise 0.2s ease 0.14s both;
 }
 
+/* ---- Companion home: an execution-first queue over the shared Brief -------- */
+.companion-redesign .cr-thread-landing {
+  display: block;
+  padding: 34px 40px 64px;
+}
+.companion-redesign .cr-landing {
+  width: 100%;
+  max-width: 960px;
+  margin: 0 auto;
+}
+.companion-redesign .cr-landing-head {
+  display: flex;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 24px;
+}
+.companion-redesign .cr-landing-eyebrow,
+.companion-redesign .cr-section-label {
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.18em;
+  text-transform: uppercase;
+  color: var(--gray-2);
+}
+.companion-redesign .cr-landing-title {
+  margin: 11px 0 0;
+  font-family: var(--serif);
+  font-size: 29px;
+  line-height: 1.12;
+  font-weight: 500;
+  letter-spacing: -0.015em;
+  color: var(--ink);
+}
+.companion-redesign .cr-landing-refresh,
+.companion-redesign .cr-settings-link {
+  font-family: var(--sans);
+  font-size: 12px;
+  color: var(--gray-1);
+  transition: color 0.13s ease;
+}
+.companion-redesign .cr-landing-refresh:hover:not(:disabled),
+.companion-redesign .cr-settings-link:hover {
+  color: var(--ink);
+}
+.companion-redesign .cr-landing-refresh:disabled {
+  opacity: 0.55;
+}
+.companion-redesign .cr-landing-lede {
+  max-width: 62ch;
+  margin: 18px 0 12px;
+  font-family: var(--serif);
+  font-size: 16px;
+  line-height: 1.62;
+  color: var(--gray-1);
+}
+.companion-redesign .cr-landing-loading {
+  padding: 62px 0;
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--gray-2);
+}
+/* The urgent hero is the one sanctioned use of the semantic danger accent on
+   this surface: a dot + hairline, never a filled red card. */
+.companion-redesign .cr-action-hero {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) 168px;
+  align-items: start;
+  gap: 16px;
+  margin-top: 20px;
+  padding: 24px 26px 24px 22px;
+  border: 1px solid var(--line);
+  border-left: 2px solid var(--danger);
+  border-radius: 10px;
+}
+.companion-redesign .cr-urgent-dot {
+  width: 8px;
+  height: 8px;
+  margin-top: 8px;
+  border-radius: 50%;
+  background: var(--danger);
+}
+.companion-redesign .cr-action-hero-copy {
+  min-width: 0;
+}
+.companion-redesign .cr-action-hero-copy h4 {
+  margin: 0;
+  font-family: var(--serif);
+  font-size: 18px;
+  font-weight: 500;
+  line-height: 1.3;
+  color: var(--ink);
+}
+.companion-redesign .cr-action-deadline {
+  margin-top: 6px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--danger);
+}
+.companion-redesign .cr-action-hero-copy p {
+  display: -webkit-box;
+  max-width: 66ch;
+  margin: 9px 0 0;
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 14px;
+  line-height: 1.52;
+  color: var(--gray-1);
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+.companion-redesign .cr-action-meta {
+  margin-top: 9px;
+  overflow: hidden;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  color: var(--gray-2);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-redesign .cr-action-hero-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.companion-redesign .cr-action-primary,
+.companion-redesign .cr-action-secondary {
+  width: 100%;
+  min-height: 38px;
+  padding: 8px 14px;
+  border-radius: 7px;
+  font-family: var(--sans);
+  font-size: 12px;
+  font-weight: 500;
+  transition: opacity 0.13s ease, background 0.13s ease, border-color 0.13s ease;
+}
+.companion-redesign .cr-action-primary {
+  border: 1px solid var(--ink);
+  background: var(--ink);
+  color: var(--on-ink);
+}
+.companion-redesign .cr-action-secondary {
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink-2);
+}
+.companion-redesign .cr-action-primary:hover,
+.companion-redesign .cr-action-secondary:hover:not(:disabled) {
+  opacity: 0.76;
+}
+.companion-redesign .cr-action-secondary:disabled,
+.companion-redesign .cr-row-secondary:disabled,
+.companion-redesign .cr-fold-companion:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.companion-redesign .cr-action-section {
+  margin-top: 28px;
+}
+.companion-redesign .cr-section-label {
+  margin-bottom: 9px;
+}
+.companion-redesign .cr-action-list {
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  overflow: hidden;
+}
+.companion-redesign .cr-action-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: 68px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.companion-redesign .cr-action-row:last-child {
+  border-bottom: 0;
+}
+.companion-redesign .cr-action-row:hover,
+.companion-redesign .cr-fold-row:hover {
+  background: var(--sunken);
+}
+.companion-redesign .cr-action-row-copy {
+  min-width: 0;
+}
+.companion-redesign .cr-action-row-title {
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 15px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-redesign .cr-action-row-detail {
+  max-width: 62ch;
+  margin-top: 4px;
+  overflow: hidden;
+  font-family: var(--sans);
+  font-size: 10.75px;
+  color: var(--gray-1);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-redesign .cr-action-row-actions,
+.companion-redesign .cr-fold-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+}
+.companion-redesign .cr-row-primary {
+  min-width: 82px;
+  padding: 7px 12px;
+  border-radius: 6px;
+  background: var(--ink);
+  color: var(--on-ink);
+  font-family: var(--sans);
+  font-size: 11.5px;
+  transition: opacity 0.13s ease;
+}
+.companion-redesign .cr-row-primary:hover {
+  opacity: 0.76;
+}
+.companion-redesign .cr-row-secondary,
+.companion-redesign .cr-fold-link,
+.companion-redesign .cr-fold-companion {
+  padding: 7px 8px;
+  font-family: var(--sans);
+  font-size: 11.5px;
+  color: var(--gray-1);
+  transition: color 0.13s ease;
+}
+.companion-redesign .cr-row-secondary:hover:not(:disabled),
+.companion-redesign .cr-fold-link:hover,
+.companion-redesign .cr-fold-companion:hover:not(:disabled) {
+  color: var(--ink);
+}
+
+.companion-redesign .cr-fold {
+  border-bottom: 1px solid var(--line-soft);
+}
+.companion-redesign .cr-action-section + .cr-fold,
+.companion-redesign .cr-action-hero + .cr-fold,
+.companion-redesign .cr-landing-lede + .cr-fold {
+  margin-top: 27px;
+}
+.companion-redesign .cr-fold-head {
+  position: relative;
+  display: flex;
+  align-items: center;
+  min-height: 48px;
+}
+.companion-redesign .cr-fold-toggle {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  align-self: stretch;
+  font-family: var(--sans);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-align: left;
+  text-transform: uppercase;
+  color: var(--gray-1);
+}
+.companion-redesign .cr-fold-count {
+  font-variant-numeric: tabular-nums;
+  color: var(--gray-2);
+}
+.companion-redesign .cr-fold-chevron {
+  margin-left: auto;
+  padding: 0 6px;
+  font-size: 14px;
+  color: var(--gray-2);
+  transition: transform 0.16s ease;
+}
+.companion-redesign .cr-fold.open .cr-fold-chevron {
+  transform: rotate(180deg);
+}
+.companion-redesign .cr-fold-companion {
+  margin-right: 34px;
+  white-space: nowrap;
+}
+.companion-redesign .cr-fold-body {
+  border-top: 1px solid var(--line-soft);
+}
+.companion-redesign .cr-fold-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  min-height: 52px;
+  padding: 9px 8px 9px 14px;
+  border-bottom: 1px solid var(--line-soft);
+}
+.companion-redesign .cr-fold-row:last-child {
+  border-bottom: 0;
+}
+.companion-redesign .cr-fold-copy {
+  display: flex;
+  min-width: 0;
+  flex-direction: column;
+  gap: 3px;
+}
+.companion-redesign .cr-fold-title {
+  overflow: hidden;
+  font-family: var(--serif);
+  font-size: 13.5px;
+  color: var(--ink);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.companion-redesign .cr-fold-meta {
+  flex: 0 0 auto;
+  font-family: var(--sans);
+  font-size: 10.5px;
+  color: var(--gray-2);
+}
+.companion-redesign .cr-fold-empty {
+  padding: 16px 14px 18px;
+  font-family: var(--serif);
+  font-size: 13px;
+  color: var(--gray-2);
+}
+.companion-redesign .cr-landing-composer {
+  margin-top: 28px;
+}
+.companion-redesign .cr-landing-hint {
+  margin-top: 11px;
+  font-family: var(--sans);
+  font-size: 11px;
+  color: var(--gray-3);
+}
+
+@media (max-width: 760px) {
+  .companion-redesign .cr-thread-landing {
+    padding: 30px 24px 56px;
+  }
+  .companion-redesign .cr-landing-title {
+    font-size: 26px;
+  }
+  .companion-redesign .cr-action-hero {
+    grid-template-columns: auto minmax(0, 1fr);
+  }
+  .companion-redesign .cr-action-hero-actions {
+    grid-column: 2;
+    flex-direction: row;
+  }
+  .companion-redesign .cr-action-row,
+  .companion-redesign .cr-fold-row {
+    align-items: flex-start;
+    flex-direction: column;
+    gap: 8px;
+  }
+  .companion-redesign .cr-fold-companion {
+    display: none;
+  }
+}
+
 /* ---- Composer: a bottom rule, not a box (DESIGN §7) ----------------------- */
 .companion-redesign .cr-composer {
   border-top: 1px solid var(--line);

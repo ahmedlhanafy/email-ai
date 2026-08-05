@@ -5,6 +5,7 @@
 // required id is unknown are DROPPED, and blocks that become empty as a result are skipped (null).
 import { z } from 'zod'
 import { asThreadId, asMessageId } from '@shared/domain/ids'
+import type { AccountId } from '@shared/domain/ids'
 import type { UiAction, UiBlock } from '@shared/domain/ui-dsl'
 import type { Repositories } from '../../storage/repositories'
 
@@ -45,14 +46,14 @@ const checklistItemSchema = z.object({
   defaultSelected: z.boolean().optional()
 })
 
-const swipeCardSchema = z.object({
-  id: z.string(),
+const emailListItemSchema = z.object({
   threadId: z.string(),
   messageId: z.string().optional(),
-  subject: z.string(),
   from: z.string(),
+  subject: z.string(),
   date: z.number(),
   snippet: z.string().optional(),
+  badge: z.string().optional(),
   actions: z.array(uiActionSchema).optional()
 })
 
@@ -78,15 +79,15 @@ export const uiBlockSchema: z.ZodType<UiBlock> = z.lazy(() =>
       actions: z.array(uiActionSchema).optional()
     }),
     z.object({
+      type: z.literal('email_list'),
+      title: z.string().optional(),
+      items: z.array(emailListItemSchema).min(1).max(20)
+    }),
+    z.object({
       type: z.literal('checklist'),
       title: z.string().optional(),
       items: z.array(checklistItemSchema),
       bulkActions: z.array(uiActionSchema)
-    }),
-    z.object({
-      type: z.literal('swipeable_cards'),
-      title: z.string().optional(),
-      cards: z.array(swipeCardSchema)
     }),
     z.object({ type: z.literal('button_row'), actions: z.array(uiActionSchema) })
   ])
@@ -98,19 +99,25 @@ export const presentInputSchema = z.union([
   z.object({ blocks: z.array(uiBlockSchema) })
 ])
 
-/** Does this threadId resolve to a real local thread? */
-function threadExists(repos: Repositories, threadId: string): boolean {
+function accountAllowed(accountIds: AccountId[] | undefined, accountId: AccountId): boolean {
+  return !accountIds?.length || accountIds.includes(accountId)
+}
+
+/** Does this threadId resolve to a real local thread in the current account scope? */
+function threadExists(repos: Repositories, threadId: string, accountIds?: AccountId[]): boolean {
   try {
-    return repos.threads.get(asThreadId(threadId)) !== null
+    const thread = repos.threads.get(asThreadId(threadId))
+    return thread !== null && accountAllowed(accountIds, thread.accountId)
   } catch {
     return false
   }
 }
 
-/** Does this messageId resolve to a real local message? */
-function messageExists(repos: Repositories, messageId: string): boolean {
+/** Does this messageId resolve to a real local message in the current account scope? */
+function messageExists(repos: Repositories, messageId: string, accountIds?: AccountId[]): boolean {
   try {
-    return repos.messages.get(asMessageId(messageId)) !== null
+    const message = repos.messages.get(asMessageId(messageId))
+    return message !== null && accountAllowed(accountIds, message.accountId)
   } catch {
     return false
   }
@@ -126,10 +133,15 @@ function decodeEntities(s: string): string {
  * referenced message's bodyHtml or bodyText (case-insensitive). A fabricated url is dropped, exactly
  * like an unresolvable thread/message id. Returns false if the message is missing or the url is absent.
  */
-function urlInMessageBody(repos: Repositories, messageId: string, url: string): boolean {
+function urlInMessageBody(
+  repos: Repositories,
+  messageId: string,
+  url: string,
+  accountIds?: AccountId[]
+): boolean {
   try {
     const msg = repos.messages.get(asMessageId(messageId))
-    if (!msg) return false
+    if (!msg || !accountAllowed(accountIds, msg.accountId)) return false
     const needle = decodeEntities(url).toLowerCase()
     const html = decodeEntities(msg.bodyHtml ?? '').toLowerCase()
     const text = decodeEntities(msg.bodyText ?? '').toLowerCase()
@@ -140,10 +152,15 @@ function urlInMessageBody(repos: Repositories, messageId: string, url: string): 
 }
 
 /** Does the referenced message carry an attachment with this exact id (backs kind:'calendar')? */
-function messageHasAttachment(repos: Repositories, messageId: string, attachmentId: string): boolean {
+function messageHasAttachment(
+  repos: Repositories,
+  messageId: string,
+  attachmentId: string,
+  accountIds?: AccountId[]
+): boolean {
   try {
     const msg = repos.messages.get(asMessageId(messageId))
-    if (!msg) return false
+    if (!msg || !accountAllowed(accountIds, msg.accountId)) return false
     return msg.attachments.some((a) => a.id === attachmentId)
   } catch {
     return false
@@ -163,16 +180,17 @@ function messageHasAttachment(repos: Repositories, messageId: string, attachment
 function groundAction(
   repos: Repositories,
   action: UiAction,
-  contextMessageId?: string
+  contextMessageId?: string,
+  accountIds?: AccountId[]
 ): UiAction | null {
-  if (action.threadId !== undefined && !threadExists(repos, action.threadId)) return null
-  if (action.messageId !== undefined && !messageExists(repos, action.messageId)) return null
+  if (action.threadId !== undefined && !threadExists(repos, action.threadId, accountIds)) return null
+  if (action.messageId !== undefined && !messageExists(repos, action.messageId, accountIds)) return null
 
   if (action.kind === 'link') {
     if (!action.url || !/^https?:\/\//i.test(action.url)) return null
     const msgId = action.messageId ?? contextMessageId
     if (!msgId) return null
-    if (!urlInMessageBody(repos, msgId, action.url)) return null
+    if (!urlInMessageBody(repos, msgId, action.url, accountIds)) return null
     return action
   }
 
@@ -181,7 +199,7 @@ function groundAction(
     if (typeof attachmentId !== 'string') return null
     const msgId = action.messageId ?? contextMessageId
     if (!msgId) return null
-    if (!messageHasAttachment(repos, msgId, attachmentId)) return null
+    if (!messageHasAttachment(repos, msgId, attachmentId, accountIds)) return null
     return action
   }
 
@@ -191,13 +209,18 @@ function groundAction(
 /**
  * Walk a UiBlock and enforce grounding. Every threadId/messageId is resolved against the repos:
  *  - UiActions whose threadId/messageId doesn't resolve are dropped.
- *  - email_card / checklist items whose required threadId doesn't resolve are dropped.
- *  - a block emptied by the above (checklist with zero items, section with zero children) returns null
+ *  - email_card / email_list / checklist items whose required threadId doesn't resolve are dropped.
+ *  - a block emptied by the above (list with zero items, section with zero children) returns null
  *    so the caller skips it.
  * `depth` caps section recursion at MAX_SECTION_DEPTH (deeper sections are dropped). Returns the
  * cleaned block, or null if it should be skipped entirely.
  */
-export function groundBlocks(block: UiBlock, repos: Repositories, depth = 0): UiBlock | null {
+export function groundBlocks(
+  block: UiBlock,
+  repos: Repositories,
+  accountIds?: AccountId[],
+  depth = 0
+): UiBlock | null {
   switch (block.type) {
     case 'markdown':
     case 'stat':
@@ -205,7 +228,7 @@ export function groundBlocks(block: UiBlock, repos: Repositories, depth = 0): Ui
 
     case 'button_row': {
       const actions = block.actions
-        .map((a) => groundAction(repos, a))
+        .map((a) => groundAction(repos, a, undefined, accountIds))
         .filter((a): a is UiAction => a !== null)
       if (actions.length === 0) return null
       return { ...block, actions }
@@ -213,10 +236,10 @@ export function groundBlocks(block: UiBlock, repos: Repositories, depth = 0): Ui
 
     case 'email_card': {
       // An email_card is anchored to a real thread; if the thread is unknown, drop the whole card.
-      if (!threadExists(repos, block.threadId)) return null
+      if (!threadExists(repos, block.threadId, accountIds)) return null
       // Resolve the card's grounding messageId once; drop it from the card if it doesn't resolve.
       let cardMessageId = block.messageId
-      if (cardMessageId !== undefined && !messageExists(repos, cardMessageId)) {
+      if (cardMessageId !== undefined && !messageExists(repos, cardMessageId, accountIds)) {
         const { messageId: _drop, ...rest } = block
         block = rest
         cardMessageId = undefined
@@ -224,53 +247,80 @@ export function groundBlocks(block: UiBlock, repos: Repositories, depth = 0): Ui
       // Per-card link/calendar actions inherit the card's messageId as their grounding context.
       const actions = block.actions
         ? block.actions
-            .map((a) => groundAction(repos, a, cardMessageId))
+            .map((a) => groundAction(repos, a, cardMessageId, accountIds))
             .filter((a): a is UiAction => a !== null)
         : undefined
       return actions ? { ...block, actions } : block
     }
 
+    case 'email_list': {
+      const items = block.items.flatMap((item) => {
+        const thread = repos.threads.get(item.threadId)
+        if (!thread || !accountAllowed(accountIds, thread.accountId)) return []
+
+        const requestedMessage = item.messageId ? repos.messages.get(item.messageId) : null
+        const scopedRequestedMessage =
+          requestedMessage &&
+          requestedMessage.threadId === item.threadId &&
+          accountAllowed(accountIds, requestedMessage.accountId)
+            ? requestedMessage
+            : null
+        const displayMessage =
+          scopedRequestedMessage ?? repos.messages.listByThread(item.threadId, accountIds).at(-1) ?? null
+        const messageId = displayMessage?.id
+
+        const actions = item.actions
+          ?.map((action) => {
+            if (action.messageId) {
+              const actionMessage = repos.messages.get(action.messageId)
+              if (!actionMessage || actionMessage.threadId !== item.threadId) return null
+            }
+            const anchoredAction: UiAction = {
+              ...action,
+              threadId: item.threadId,
+              ...(action.messageId || !messageId ? {} : { messageId })
+            }
+            return groundAction(repos, anchoredAction, messageId, accountIds)
+          })
+          .filter((action): action is UiAction => action !== null)
+
+        const from = displayMessage
+          ? displayMessage.from.name || displayMessage.from.email
+          : thread.participants[0]?.name || thread.participants[0]?.email || 'Unknown sender'
+        return [
+          {
+            ...item,
+            ...(messageId ? { messageId } : { messageId: undefined }),
+            from,
+            subject: displayMessage?.subject || thread.subject,
+            date: displayMessage?.date ?? thread.lastDate,
+            snippet: displayMessage?.snippet || thread.snippet || undefined,
+            ...(actions ? { actions } : {})
+          }
+        ]
+      })
+      if (items.length === 0) return null
+      return { ...block, items }
+    }
+
     case 'checklist': {
       // Drop any item whose required threadId (or present messageId) doesn't resolve.
       const items = block.items.filter((it) => {
-        if (it.threadId !== undefined && !threadExists(repos, it.threadId)) return false
-        if (it.messageId !== undefined && !messageExists(repos, it.messageId)) return false
+        if (it.threadId !== undefined && !threadExists(repos, it.threadId, accountIds)) return false
+        if (it.messageId !== undefined && !messageExists(repos, it.messageId, accountIds)) return false
         return true
       })
       if (items.length === 0) return null
       const bulkActions = block.bulkActions
-        .map((a) => groundAction(repos, a))
+        .map((a) => groundAction(repos, a, undefined, accountIds))
         .filter((a): a is UiAction => a !== null)
       return { ...block, items, bulkActions }
-    }
-
-    case 'swipeable_cards': {
-      // Each card is anchored to a real thread; per card, mirror the email_card grounding.
-      const cards = block.cards
-        .filter((c) => threadExists(repos, c.threadId))
-        .map((c) => {
-          // Drop a card's messageId if it doesn't resolve, then ground its per-card actions.
-          if (c.messageId !== undefined && !messageExists(repos, c.messageId)) {
-            const { messageId: _drop, ...rest } = c
-            c = rest
-          }
-          // Per-card link/calendar actions inherit the card's messageId as their grounding context.
-          const actions = c.actions
-            ? c.actions
-                .map((a) => groundAction(repos, a, c.messageId))
-                .filter((a): a is UiAction => a !== null)
-            : undefined
-          return actions ? { ...c, actions } : c
-        })
-      // If every card was anchored to an unknown thread, skip the whole block.
-      if (cards.length === 0) return null
-      return { ...block, cards }
     }
 
     case 'section': {
       if (depth >= MAX_SECTION_DEPTH) return null
       const children = block.children
-        .map((child) => groundBlocks(child, repos, depth + 1))
+        .map((child) => groundBlocks(child, repos, accountIds, depth + 1))
         .filter((c): c is UiBlock => c !== null)
       if (children.length === 0) return null
       return { ...block, children }

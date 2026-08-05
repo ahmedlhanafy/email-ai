@@ -7,6 +7,8 @@ interface RichTextEditorProps {
   /** Emits sanitized HTML whenever the user edits. */
   onChange: (html: string) => void
   placeholder?: string
+  /** Prevent edits while an external AI result is streaming, while still rendering each update. */
+  readOnly?: boolean
   /** Extra controls rendered on the right side of the toolbar (e.g. AI menu, attach). */
   rightSlot?: React.ReactNode
 }
@@ -53,25 +55,27 @@ const editorStyle: React.CSSProperties = {
 /**
  * Lightweight WYSIWYG compose surface: a contentEditable div driven by document.execCommand with a
  * small toolbar (bold/italic/underline, bulleted/numbered list, link, remove formatting). Emits
- * sanitized HTML via onChange. The editor is controlled: external value changes (prefill, AI draft
- * streaming) re-seed the DOM only when the editor is not focused, so they never disrupt the caret
- * mid-typing.
+ * sanitized HTML via onChange. The editor is controlled: ordinary external value changes avoid
+ * disrupting a focused caret, while read-only AI streams continue re-seeding the visible DOM.
  */
 export function RichTextEditor({
   value,
   onChange,
   placeholder,
+  readOnly = false,
   rightSlot
 }: RichTextEditorProps): JSX.Element {
   const ref = useRef<HTMLDivElement | null>(null)
 
-  // Seed/refresh the editor DOM from `value` when it diverges and the user isn't actively typing.
+  // Seed/refresh the editor DOM from `value` when it diverges. Normal controlled updates avoid
+  // disturbing an active caret; AI streaming marks the editor read-only, so its external updates
+  // must continue painting even though Reply mode initially focused this element.
   useEffect(() => {
     const el = ref.current
     if (!el) return
-    if (document.activeElement === el) return
+    if (document.activeElement === el && !readOnly) return
     if (el.innerHTML !== value) el.innerHTML = value
-  }, [value])
+  }, [readOnly, value])
 
   const emit = (): void => {
     const el = ref.current
@@ -125,6 +129,7 @@ export function RichTextEditor({
             className="rt-btn"
             aria-label={cmd.label}
             title={cmd.label}
+            disabled={readOnly}
             aria-pressed={cmd.kind === 'cmd' && cmd.active ? isActive(cmd) : undefined}
             // Keep focus/selection in the editor when pressing a toolbar button.
             onMouseDown={(e) => e.preventDefault()}
@@ -144,10 +149,11 @@ export function RichTextEditor({
         id="compose-editor"
         ref={ref}
         className="rt-editor"
-        contentEditable
+        contentEditable={!readOnly}
         suppressContentEditableWarning
         role="textbox"
         aria-multiline="true"
+        aria-readonly={readOnly}
         aria-label="Message body"
         data-placeholder={placeholder ?? 'Write your message…'}
         style={editorStyle}

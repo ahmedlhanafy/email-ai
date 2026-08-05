@@ -6,7 +6,6 @@ import { InboxPane } from './components/InboxPane'
 import { SearchResultsPane } from './components/SearchResultsPane'
 import { ResizeHandle } from './components/ResizeHandle'
 import { DetailPane } from './components/DetailPane'
-import { BriefPane } from './components/BriefPane'
 import { CompanionTab } from './components/CompanionTab'
 import { Sidebar } from './components/Sidebar'
 import { CommandPalette } from './components/CommandPalette'
@@ -169,16 +168,14 @@ export function App(): JSX.Element {
     )
   }
 
-  // The unified sidebar is docked (part of the layout, content shifts right) in List & Companion, and
-  // hidden by default in Focus — where the title-bar hamburger reveals it as an overlay drawer.
-  const windowClass = 'window' + (tab !== 'focus' ? ' sidebar-pinned' : '')
+  // Both product modes share the docked navigation rail: mailbox folders in Mail, sessions in Companion.
+  const windowClass = 'window sidebar-pinned'
   // `--sidebar-w` drives both the sidebar's width and the docked panes' left margin in CSS, so the
   // rail and the content shift together as the user drags. (sidebarWidth is read above the early
   // returns so the rules of hooks aren't violated.)
   const windowStyle = { ['--sidebar-w' as string]: `${sidebarWidth}px` } as React.CSSProperties
 
-  const mainLabel =
-    tab === 'companion' ? 'Companion' : tab === 'focus' && !searchActive ? 'Brief' : 'Inbox'
+  const mainLabel = tab === 'companion' ? 'Companion' : 'Inbox'
 
   return (
     <div className={windowClass} style={windowStyle}>
@@ -189,10 +186,6 @@ export function App(): JSX.Element {
       <main id="app-main" className="app-main" aria-label={mainLabel}>
         {tab === 'companion' ? (
           <CompanionTab />
-        ) : tab === 'focus' && !searchActive ? (
-          <div className="panes brief-stage">
-            <BriefPane />
-          </div>
         ) : (
           <div className="panes">
             {searchActive ? <SearchResultsPane /> : <InboxPane />}

@@ -59,9 +59,9 @@ export function AiSettingsSection(): JSX.Element {
 
       <div className="set-h">Models</div>
       <p style={{ fontSize: 12.5, color: 'var(--gray-1)', lineHeight: 1.6, marginBottom: 14 }}>
-        Each role uses a different model: the <b>Agent</b> does the heavy lifting (Companion, ask,
-        brief — needs tool use); the <b>Writer</b> drafts on your behalf (replies + compose); the
-        <b> Small</b> model handles classification. Pick any model from the providers above.
+        Each model has one job: <b>Companion</b> handles multi-step work with tools; <b>Writing</b>
+        drafts in your voice; <b>Utility</b> handles labels, reply checks, and the optional Brief
+        lede. The grounded Brief itself remains available locally.
       </p>
       <div style={{ display: 'flex', flexDirection: 'column', gap: 18, marginBottom: 18 }}>
         {AI_MODEL_ROLES.map((role) => (
@@ -233,16 +233,16 @@ function ApiKeyField({ provider }: { provider: 'anthropic' | 'openai' }): JSX.El
 
 /** Human-facing labels for each role, ordered as in AI_MODEL_ROLES. */
 const AI_ROLE_LABELS: Record<AiModelRole, string> = {
-  agent: 'Agent',
-  writer: 'Writer',
-  small: 'Small'
+  agent: 'Companion',
+  writer: 'Writing',
+  small: 'Utility'
 }
 
 /** One-line hint shown under each role's label in the model picker. */
 const AI_ROLE_HINTS: Record<AiModelRole, string> = {
-  agent: 'Heavy lifting: Companion, ask, brief. Cloud only (needs native tool use).',
-  writer: 'On-your-behalf drafting: replies + compose-assist.',
-  small: 'Cheap classification: labeling + the reply-needed gate.'
+  agent: 'Multi-step inbox work. Cloud only because it needs native tool use.',
+  writer: 'On-your-behalf drafting: replies and compose assist.',
+  small: 'Low-cost utility work: labels, reply checks, and Brief synthesis.'
 }
 
 /** Sentinel value for the on-device Ollama option in the model <select>. */
@@ -334,7 +334,7 @@ function AiRoleRow({ role }: { role: AiModelRole }): JSX.Element {
         onChange={(e) => onPickModel(e.target.value)}
         style={{ ...aiInputStyle, cursor: busy ? 'default' : 'pointer' }}
       >
-        {/* Agent needs tool use, which the on-device backend lacks — hide Ollama there entirely. */}
+        {/* Companion needs tool use, which the on-device backend lacks — hide Ollama there entirely. */}
         {!isAgent ? (
           <optgroup label="Ollama (on-device)">
             {ollamaModels.length === 0 ? (
@@ -372,7 +372,7 @@ function AiRoleRow({ role }: { role: AiModelRole }): JSX.Element {
       ) : null}
       {isAgent && savedProvider === 'ollama' ? (
         <div style={{ fontSize: 11.5, color: 'var(--gray-1)' }}>
-          Ollama has no native tool use — the Agent role needs an Anthropic or OpenAI model.
+          Ollama has no native tool use — the Companion model needs Anthropic or OpenAI.
         </div>
       ) : null}
     </div>

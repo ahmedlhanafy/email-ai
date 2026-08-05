@@ -28,7 +28,6 @@ import type { SyncStatus, ChangeSet } from '@shared/domain/events'
 import type { AICapabilities, OllamaModelInfo } from '@shared/domain/ai'
 import type { SearchResultItem, SearchFilters } from '@shared/domain/search'
 import type { AskResult, Citation } from '@shared/domain/ask'
-import type { Digest } from '@shared/domain/digest'
 import type { Brief, BriefItem } from '@shared/domain/brief'
 import type { Nudge, Reminder } from '@shared/domain/reminders'
 import type { SettingsView, SettingsPatch } from '@shared/domain/settings'
@@ -53,12 +52,10 @@ const acctScope = (id: AccountId | null): { accountIds?: AccountId[] } =>
   id ? { accountIds: [id] } : {}
 
 /**
- * The single top-bar 3-way mode switcher. 'list' = the inbox+detail panes; 'focus' = the full-width AI
- * Brief (the old briefMode); 'companion' = the full Companion agent tab (sessions sidebar + workspace).
- * `briefMode` is kept mirrored from this (briefMode === tab==='focus') so existing brief-reading
- * components keep working without change.
+ * The two product modes: Mail (`list`) and Companion. The former Focus/Brief surface now lives as the
+ * empty Companion session's landing page rather than a third top-level mode.
  */
-export type Tab = 'focus' | 'list' | 'companion'
+export type Tab = 'list' | 'companion'
 
 /**
  * First-run on-device AI model-download banner state. `visible` drives the non-blocking banner; `pct`
@@ -84,6 +81,25 @@ const EMPTY_MODEL_DOWNLOAD: ModelDownloadState = {
 
 /** Page size for the inbox + search infinite-scroll fetches. */
 export const PAGE_SIZE = 100
+
+/**
+ * Sync pages and label batches can emit many events in a short burst. Re-querying the authoritative
+ * thread list (and, in Focus, regenerating the Brief) once per message creates an IPC/SQLite storm.
+ * Coalesce those background invalidations while keeping explicit user-triggered refreshes immediate.
+ */
+const BACKGROUND_RECONCILE_MS = 250
+let backgroundReconcileTimer: ReturnType<typeof setTimeout> | null = null
+
+function scheduleBackgroundReconcile(get: () => AppState): void {
+  if (backgroundReconcileTimer !== null) return
+  backgroundReconcileTimer = setTimeout(() => {
+    backgroundReconcileTimer = null
+    const state = get()
+    void state.refreshThreads()
+    if (state.tab === 'companion' && !state.agentRun && !state.briefLoading)
+      void state.loadBrief({ localOnly: true })
+  }, BACKGROUND_RECONCILE_MS)
+}
 
 /**
  * Dedicated search-results view state. `active` flips the main pane from the inbox folder listing to
@@ -405,7 +421,6 @@ interface AppState {
   settingsBusy: boolean
   nudges: Nudge[]
   reminders: Reminder[]
-  catchup: Digest | null
   /** Dedicated search-results view (header search bar). See SearchViewState. */
   search: SearchViewState
   /**
@@ -417,19 +432,16 @@ interface AppState {
   threadsHasMore: boolean
   ask: AskResult | null
   asking: boolean
-  catchupLoading: boolean
-  /** The current AI-generated Brief (Focus mode), or null before first load / when AI is unavailable. */
+  /** The current shared inbox Brief rendered on the empty Companion landing page. */
   brief: Brief | null
   /** True while a brief:get round-trip is in flight. */
   briefLoading: boolean
   /**
-   * The single top-bar 3-way mode switcher. 'list' = inbox+detail, 'focus' = the AI Brief, 'companion'
-   * = the Companion agent tab. The canonical source of truth for which top-level view is shown.
+   * The top-bar two-mode switcher: regular Mail or the Companion workspace.
    */
   tab: Tab
   /**
-   * True when Focus/Briefing mode is active (the full-width brief replaces the inbox+detail). Kept
-   * mirrored from `tab` (briefMode === tab==='focus') so existing brief-reading components keep working.
+   * Compatibility shim: true in Companion, where the Brief now lives; false in Mail.
    */
   briefMode: boolean
   /** False once brief:get reports AI is unavailable — drives the "connect an AI model" empty state. */
@@ -525,7 +537,7 @@ interface AppState {
   addAccount: (provider: ProviderFamily) => Promise<void>
   reconnectAccount: (accountId: AccountId) => Promise<void>
   removeAccount: (accountId: AccountId) => Promise<void>
-  /** Set the active account scope (null = all). Re-fetches threads, brief, and catch-up for the new scope. */
+  /** Set the active account scope (null = all). Re-fetches threads and the Brief for the new scope. */
   setSelectedAccount: (id: AccountId | null) => Promise<void>
   /** Load the demo personas list (called in init). */
   loadDemoPersonas: () => Promise<void>
@@ -630,7 +642,7 @@ interface AppState {
    * Start an agentic Companion run for `goal`. No-op when blank or a run is already running/awaiting.
    * Cancels any prior run best-effort, seeds a fresh agentRun, and kicks off 'agent:run'.
    */
-  runAgent: (goal: string) => Promise<void>
+  runAgent: (goal: string, threadId?: ThreadId) => Promise<void>
   /** 'agent:event' handler — reduces a streamed AgentEvent into agentRun (stale-run guarded). */
   onAgentEvent: (p: { runId: string; event: AgentEvent }) => void
   /**
@@ -690,19 +702,16 @@ interface AppState {
   deleteGroup: (id: string) => Promise<void>
   /** 'sessions:updated' handler — re-read the list, and re-read the open session if its id matches. */
   onSessionsUpdated: (p: { id: string }) => void
-  loadCatchup: () => Promise<void>
   /**
-   * Switch the top-level tab (the single 3-way switcher). Mirrors `briefMode` (true iff 'focus') and
-   * lazily loads the brief the first time 'focus' is shown.
+   * Switch between Mail and Companion and lazily load the shared Brief for Companion's home.
    */
   setTab: (t: Tab) => void
   /**
-   * Toggle Focus/Briefing mode — now a thin shim over setTab ('focus' when on, else 'list'). Kept so
-   * existing callers (e.g. CompanionPane "reveal the inbox") keep working.
+   * Compatibility shim retained for existing callers that reveal Mail after opening a thread.
    */
   setBriefMode: (on: boolean) => void
-  /** Fetch (or regenerate) the AI Brief. Sets briefAiAvailable=false when no model is connected. */
-  loadBrief: () => Promise<void>
+  /** Fetch the shared Brief; its grounded fallback remains available without a model. */
+  loadBrief: (opts?: { localOnly?: boolean }) => Promise<void>
   /** Dismiss an item from the brief: removed optimistically, then suppressed until a newer message arrives on the thread. */
   dismissBriefItem: (item: BriefItem) => Promise<void>
   /** Undo a prior dismissal so the thread can resurface in the brief. */
@@ -875,13 +884,11 @@ export const useStore = create<AppState>((set, get) => ({
   settingsBusy: false,
   nudges: [],
   reminders: [],
-  catchup: null,
   search: EMPTY_SEARCH,
   threadsLoadingMore: false,
   threadsHasMore: true,
   ask: null,
   asking: false,
-  catchupLoading: false,
   brief: null,
   briefLoading: false,
   tab: 'list',
@@ -937,7 +944,6 @@ export const useStore = create<AppState>((set, get) => ({
       get().loadNudges(),
       get().refreshAiStatus(),
       get().loadReminders(),
-      get().loadCatchup(),
       get().loadSettings(),
       get().loadAiLabels(),
       get().loadSessions(),
@@ -1011,8 +1017,14 @@ export const useStore = create<AppState>((set, get) => ({
     set({ addingAccount: 'google', accountError: null })
     try {
       await invoke('accounts:reauth', { accountId })
-      const accounts = await invoke('mail:listAccounts', {})
-      set({ accounts })
+      // Re-read the persisted status as part of the completed round trip as well as listening for
+      // sync:status events. This makes the banner deterministic even if its live recovery event was
+      // emitted while the OAuth IPC request was still resolving.
+      const [accounts, syncStatuses] = await Promise.all([
+        invoke('mail:listAccounts', {}),
+        invoke('mail:syncStatus', {})
+      ])
+      set({ accounts, syncStatuses })
       await get().refreshThreads()
     } catch (e) {
       set({ accountError: e instanceof Error ? e.message : String(e) })
@@ -1138,8 +1150,7 @@ export const useStore = create<AppState>((set, get) => ({
     const first = get().threads[0]
     if (first) await get().selectThread(first.id, false)
     else set({ detail: null, selectedThreadId: null })
-    if (get().tab === 'focus') void get().loadBrief()
-    void get().loadCatchup()
+    if (get().tab === 'companion') void get().loadBrief()
   },
 
   async refreshThreads() {
@@ -1761,7 +1772,7 @@ export const useStore = create<AppState>((set, get) => ({
   },
 
   // ---- Companion agent (agentic run) ----
-  async runAgent(goal) {
+  async runAgent(goal, threadId) {
     const g = goal.trim()
     const cur = get().agentRun
     if (!g) return
@@ -1807,6 +1818,7 @@ export const useStore = create<AppState>((set, get) => ({
       const { runId } = await invoke('agent:run', {
         goal: g,
         ...(sessionId ? { sessionId } : {}),
+        ...(threadId ? { threadId } : {}),
         ...acctScope(get().selectedAccountId)
       })
       // Stamp the run with its server id; events keyed on runId now match (stale guard).
@@ -2170,35 +2182,24 @@ export const useStore = create<AppState>((set, get) => ({
     }
   },
 
-  async loadCatchup() {
-    set({ catchupLoading: true })
-    try {
-      const catchup = await invoke('catchup:get', {
-        sinceHours: 24 * 14,
-        ...acctScope(get().selectedAccountId)
-      })
-      set({ catchup })
-    } finally {
-      set({ catchupLoading: false })
-    }
-  },
-
   setTab(t) {
-    // `tab` is canonical; mirror briefMode so existing brief-reading components keep working.
-    set({ tab: t, briefMode: t === 'focus' })
-    // Lazily load the brief the first time Focus is shown (preserves the old setBriefMode behavior).
-    if (t === 'focus' && !get().brief) void get().loadBrief()
+    // `briefMode` remains a compatibility shim for existing reveal-the-mail actions.
+    set({ tab: t, briefMode: t === 'companion' })
+    if (t === 'companion' && !get().brief) void get().loadBrief({ localOnly: true })
   },
 
   setBriefMode(on) {
-    // Thin shim: Focus mode is now tab==='focus'; turning it off returns to the inbox 'list' tab.
-    get().setTab(on ? 'focus' : 'list')
+    // Brief now means the Companion home; turning it off reveals regular Mail.
+    get().setTab(on ? 'companion' : 'list')
   },
 
-  async loadBrief() {
+  async loadBrief(opts) {
     set({ briefLoading: true })
     try {
-      const res = await invoke('brief:get', { ...acctScope(get().selectedAccountId) })
+      const res = await invoke('brief:get', {
+        ...acctScope(get().selectedAccountId),
+        ...(opts?.localOnly ? { localOnly: true } : {})
+      })
       if (res.aiAvailable) set({ brief: res.brief, briefAiAvailable: true })
       else set({ brief: null, briefAiAvailable: false })
     } finally {
@@ -2877,7 +2878,7 @@ export const useStore = create<AppState>((set, get) => ({
     // (this is NOT the old per-mutation refetch; it only fires on a real sync changeset). The open
     // thread is re-fetched ONLY when the changeset actually touched one of its messages, so an open
     // reading pane never flickers/re-marks on unrelated deltas.
-    void get().refreshThreads()
+    scheduleBackgroundReconcile(get)
     const sel = get().selectedThreadId
     const open = get().detail
     if (sel && open && cs) {
@@ -2892,8 +2893,8 @@ export const useStore = create<AppState>((set, get) => ({
           .catch(() => {})
       }
     }
-    // In Focus mode the brief quietly regenerates when sync brings real changes (no manual button).
-    if (get().briefMode) void get().loadBrief()
+    // Focus regeneration is coalesced with the list refresh above. A long backfill emits many sync
+    // pages and label-batch events; starting one model-backed Brief per event would swamp the app.
   },
 
   onNudge(n) {

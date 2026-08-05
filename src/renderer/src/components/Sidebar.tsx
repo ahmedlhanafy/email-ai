@@ -15,7 +15,7 @@ import type { AccountId } from '@shared/domain/ids'
  * Visibility is driven by the tab, not a manual pin: it's DOCKED (part of the layout) in List & Companion
  * and HIDDEN BY DEFAULT in Focus, where the title-bar hamburger reveals it as an overlay drawer. The
  * docking/shift is handled in CSS via `.window.sidebar-pinned` (App.tsx applies that class when
- * tab !== 'focus'); here we mirror it onto `.sidebar` as `.open.pinned`.
+ * both product modes); here we mirror it onto `.sidebar` as `.open.pinned`.
  */
 
 function dedupeByName(labels: Label[]): Label[] {
@@ -496,15 +496,15 @@ export function Sidebar(): JSX.Element {
   const setSettings = useStore((s) => s.setSettings)
   const loadSessions = useStore((s) => s.loadSessions)
 
-  // Docked (in the layout) in List & Companion; an overlay drawer (hidden by default) in Focus.
-  const docked = tab !== 'focus'
+  // The rail is docked in both product modes.
+  const docked = true
 
   // Safety refresh so the session list is current whenever the Companion tab is shown.
   useEffect(() => {
     if (tab === 'companion') void loadSessions()
   }, [tab, loadSessions])
 
-  // In the Focus overlay drawer, navigating closes it; when docked it stays put.
+  // Kept as a helper for the mailbox navigation API; the docked rail stays put.
   const closeAfterNav = (): void => {
     if (!docked) setSidebar(false)
   }

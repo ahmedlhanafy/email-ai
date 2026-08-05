@@ -1,13 +1,42 @@
 # Lumen — app icon concepts
 
-Concepts generated with OpenAI `gpt-image-2` (1024×1024), all faithful to
-[`DESIGN.md`](../../DESIGN.md): near-monochrome ink (`#111`) on warm paper
-(`#f4f4f2`), no gradient, no glow, no fill where a hairline will do.
+Concepts are faithful to [`DESIGN.md`](../../DESIGN.md): near-monochrome ink
+(`#111`) on warm paper (`#f4f4f2`), no gradient, no glow, no fill where a
+hairline will do. Rounds 1–3 were generated with OpenAI `gpt-image-2`; rounds
+4–5 used Codex's built-in image generation workflow.
 
-Three rounds: round 1 (`concept-NN-*`) was thin/editorial and read too sparse;
-round 2 (`concept-v2-NN-*`) committed to bold solid marks; round 3
-(`concept-v3-NN-*`) keeps that weight but explores ten new motifs. Each round has
-its own `generateN.py`. Regenerate with `OPENAI_API_KEY=… python3 generate3.py`.
+Rounds 1–3 each have a corresponding `generateN.py`. Regenerate those with
+`OPENAI_API_KEY=… python3 generate3.py`.
+
+## Round 5 (`concept-v5-NN-*`) — literal mail directions
+
+![Round 5 contact sheet](concept-v5-contact-sheet.png)
+
+The inbox-tray direction was selected. Its refined generation is stored as
+`concept-v5-final-inbox-tray-L.png`; the cleaned 1024px production master and
+compiled macOS icon live at `build/icon.png` and `build/icon.icns`. The final
+master centers an 824px rounded tile on a transparent 1024px canvas to match the
+optical size of neighboring macOS Dock icons. A 10px `#c4c4c4` border gives the
+warm-paper tile a subtle edge on light backgrounds. `build/icon-dark.png`
+preserves the same geometry with a warm-black tile and off-white artwork; Lumen
+swaps the live Dock icon from the macOS 26 `AppleIconAppearanceTheme`
+preference, using Electron's interface theme only as an older-macOS fallback.
+
+| File | Concept | Idea |
+| ---- | ------- | ---- |
+| `concept-v5-01-closed-envelope-L.png` | **Closed envelope** | A direct mail symbol branded with a serif L |
+| `concept-v5-02-open-envelope-letter-L.png` | **Open envelope** | A Lumen letter visibly emerging from an envelope |
+| `concept-v5-03-inbox-tray-L.png` | **Inbox tray** ✓ | A branded document sitting in a literal inbox |
+
+## Round 4 (`concept-v4-NN-*`) — distinct new directions
+
+![Round 4 contact sheet](concept-v4-contact-sheet.png)
+
+| File | Concept | Idea |
+| ---- | ------- | ---- |
+| `concept-v4-01-lightwell.png` | **Lightwell** | An architectural opening whose negative space hints at an L |
+| `concept-v4-02-correspondence-quotes.png` | **Correspondence quotes** | Interlocking conversation forms around a sheet of paper |
+| `concept-v4-03-paper-cut.png` | **Paper cut** | A high-contrast route through an inbox, cut into a solid page |
 
 ## Round 3 (`concept-v3-NN-*`) — fresh motifs
 

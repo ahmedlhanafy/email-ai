@@ -5,9 +5,9 @@ export type ChatProvider = 'ollama' | 'anthropic' | 'openai'
 
 /**
  * Independently-routable AI roles. Each role has its own provider+model in config.aiRouting.
- *  - agent: heavy lifting (Companion agent, ask, brief, decompose, catch-me-up). Tool-use lands here too.
+ *  - agent: multi-step Companion work and other tool-using flows.
  *  - writer: user-voice drafting (smart reply, auto-draft, compose-assist). Has a configurable system prompt.
- *  - small: cheap classification (labeling, reply-need gate). Defaults to on-device Ollama.
+ *  - small: low-cost utility work (labeling, reply-need gate, optional Brief synthesis). Defaults to Ollama.
  */
 export type AiModelRole = 'agent' | 'writer' | 'small'
 export const AI_MODEL_ROLES: AiModelRole[] = ['agent', 'writer', 'small']

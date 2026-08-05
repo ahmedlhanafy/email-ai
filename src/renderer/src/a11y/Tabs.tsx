@@ -12,7 +12,7 @@ import {
 /**
  * Minimal WAI-ARIA Authoring Practices tab pattern with roving tabindex + manual activation.
  *
- * Why manual activation: this app's tabs (Brief / List / Companion) trigger non-trivial pane swaps
+ * Why manual activation: this app's tabs (Mail / Companion) trigger non-trivial pane swaps
  * (route changes, fetching). Auto-activating on arrow-key focus would thrash; users arrow to a tab
  * then press Enter/Space to commit.
  */

@@ -17,8 +17,8 @@ const SYSTEM_PROMPT =
   'your tool calls. Do not use markdown, backticks, or asterisks. Keep it short — a few sentences.\n\n' +
   'RICH OUTPUT — when your sub-task is to triage or list several items, you SHOULD use the present tool ' +
   'to render interactive blocks (with open/archive/snooze/reply actions) rather than describing each ' +
-  'item in prose. Use swipeable_cards when surfacing several SEPARATE emails that each need an ' +
-  'individual decision (the user acts on or dismisses each in turn); reserve checklist for BATCH actions ' +
+  'item in prose. Use email_list for 4–12 compact results and adjacent email_card blocks for 1–3 ' +
+  'high-attention emails; reserve checklist for BATCH actions ' +
   'over a logically-grouped set (e.g. unsubscribing from a batch of newsletters). Every thread id you ' +
   'put in a block must come from a tool result you actually read — never invent ids; fabricated ' +
   'references are dropped. Stay focused on the handed sub-task only.'

@@ -8,6 +8,7 @@ import type { Logger } from '../core/logger'
 import { classifyError, ProviderError } from '../providers/retry'
 import { EchoReconciler, fingerprint, folderFingerprint, sendFingerprint } from './echo-reconciler'
 import { toUpsertInput } from './normalize'
+import { yieldToEventLoop } from '../core/event-loop'
 
 export type ChangeSetListener = (cs: ChangeSet) => void
 
@@ -59,6 +60,9 @@ export class SyncManager {
       await this.syncAccount(cfg.id, provider).catch((e) =>
         this.log.error(`unexpected sync error for ${cfg.email}`, e)
       )
+      // Mock/cached providers can resolve without a meaningful I/O turn. Keep one account's initial
+      // walk from flowing straight into the next account on a microtask-only chain.
+      await yieldToEventLoop()
     }
   }
 
@@ -90,6 +94,22 @@ export class SyncManager {
     } finally {
       this.syncing.delete(accountId)
     }
+  }
+
+  /**
+   * Release an account after a successful interactive re-authentication. An auth failure leaves both
+   * an in-memory circuit breaker and a persisted terminal `auth_error`; calling syncAccount() alone
+   * would respect that stale breaker and return without ever replacing the status shown by the
+   * renderer. Clear both immediately, then let the caller kick an incremental sync in the background.
+   */
+  accountReauthenticated(accountId: AccountId): void {
+    this.backoff.delete(accountId)
+    const st = this.repos.syncState.get(accountId)
+    if (st?.phase === 'auth_error') {
+      this.repos.syncState.save(accountId, { phase: st.cursor ? 'incremental' : 'idle' })
+    }
+    this.emitStatus(accountId)
+    this.log.info(`account ${accountId} reauthenticated; auth backoff cleared`)
   }
 
   /**
@@ -200,6 +220,9 @@ export class SyncManager {
 
     do {
       const page = await provider.backfill(pageToken)
+      // Provider promises may resolve from local/mock data. Yield before the synchronous SQLite
+      // transaction so input and pending IPC are serviced between mailbox pages.
+      await yieldToEventLoop()
       if (isResync) {
         for (const m of page.messages) seen.add(m.providerId as string)
       }

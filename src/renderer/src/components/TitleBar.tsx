@@ -15,8 +15,7 @@ export const SEARCH_INPUT_ID = 'header-search-input'
 export const NUDGE_BELL_ID = 'tb-notification-bell'
 
 const TABS: Array<{ id: Tab; label: string }> = [
-  { id: 'focus', label: 'Brief' },
-  { id: 'list', label: 'List' },
+  { id: 'list', label: 'Mail' },
   { id: 'companion', label: 'Companion' }
 ]
 

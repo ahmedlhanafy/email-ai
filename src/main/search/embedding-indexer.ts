@@ -4,6 +4,7 @@ import type { Repositories } from '../storage/repositories'
 import type { AIService } from '../ai/types'
 import type { EventBus } from '../core/event-bus'
 import type { Logger } from '../core/logger'
+import { yieldToEventLoop } from '../core/event-loop'
 import { stripQuotedAndSignature } from '../ai/text-clean'
 import { DOC_EMBED_PREFIX, EMBED_SCHEME_VERSION } from './embed-scheme'
 
@@ -69,6 +70,9 @@ export class EmbeddingIndexer {
     this.running = true
     try {
       while (this.queue.length > 0) {
+        // embed() may resolve from the synchronous hash fallback. Without a real macrotask yield,
+        // thousands of fallback batches can monopolize Electron's main thread despite the awaits.
+        await yieldToEventLoop()
         const batch = this.queue.splice(0, BATCH)
         // bge is asymmetric: prefix documents with the retrieval instruction. Gate on the active
         // backend so the hash fallback (prefix-insensitive) is left untouched.

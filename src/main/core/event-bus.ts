@@ -5,7 +5,7 @@ type AnyListener = (payload: unknown) => void
 
 /**
  * Internal main-process event bus. Modules emit domain events here; the bus both notifies
- * in-process subscribers (e.g. catch-up listening for ChangeSets) and forwards to all renderer
+ * in-process subscribers (e.g. background services listening for ChangeSets) and forwards to all renderer
  * windows via the IpcRegistry. Decouples emitters from webContents.
  */
 export class EventBus {

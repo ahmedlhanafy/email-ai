@@ -7,7 +7,7 @@ import type { AgentCitation } from '@shared/domain/agent'
 import type { ThreadId } from '@shared/domain/ids'
 import type { AgentStepVM } from '../agentVm'
 import { findStep } from '../agentVm'
-import { UiBlockRenderer } from './UiBlockRenderer'
+import { UiBlockRenderer, UiBlockStack } from './UiBlockRenderer'
 
 /**
  * Make agent-authored text presentable: strip any leaked thread/message ids (26-char ULIDs, whether
@@ -320,7 +320,7 @@ function CitationChip({ citation }: { citation: AgentCitation }): JSX.Element {
 
 type ToolStepVM = Extract<AgentStepVM, { kind: 'tool' }>
 
-/** Strip leaked thread/message ULIDs (and a trailing "to") from a tool label so chips read as prose. */
+/** Strip leaked thread/message ULIDs (and a trailing "to") from a tool label so activity reads as prose. */
 function cleanToolLabel(s: string): string {
   return s
     .replace(/\s*(?:to\s+)?[`'"]?[0-9][0-9A-Z]{25}[`'"]?/g, '')
@@ -328,12 +328,19 @@ function cleanToolLabel(s: string): string {
     .trim()
 }
 
-/** Plural summaries for a *group* of same-tool calls — collapses a stack of near-identical chips. */
+/** Plural summaries for a group of same-tool calls. */
 const TOOL_MANY: Record<string, (n: number) => string> = {
   read_thread: (n) => `Read ${n} threads`,
   draft_reply: (n) => `Drafted ${n} replies`,
   search_mail: (n) => `Searched mail ${n}×`,
   list_pending: () => 'Checked what needs attention'
+}
+
+const TOOL_ONE: Record<string, (running: boolean) => string> = {
+  read_thread: (running) => (running ? 'Reading a thread' : 'Read a thread'),
+  draft_reply: (running) => (running ? 'Drafting a reply' : 'Drafted a reply'),
+  search_mail: (running) => (running ? 'Searching mail' : 'Searched mail'),
+  list_pending: (running) => (running ? 'Checking what needs attention' : 'Checked what needs attention')
 }
 
 function groupLabel(tool: string, members: ToolStepVM[]): string {
@@ -342,64 +349,79 @@ function groupLabel(tool: string, members: ToolStepVM[]): string {
   return many ? many(members.length) : `${cleanToolLabel(members[0].label)} ×${members.length}`
 }
 
-/**
- * A run of one or more consecutive same-tool calls, rendered as a single chip. Expanding reveals each
- * member's observation + cited mail. A lone call reads like before ("Reading thread"); a stack collapses
- * to a count ("Read 7 threads"), so the timeline stays legible instead of a tower of identical pills.
- */
-function ToolGroup({ tool, members }: { tool: string; members: ToolStepVM[] }): JSX.Element {
+/** A terse overview label for the collapsed activity header; details retain the full tool label. */
+function activityLabel(run: ToolRun): string {
+  if (run.members.length > 1) return groupLabel(run.tool, run.members)
+  const one = TOOL_ONE[run.tool]
+  return one ? one(run.members[0].status === 'running') : groupLabel(run.tool, run.members)
+}
+
+interface ToolRun {
+  tool: string
+  members: ToolStepVM[]
+}
+
+/** One compact activity surface for every consecutive run of tool calls in the conversation. */
+function ToolActivity({ runs }: { runs: ToolRun[] }): JSX.Element {
   const [open, setOpen] = useState(false)
-  const running = members.some((m) => m.status === 'running')
-  const hasMore = members.some((m) => Boolean(m.summary) || (m.citations?.length ?? 0) > 0)
+  const members = runs.flatMap((run) => run.members)
+  const running = members.some((member) => member.status === 'running')
+  const summary = runs.map(activityLabel).join(' · ')
+
   return (
-    <div
-      className={'agent-tool' + (running ? ' running' : '')}
-      {...(hasMore ? { 'data-clickable': '' } : {})}
-    >
+    <section className={'agent-activity' + (running ? ' running' : '')}>
       <button
         type="button"
-        className="btn-reset agent-tool-chip"
-        onClick={() => hasMore && setOpen((v) => !v)}
+        className="btn-reset agent-activity-head"
+        onClick={() => setOpen((value) => !value)}
         aria-expanded={open}
       >
-        <span className="agent-tool-dot" />
-        <span className="agent-tool-label">{groupLabel(tool, members)}</span>
-        {running ? <span className="agent-tool-state">working…</span> : null}
-        {hasMore ? <span className="agent-tool-caret">{open ? '−' : '+'}</span> : null}
+        <span className="agent-activity-dot" />
+        <span className="agent-activity-title">Activity</span>
+        <span className="agent-activity-summary">{summary}</span>
+        {running ? <span className="agent-activity-state">working…</span> : null}
+        <span className="agent-activity-caret" aria-hidden="true">
+          {open ? '−' : '+'}
+        </span>
       </button>
-      {open && hasMore ? (
-        <div className="agent-tool-body">
-          {members.map((m) => (
-            <Fragment key={m.id}>
-              {/* Cited mail collapses to a wrapping row of sender pills (hover → full card popover);
-                  fall back to the prose only for text-only tools. */}
-              {m.citations?.length ? (
-                <div className="agent-cite-chips">
-                  {m.citations.map((c) => (
-                    <CitationChip key={c.messageId} citation={c} />
-                  ))}
-                </div>
-              ) : m.summary ? (
-                <p className="agent-obs">{cleanAgentText(m.summary)}</p>
-              ) : null}
-            </Fragment>
+      {open ? (
+        <div className="agent-activity-body">
+          {runs.map((run) => (
+            <div className="agent-activity-row" key={run.members[0].id}>
+              <div className="agent-activity-row-label">{groupLabel(run.tool, run.members)}</div>
+              {run.members.map((member) => (
+                <Fragment key={member.id}>
+                  {member.citations?.length ? (
+                    <div className="agent-cite-chips">
+                      {member.citations.map((citation) => (
+                        <CitationChip key={citation.messageId} citation={citation} />
+                      ))}
+                    </div>
+                  ) : member.summary ? (
+                    <p className="agent-obs">{cleanAgentText(member.summary)}</p>
+                  ) : null}
+                </Fragment>
+              ))}
+            </div>
           ))}
         </div>
       ) : null}
-    </div>
+    </section>
   )
 }
 
-/** One rendered row in the grouped timeline: either a collapsed tool group, or a single non-tool step. */
+/** One rendered row in the grouped timeline. */
 type TimelineItem =
-  | { kind: 'toolgroup'; key: string; tool: string; members: ToolStepVM[] }
+  | { kind: 'activity'; key: string; runs: ToolRun[] }
+  | { kind: 'uigroup'; key: string; steps: Extract<AgentStepVM, { kind: 'ui' }>[] }
   | { kind: 'single'; key: string; step: AgentStepVM }
 
 /**
- * Collapse the flat step list for display: drop `present` chips (the present tool renders its own UI
- * blocks — the chip is pure duplication), and fold runs of consecutive same-tool calls into one group.
+ * Collapse the flat step list for display: drop `present` calls (their UI blocks are the visible
+ * result), group every consecutive sequence of tool work into one activity surface, and compose
+ * consecutive UI-DSL blocks into one visual stack.
  */
-function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
+export function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
   const out: TimelineItem[] = []
   for (let i = 0; i < steps.length; ) {
     const s = steps[i]
@@ -408,22 +430,32 @@ function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
       continue
     }
     if (s.kind === 'tool') {
-      const members: ToolStepVM[] = [s]
-      let j = i + 1
+      const runs: ToolRun[] = []
+      let j = i
       while (j < steps.length) {
         const t = steps[j]
         if (t.kind === 'tool' && t.tool === 'present') {
           j++
           continue
         }
-        if (t.kind === 'tool' && t.tool === s.tool) {
-          members.push(t)
-          j++
-          continue
-        }
-        break
+        if (t.kind !== 'tool') break
+        const previous = runs.at(-1)
+        if (previous?.tool === t.tool) previous.members.push(t)
+        else runs.push({ tool: t.tool, members: [t] })
+        j++
       }
-      out.push({ kind: 'toolgroup', key: s.id, tool: s.tool, members })
+      out.push({ kind: 'activity', key: s.id, runs })
+      i = j
+    } else if (s.kind === 'ui') {
+      const uiSteps: Extract<AgentStepVM, { kind: 'ui' }>[] = [s]
+      let j = i + 1
+      while (j < steps.length) {
+        const next = steps[j]
+        if (next.kind !== 'ui') break
+        uiSteps.push(next)
+        j++
+      }
+      out.push({ kind: 'uigroup', key: s.id, steps: uiSteps })
       i = j
     } else {
       out.push({ kind: 'single', key: s.id, step: s })
@@ -433,11 +465,20 @@ function groupTimeline(steps: AgentStepVM[]): TimelineItem[] {
   return out
 }
 
-function renderStep(step: AgentStepVM): JSX.Element | null {
+export function CompanionUserBubble({ text }: { text: string }): JSX.Element {
+  return (
+    <div className="cr-turn cr-turn-user">
+      <div className="cr-bubble">{text}</div>
+    </div>
+  )
+}
+
+function renderStep(step: AgentStepVM, userTurnsAsBubbles: boolean): JSX.Element | null {
   switch (step.kind) {
     case 'user':
-      // A follow-up turn's user message, rendered inline (the first turn's goal renders separately).
-      return (
+      return userTurnsAsBubbles ? (
+        <CompanionUserBubble key={step.id} text={step.text} />
+      ) : (
         <div className="agent-you agent-you-inline" key={step.id}>
           <div className="agent-you-eyebrow">You</div>
           <p className="agent-you-msg">{step.text}</p>
@@ -450,7 +491,7 @@ function renderStep(step: AgentStepVM): JSX.Element | null {
         </p>
       ) : null
     case 'tool':
-      return <ToolGroup tool={step.tool} members={[step]} key={step.id} />
+      return <ToolActivity runs={[{ tool: step.tool, members: [step] }]} key={step.id} />
     case 'proposal':
       return <ProposalStep step={step} key={step.id} />
     case 'draft':
@@ -553,14 +594,26 @@ function DraftStep({
   )
 }
 
-export function Timeline({ steps }: { steps: AgentStepVM[] }): JSX.Element {
+export function Timeline({
+  steps,
+  userTurnsAsBubbles = false
+}: {
+  steps: AgentStepVM[]
+  userTurnsAsBubbles?: boolean
+}): JSX.Element {
   return (
     <div className="agent-timeline">
       {groupTimeline(steps).map((item) =>
-        item.kind === 'toolgroup' ? (
-          <ToolGroup tool={item.tool} members={item.members} key={item.key} />
+        item.kind === 'activity' ? (
+          <ToolActivity runs={item.runs} key={item.key} />
+        ) : item.kind === 'uigroup' ? (
+          <UiBlockStack
+            blocks={item.steps.map((step) => step.block)}
+            agentId={item.steps[0]?.agentId}
+            key={item.key}
+          />
         ) : (
-          renderStep(item.step)
+          renderStep(item.step, userTurnsAsBubbles)
         )
       )}
     </div>
