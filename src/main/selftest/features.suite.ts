@@ -17,6 +17,7 @@ import { EmbeddingIndexer } from '../search/embedding-indexer'
 import { Labeler } from '../labeling/labeler'
 import { QueryService } from '../nlquery/query-service'
 import { CatchMeUpService } from '../catchup/catchup-service'
+import { InboxSnapshotService } from '../brief/inbox-snapshot-service'
 import { HeartbeatService } from '../heartbeat/heartbeat-service'
 import { Suite, assert } from './harness'
 import type { CoreContainer } from '../core/service-container'
@@ -42,7 +43,8 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
   const indexer = new EmbeddingIndexer(repos, ai, c.bus, log)
   const labeler = new Labeler(repos, ai, c.bus, log, { useLLM: false })
   const nlQuery = new QueryService(repos, ai, search, log)
-  const catchUp = new CatchMeUpService(repos, ai, log)
+  const inboxSnapshot = new InboxSnapshotService(repos)
+  const catchUp = new CatchMeUpService(inboxSnapshot)
   const heartbeat = new HeartbeatService(repos, ai, c.bus, c.scheduler, c.config, c.notifier, log)
 
   sync.onChangeSet((cs) => indexer.onChangeSet(cs))
@@ -95,7 +97,12 @@ export async function featuresSuite(c: CoreContainer): Promise<Suite> {
 
   await s.check('catch-me-up groups new mail by intent', async () => {
     const digest = await catchUp.getDigest({ sinceHours: 24 * 30 })
-    assert(digest.newCount >= 12, `expected >= 12 new, got ${digest.newCount}`)
+    const groupedCount = digest.groups.reduce((sum, group) => sum + group.items.length, 0)
+    assert(digest.newCount > 0, `expected recent threads, got ${digest.newCount}`)
+    assert(
+      digest.newCount === groupedCount,
+      `thread-level digest count ${digest.newCount} did not match grouped items ${groupedCount}`
+    )
     assert(
       digest.groups.some((g) => g.key === 'Action needed'),
       'expected an Action needed group'

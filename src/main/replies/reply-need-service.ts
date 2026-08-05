@@ -20,13 +20,22 @@ const replyNeedSchema = z.object({
  * verbs such as complete/sign/book: those may make a message actionable, but the action happens in a
  * site or app and should not trigger an email draft by itself.
  */
-const EXPLICIT_REPLY_CUES = new RegExp(
+/** Unambiguous requests to answer by email; these override even a transactional-looking subject. */
+const STRONG_REPLY_CUES = new RegExp(
   [
-    'let me know', 'get back to me', 'your thoughts', 'your feedback',
-    'awaiting your (reply|response|input|answer|decision|feedback)',
+    'let me know', 'get back to me', 'awaiting your (reply|response)',
+    'please (reply|respond|let me know)', 'reply by', 'respond by'
+  ].join('|'),
+  'i'
+)
+
+/** Response cues that can also occur in automated survey/footer copy. */
+const RESPONSE_REQUEST_CUES = new RegExp(
+  [
+    'your thoughts', 'your feedback',
+    'awaiting your (input|answer|decision|feedback)',
     'need your (input|answer|decision|feedback)', 'require your (input|answer|decision|feedback)',
-    'please (reply|respond|let me know|tell me|share|send|provide|advise)',
-    'reply by', 'respond by', 'confirm by', 'rsvp', 'are you available'
+    'please (tell me|share|send|provide|advise)', 'confirm by', 'rsvp', 'are you available'
   ].join('|'),
   'i'
 )
@@ -41,6 +50,9 @@ const TRANSACTIONAL_FYI_CUES = new RegExp(
     'refund (confirmation|subtotal|method)',
     '(your |payment )?receipt( for| from|$)',
     '(order|payment|shipping|delivery) confirmation',
+    'mail delivery notification',
+    'your mail (was |has been )?delivered',
+    'informed delivery (daily )?(digest|notification)',
     'your order (was |has been )?(confirmed|shipped|delivered|cancelled|canceled)',
     '(package|shipment) (was |has been )?(shipped|delivered)',
     'payment (was |has been )?(received|processed)',
@@ -141,6 +153,7 @@ export class ReplyNeedService {
               '- "Can you review the attached doc by Friday?" → {"needsReply": true, "reason": "request"}\n' +
               '- "Check your account activity and secure your account" → {"needsReply": false, "reason": "account action"}\n' +
               '- "Your refund was issued and will be credited by July 31" → {"needsReply": false, "reason": "refund notice"}\n' +
+              '- "Your mail was delivered today — view dashboard" → {"needsReply": false, "reason": "delivery notice"}\n' +
               '- "Your receipt from Amazon" → {"needsReply": false, "reason": "receipt"}\n' +
               '- "This week in Tech — Newsletter" → {"needsReply": false, "reason": "newsletter"}'
           },
@@ -173,11 +186,14 @@ export class ReplyNeedService {
   /** Offline fallback that distinguishes an email response from an action completed elsewhere. */
   private heuristic(last: Message, body: string): HeuristicReplyNeed {
     const haystack = `${last.subject}\n${body}`
-    if (EXPLICIT_REPLY_CUES.test(haystack)) {
+    if (STRONG_REPLY_CUES.test(haystack)) {
       return { needsReply: true, reason: 'asks for a response', definitiveNoReply: false }
     }
     if (TRANSACTIONAL_FYI_CUES.test(haystack)) {
       return { needsReply: false, reason: 'transactional notification', definitiveNoReply: true }
+    }
+    if (RESPONSE_REQUEST_CUES.test(haystack)) {
+      return { needsReply: true, reason: 'asks for a response', definitiveNoReply: false }
     }
     if (EXTERNAL_ACTION_CUES.test(haystack)) {
       return { needsReply: false, reason: 'action outside email', definitiveNoReply: true }
