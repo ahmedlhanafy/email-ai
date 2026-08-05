@@ -17,6 +17,8 @@ export function ComposeWindowRoot(): JSX.Element {
   const openCompose = useStore((s) => s.openCompose)
   const loadSettings = useStore((s) => s.loadSettings)
   const hydrateCompose = useStore((s) => s.hydrateCompose)
+  const onAiChunk = useStore((s) => s.onAiChunk)
+  const onAiDone = useStore((s) => s.onAiDone)
   // True once a 'compose:new' has been handled — gates the empty-compose fallback below.
   const receivedRef = useRef(false)
 
@@ -60,7 +62,12 @@ export function ComposeWindowRoot(): JSX.Element {
     hydrateCompose(p.state)
   })
 
-  // Signal the main process that our listeners (the two useIpcEvent hooks above) are now registered,
+  // The detached composer owns its own store, so it must subscribe to the same Writer stream as the
+  // main renderer. Run IDs ensure broadcasts started by another window are ignored.
+  useIpcEvent('ai:chunk', (p) => onAiChunk(p))
+  useIpcEvent('ai:done', (p) => onAiDone(p))
+
+  // Signal the main process that our compose handoff listeners above are now registered,
   // so it can flush this window's buffered prefill/hydrate. Declared AFTER those hooks so its effect
   // runs last — guaranteeing the listeners are attached before the payload is pushed, which closes the
   // 'did-finish-load'-before-React-mount race that would otherwise drop a popped-out draft.

@@ -116,9 +116,6 @@ export function DetailPane(): JSX.Element {
           <button type="button" className="btn-reset" onClick={onReplyAll}>
             Reply all
           </button>
-          <button type="button" className="btn-reset" onClick={() => void onForward()}>
-            Forward
-          </button>
           <button
             type="button"
             className="btn-reset"
@@ -128,6 +125,9 @@ export function DetailPane(): JSX.Element {
             onClick={() => void draftReply(threadId)}
           >
             {draftingReply ? 'Drafting…' : 'Smart reply'}
+          </button>
+          <button type="button" className="btn-reset" onClick={() => void onForward()}>
+            Forward
           </button>
         </div>
         <div className="d-actions">
